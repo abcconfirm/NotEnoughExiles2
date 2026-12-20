@@ -25,6 +25,22 @@ public static class AutoRadarMatcher
 
     private static string Label(NavTarget target) => target.CanonicalName ?? target.Name ?? "";
 
+    /// <summary>Live Ritual altars (not their light effects or league monsters).</summary>
+    public static bool IsRitualAltarMetadata(string? metadata) =>
+        !string.IsNullOrEmpty(metadata) &&
+        metadata.Contains("Ritual", StringComparison.OrdinalIgnoreCase) &&
+        (metadata.Contains("RitualRune", StringComparison.OrdinalIgnoreCase) ||
+         metadata.Contains("Altar", StringComparison.OrdinalIgnoreCase)) &&
+        !metadata.Contains("Light", StringComparison.OrdinalIgnoreCase) &&
+        !metadata.Contains("/Monsters/", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsRitualAltar(NavTarget target) =>
+        target.IsEntity && IsRitualAltarMetadata(target.MatchKey);
+
+    /// <summary>Targets routed by Ritual Grind: ritual altars and map bosses (entities or boss-room tiles).</summary>
+    public static bool IsRitualGrindTarget(NavTarget target) =>
+        IsRitualAltar(target) || Classify(target) == TargetCategory.Boss;
+
     public static TargetCategory Classify(NavTarget target)
     {
         var name = Label(target);
@@ -50,7 +66,9 @@ public static class AutoRadarMatcher
 
     public static bool ShouldAutoSelect(NavTarget target, AutoRadarSettings? settings)
     {
-        if (settings is not { Enabled: true } || !target.AutoEligible) return false;
+        if (settings is null || !target.AutoEligible) return false;
+        if (settings.RitualGrind && IsRitualGrindTarget(target)) return true;
+        if (!settings.Enabled) return false;
         return Classify(target) switch
         {
             TargetCategory.Waypoint => settings.Waypoints,

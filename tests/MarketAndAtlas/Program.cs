@@ -181,6 +181,52 @@ var statueA = new NavTarget("e:2", "Zicoatl", new(10, 10), "boss", true, IsUniqu
 var statueB = statueA with { Id = "e:100", Grid = new(40, 40) };
 Check(AutoRadarMatcher.BossDuplicates([statueB, statueA]).GetValueOrDefault(statueB.Id) == statueA.Id, "Multi-statue bosses retain the lowest stable entity ID");
 
+// Ritual Grind: draw-only ordering of ritual altars + bosses, retirement and priority.
+Check(AutoRadarMatcher.IsRitualAltarMetadata("Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneObject") &&
+      AutoRadarMatcher.IsRitualAltarMetadata("Metadata/Terrain/Leagues/Ritual/RitualAltar.tdt") &&
+      !AutoRadarMatcher.IsRitualAltarMetadata("Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneLight") &&
+      !AutoRadarMatcher.IsRitualAltarMetadata("Metadata/Monsters/LeagueRitual/RitualRuneMonster") &&
+      !AutoRadarMatcher.IsRitualAltarMetadata("Metadata/MiscellaneousObjects/StashSkins/RitualStashAdditive"),
+    "Ritual altar metadata excludes lights, monsters and stash skins");
+var ritualA = new NavTarget("e:10", "Ritual Altar", new(20, 0), "Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneObject", true);
+var ritualB = new NavTarget("e:11", "Ritual Altar", new(0, 20), "Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneObject", true);
+var ritualBoss = new NavTarget("e:12", "Map Boss", new(1, 0), "Metadata/Monsters/TestBoss", true, IsUniqueBoss: true);
+var ritualExit = new NavTarget("t:exit2", "Exit", new(2, 0), "Metadata/Terrain/AreaTransitions/exit.tdt", false);
+var ritualSettings = new AutoRadarSettings { Enabled = false, Transitions = false, Bosses = false, Waypoints = false,
+    Checkpoints = false, Rewards = false, Mechanics = false, RitualGrind = true };
+Check(AutoRadarMatcher.ShouldAutoSelect(ritualA, ritualSettings) && AutoRadarMatcher.ShouldAutoSelect(ritualBoss, ritualSettings) &&
+      !AutoRadarMatcher.ShouldAutoSelect(ritualExit, ritualSettings) && !AutoRadarMatcher.ShouldAutoSelect(ritualA, ritualSettings with { RitualGrind = false }),
+    "Ritual Grind selects altars and bosses regardless of category filters, and nothing else");
+var planA = new NavTarget("e:1", "Boss A", new(1, 0), "Metadata/Monsters/A", true, IsUniqueBoss: true);
+var planB = new NavTarget("e:2", "Boss B", new(-6, 6), "Metadata/Monsters/B", true, IsUniqueBoss: true);
+var planC = new NavTarget("e:3", "Boss C", new(-6, -6), "Metadata/Monsters/C", true, IsUniqueBoss: true);
+var planD = new NavTarget("e:4", "Boss D", new(8, 8), "Metadata/Monsters/D", true, IsUniqueBoss: true);
+var ritualPlan = RitualGrindPlanner.Order(new(0, 0), [planD, planB, ritualExit, planA, planC]);
+Check(ritualPlan.SequenceEqual(["e:1", "e:3", "e:2", "e:4"]),
+    "Ritual Grind planner uses nearest-neighbour + 2-opt and skips non-targets");
+var ritualNav = new CampaignNavigationState();
+var ritualSel = new List<string>();
+var ritualTargets = new[] { ritualA, ritualB, ritualBoss, ritualExit };
+ritualNav.Sync(ritualSel, ritualTargets, ritualSettings, new(0, 0), 8, _ => false);
+Check(ritualSel.SequenceEqual(["e:12", "e:10", "e:11"]), "Ritual Grind auto-selects the fastest visit order");
+ritualSel.Insert(0, "manual"); ritualNav.MarkManual("manual");
+ritualNav.Sync(ritualSel, [ritualA, ritualB], ritualSettings, new(0, 19), 8, _ => false);
+Check(ritualSel.SequenceEqual(["manual", "e:11", "e:10"]), "Ritual Grind reorders remaining altars from the player while keeping manual routes");
+ritualNav.Sync(ritualSel, [ritualA, ritualB], ritualSettings, new(0, 19), 8, _ => false);
+ritualSel.Remove("manual");
+ritualNav.Sync(ritualSel, [ritualA, ritualB], ritualSettings, new(0, 19), 8, _ => false);
+Check(ritualSel.SequenceEqual(["e:11", "e:10"]), "Ritual Grind leaves manual routes in their slots");
+var ritualPriority = new List<string>();
+var ritualPriorityNav = new CampaignNavigationState();
+ritualPriorityNav.Sync(ritualPriority, ritualTargets, ritualSettings with { Enabled = true, Transitions = true }, new(0, 0), 3, _ => false);
+Check(ritualPriority.SequenceEqual(["e:12", "e:10", "e:11"]), "Ritual Grind targets fill slots before other automatic routes");
+ritualPriorityNav.Sync(ritualPriority, ritualTargets, ritualSettings, new(0, 0), 3, _ => false);
+ritualPriorityNav.Reconcile(ritualPriority, [ritualA, ritualB], new HashSet<uint> { 12 }, true);
+ritualPriorityNav.Sync(ritualPriority, [ritualA, ritualB], ritualSettings, new(0, 19), 8, _ => false);
+Check(ritualPriority.SequenceEqual(["e:11", "e:10"]), "Cleared ritual-grind targets retire and the remaining route replans");
+ritualPriorityNav.Sync(ritualPriority, [ritualA, ritualB], ritualSettings with { RitualGrind = false }, new(0, 19), 8, _ => false);
+Check(ritualPriority.Count == 0, "Turning Ritual Grind off drops its automatic routes");
+
 var overrideFile = Path.GetTempFileName();
 try
 {

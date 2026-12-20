@@ -91,7 +91,7 @@ public sealed class RadarSettings
     public float OffY { get; set; } = 0f;
 
     // Draw the overlay even when PoE2 isn't the foreground window (e.g. while tweaking the dashboard).
-    // Auto-flask stays foreground-gated regardless (safety). Default off (overlay hides when unfocused).
+    // Default off (overlay hides when unfocused).
     public bool AlwaysShowOverlay { get; set; } = false;
 
     // NOTE: the atlas canvas→screen projection has NO stored settings — it's derived live from the game
@@ -189,24 +189,6 @@ public sealed class RadarSettings
     public bool SupplyChestRuleSeeded { get; set; }
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
-
-    // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
-    public bool AutoFlaskEnabled { get; set; } = true;
-
-    // ── Auto-flask thresholds + per-flask cooldowns (milliseconds). ──
-    // What the (single) life-flask key triggers on: "Health" watches HP% only (default — unchanged
-    // behavior), "EnergyShield" watches ES% only (for CI / ES-stacking builds), "Either" fires when
-    // EITHER pool drops below its own threshold. ES is ignored when the build has no ES pool.
-    public string LifeFlaskMode { get; set; } = "Health";
-    public float LifeThresholdPct { get; set; } = 65f;
-    public float EsThresholdPct { get; set; } = 50f;
-    public float ManaThresholdPct { get; set; } = 30f;
-    public int LifeCooldownMs { get; set; } = 2500;
-    public int ManaCooldownMs { get; set; } = 2000;
-
-    // ── Flask key codes (Win32 virtual-key). Defaults: '1' = life, '2' = mana. ──
-    public int LifeKey { get; set; } = 0x31;
-    public int ManaKey { get; set; } = 0x32;
 
     // ── HTTP API. ──
     public int ApiPort { get; set; } = 7777;
@@ -645,6 +627,9 @@ public sealed record AutoRadarSettings
     public bool Checkpoints { get; init; } = true;
     public bool Rewards { get; init; } = true;
     public bool Mechanics { get; init; }
+    // Draw-only ritual grinding route: auto-select ritual altars + map bosses in fastest visit order,
+    // retiring each altar once reached. Never sends input or interacts with the game.
+    public bool RitualGrind { get; init; }
 }
 
 public sealed class GroundItemSettings

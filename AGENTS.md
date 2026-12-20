@@ -1,28 +1,26 @@
-# POE2Radar — Contributor Guide
+# POE2Radar — Agent Guide
 
 External memory-reading **map/radar overlay for Path of Exile 2**. .NET 10, Windows, x64 only.
-Reads game state out of process (no injection) and draws an overlay; an opt-in auto-flask feature
-sends keystrokes. Forked from a PoE1 framework, since rewritten around the live PoE2 layout.
+Reads game state out of process and draws a Direct2D overlay on top of the game window.
+
+## RULE 1 — EXTERNAL READ ONLY
+
+**Never interact with, execute code in, or write to the game process — nothing else.** No injection,
+no hooking, no packet manipulation, no input sending, no memory writes. Read-only external memory
+access (`OpenProcess` + `ReadProcessMemory`) is the only allowed game access. This rule is
+non-negotiable and overrides everything else.
 
 ## Non-negotiable rules
 
 **PoE2, not PoE1.** Offsets are PoE2-specific and drift with patches. Validated values live in
 `Game/Poe2Offsets.cs` (marked `✓` when confirmed live); re-discover via the `POE2Radar.Research` probes.
 
-**Stay external.** Memory access via `OpenProcess` + `ReadProcessMemory`. **Never** inject into the
-PoE2 process — no DLL injection, no function hooking, no packet manipulation.
-
-**Input/automation (opt-in).** The overlay may send keystrokes via `SendInput`
-(`Input/SendInputNative`) for auto-flask only. Rules: foreground-gated (only when PoE2 is focused),
-in-game-gated, per-action cooldowns, master kill-switch hotkey (F8). Keep automation minimal and
-clearly gated — a personal QoL tool, not a headless bot.
-
 **Offset discovery lives in Research.** The overlay just reads; reverse-engineering/probes live in
 `POE2Radar.Research`. When a patch breaks reads, run the Research probes, re-validate, commit.
 
 **Three-pillar layout.** Exactly three projects:
 - `src/POE2Radar.Core` — memory plumbing + the PoE2 offset table + the live read layer. Read-side.
-- `src/POE2Radar.Overlay` — tick loop, Direct2D overlay, HTTP API, opt-in input. The deliverable `.exe`.
+- `src/POE2Radar.Overlay` — tick loop, Direct2D overlay, HTTP API. The deliverable `.exe`.
 - `src/POE2Radar.Research` — dev-time discovery/validation tooling. Never linked into the overlay.
 
 ## Architecture
@@ -54,8 +52,8 @@ clearly gated — a personal QoL tool, not a headless bot.
 **Overlay** (`src/POE2Radar.Overlay/`):
 - `RadarApp.cs` — **two threads** (the render thread is never blocked by the heavy walk):
   - *Render loop* (`Tick`, ~`FpsCap` Hz): fast per-frame reads on its OWN reader stack (`_liveRender`) —
-    live player/vitals/camera/map + auto-flask + HP-bar live pos — then draws from the lock-free
-    published snapshots. Publishes `RadarState` for the API.
+    live player/vitals/camera/map + HP-bar live pos — then draws from the lock-free published
+    snapshots. Publishes `RadarState` for the API.
   - *World loop* (`WorldLoop`→`WorldTick`, ~30 Hz, own thread + reader `_live`): the heavy entity/terrain/
     landmark walk + mod catalog + HP-bar specs + item labels + atlas update + nav/route maintenance.
     Publishes an immutable `WorldSnapshot` (+ a separate `AtlasRender` bundle) the render thread reads
@@ -65,7 +63,7 @@ clearly gated — a personal QoL tool, not a headless bot.
     is internally locked, so it's shared. HP-bar live reads carry the mob's Render/Life component addresses
     in the spec (`Poe2Live.TryBarComponents`/`TryLiveBarAt`) so the render thread reads them with no shared
     cache. The render thread gates drawing of snapshot data on `snap.AreaHash == liveAreaHash` (zone-load
-    guard). `/state` exposes `worldMs`/`renderMs` timers. Auto-flask STAYS on the render thread.
+    guard). `/state` exposes `worldMs`/`renderMs` timers.
 - `Overlay/OverlayWindow.cs` — per-pixel-alpha layered window (`UpdateLayeredWindow`), tracks the
   game window. `Overlay/OverlayRenderer.cs` — Direct2D: terrain bitmap + entity dots + landmark
   markers + world-space HP bars + player blip + HUD. Drawn only when PoE2 is focused. Icon
@@ -80,7 +78,6 @@ clearly gated — a personal QoL tool, not a headless bot.
 - `Overlay/TerrainBitmap.cs` — bakes the walkable grid into a bitmap, rebuilt per area.
 - `Web/ApiServer.cs` — read-only HTTP API on `localhost:7777` (`/state`, `/entities`, `/landmarks`,
   `/api/icons` — the icon library for the dashboard's SVG-preview shape pickers).
-- `Input/SendInputNative.cs` — scancode `SendInput` for auto-flask.
 
 **Research** (`src/POE2Radar.Research/Program.cs`) — **post-patch recovery starts here**:
 `--recover [--deep]` (relaxed AOB + structural GameState validation, then brute-forces
@@ -94,7 +91,7 @@ silently hides the very fields you are looking for.
 
 Other probes: `--hp` (value-scan), `--vitals`
 (dump the local player's Life component — what the configured Health/Mana/ES offsets read + every
-valid VitalStruct in the component; the per-patch re-validation for the auto-flask pools), `--chain`,
+valid VitalStruct in the component; the per-patch re-validation for the displayed vitals), `--chain`,
 `--entity`, `--find`/`--find-entities`/`--find-terrain`/`--find-map`, `--tiles`, `--rarity`,
 `--info`, `--inventory` (player inventory + item structure: lists every inventory with box dims, dumps
 each item's slot/rarity/identified/art/stack/components, `--inv N` for one inventory by id, `--itemmods`
@@ -147,23 +144,22 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
   poe.ninja/poe2scout `Value` incl. the "HC " prefix (e.g. "HC Runes of Aldur"), so it auto-detects the
   HC vs SC price league. InventoryStruct: TotalBoxes(X,Y)
   `+0x150`, ItemList vec(ptr→InventoryItemStruct, len X·Y) `+0x170`. InventoryItemStruct: Item entity
-  `+0x00`, Slot `+0x08`. Item = Entity; Mods rarity `+0x94`/identified `+0x90`, affix vecs Implicit `+0xA0`/
-  Explicit `+0xB8`/Enchant `+0xD0` (ModArrayStruct stride `0x40`, `+0x28` → Mods.dat row → first qword →
-  UTF-16 internal mod id); Stack count `+0x18`; RenderItem art `+0x28`.
+  `+0x00`, Slot `+0x08`. Item = Entity; Mods rarity `+0x94`/identified `+0x90`, affix vecs Implicit
+  `+0xA0`/Explicit `+0xB8`/Enchant `+0xD0` (ModArrayStruct stride `0x40`, `+0x28` → Mods.dat row → first
+  qword → UTF-16 internal mod id); Stack count `+0x18`; RenderItem art `+0x28`.
 - **Still TBD:** camera world→screen matrix (for world-space nameplates). (Area Name is solved — see
   AreaInfo `+0x08` above.)
 
 ## Releasing
 
-**The GitHub release build is triggered ONLY by pushing a `v*` tag** — NOT by pushing to `main`
-(`.github/workflows/release.yml`: `on: push: tags: ["v*"]`). A version bump + commit + push to `main`
-will NOT build or publish anything on its own. To cut a release:
+A GitHub release is triggered **only** by pushing a `v*` tag (`vX.Y.Z` matching the `<Version>` in
+`src/POE2Radar.Overlay/POE2Radar.Overlay.csproj`) — pushing to `main` publishes nothing.
 1. Bump `<Version>` in `src/POE2Radar.Overlay/POE2Radar.Overlay.csproj` and commit.
 2. Push the branch, then create a **lightweight** tag matching the version and push it:
-   `git tag v0.15.3 && git push origin v0.15.3` (lightweight = points straight at the commit, the
-   existing convention; the workflow re-derives the baked-in `Version` from the tag name).
+   `git tag v0.15.3 && git push origin v0.15.3` (the workflow re-derives the baked-in `Version` from the tag name).
 The workflow publishes a self-contained single-file win-x64 exe, zips it, and creates/updates the
 GitHub Release. **Don't push a release tag unless asked** — tagging is what ships a build to users.
 
-## Dependencies
-- `Vortice.Direct2D1` (overlay rendering). Targets `net10.0-windows`, x64.
+## Dependency
+
+`Vortice.Direct2D1` (overlay rendering). Targets `net10.0-windows`, x64.

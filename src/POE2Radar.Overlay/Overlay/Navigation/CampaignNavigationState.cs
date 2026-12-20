@@ -88,11 +88,12 @@ public sealed class CampaignNavigationState
     {
         if (_lastSettings != null && _lastSettings != settings)
         {
-            if (!_lastSettings.Enabled && settings.Enabled) _dismissed.Clear();
+            if ((!_lastSettings.Enabled && settings.Enabled) || (!_lastSettings.RitualGrind && settings.RitualGrind))
+                _dismissed.Clear();
             Suspended = false;
         }
         _lastSettings = settings;
-        if (!settings.Enabled)
+        if (!settings.Enabled && !settings.RitualGrind)
         {
             selected.RemoveAll(id => _categoryAutomatic.Contains(id));
             _categoryAutomatic.Clear();
@@ -104,8 +105,43 @@ public sealed class CampaignNavigationState
         selected.RemoveAll(id => _automatic.Contains(id) && !desiredIds.Contains(id));
         _automatic.IntersectWith(selected);
         _categoryAutomatic.IntersectWith(selected);
+
+        List<string>? grindOrder = null;
+        if (settings.RitualGrind)
+        {
+            grindOrder = RitualGrindPlanner.Order(player, desired);
+            // Keep already-selected automatic grind targets in planned visit order (manual routes untouched).
+            var grindIds = desired.Where(AutoRadarMatcher.IsRitualGrindTarget).Select(t => t.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            var slots = new List<int>();
+            for (var i = 0; i < selected.Count; i++)
+                if (_automatic.Contains(selected[i]) && grindIds.Contains(selected[i])) slots.Add(i);
+            if (slots.Count > 1)
+            {
+                var selectedSet = selected.ToHashSet(StringComparer.Ordinal);
+                var planned = new List<string>(slots.Count);
+                foreach (var id in grindOrder)
+                    if (selectedSet.Contains(id)) planned.Add(id);
+                foreach (var slot in slots)
+                    if (!planned.Contains(selected[slot])) planned.Add(selected[slot]);
+                for (var i = 0; i < slots.Count; i++) selected[slots[i]] = planned[i];
+            }
+        }
+
         if (Suspended || selected.Count >= cap) return;
-        foreach (var target in desired.OrderBy(t => NumVec2.DistanceSquared(t.Grid, player)).ThenBy(t => t.Id, StringComparer.Ordinal))
+        IEnumerable<NavTarget> ordered;
+        if (grindOrder != null)
+        {
+            var grindById = new Dictionary<string, NavTarget>(StringComparer.Ordinal);
+            foreach (var target in desired)
+                if (AutoRadarMatcher.IsRitualGrindTarget(target)) grindById.TryAdd(target.Id, target);
+            ordered = grindOrder.Where(grindById.ContainsKey).Select(id => grindById[id])
+                .Concat(desired.Where(t => !AutoRadarMatcher.IsRitualGrindTarget(t))
+                    .OrderBy(t => NumVec2.DistanceSquared(t.Grid, player)).ThenBy(t => t.Id, StringComparer.Ordinal));
+        }
+        else
+            ordered = desired.OrderBy(t => NumVec2.DistanceSquared(t.Grid, player)).ThenBy(t => t.Id, StringComparer.Ordinal);
+        foreach (var target in ordered)
         {
             if (selected.Count >= cap) break;
             if (exclude(target) || _dismissed.Contains(target.Id) || selected.Contains(target.Id)) continue;

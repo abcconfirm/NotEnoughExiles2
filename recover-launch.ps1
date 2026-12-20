@@ -140,7 +140,7 @@ function Start-CandidateOverlay {
     param([string]$Exe, [string]$LogName)
     $stdout = Join-Path $logDirectory "$LogName.log"
     $stderr = Join-Path $logDirectory "$LogName-error.log"
-    $process = Start-Process -FilePath $Exe -ArgumentList "--pid $($game.Id) --no-input" -PassThru -WindowStyle Hidden `
+    $process = Start-Process -FilePath $Exe -ArgumentList "--pid $($game.Id)" -PassThru -WindowStyle Hidden `
         -WorkingDirectory (Split-Path $Exe -Parent) -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     try {
         $watch = [Diagnostics.Stopwatch]::StartNew()

@@ -44,7 +44,7 @@ Console.WriteLine("Radar running. Open the in-game map to see terrain + entities
 Console.WriteLine("Atlas: open it in-game; rings are auto-positioned. F10 over a tile = inspect its map/content/biome.");
 Console.WriteLine("Ctrl+C to exit.");
 
-using var app = new RadarApp(process, reader, slot, inputEnabled: !args.Contains("--no-input"));
+using var app = new RadarApp(process, reader, slot);
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; app.RequestShutdown(); };
 try
 {

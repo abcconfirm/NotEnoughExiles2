@@ -100,7 +100,7 @@ Offsets below are hexadecimal. RVAs are relative to the executable image.
 | Area metadata | The area initializer stores the world-area row at `+A8` and writes level as a byte at `+CC` (RVAs `250EEE3` and `250EF8D`). The candidate uses the client instance counter at `+8E0` for the API's `areaHash` and for area freshness. A fresh client area object receives a new ID, including on revisits. |
 | Map and camera | The gameplay UI getter reads interface `+308`. Map constructors reference shift `+350`, default shift `+358`, and the zoom candidate `+390`. The camera controller at interface `+328` exposes duplicate matrices at `+190` and `+1D0` in the live login process. Check map visibility and camera projection in-zone. |
 | Loot, pricing, and vitals | Ground item names and art resolved on live drops. The league string at ServerData `+22E0` matched the poe.ninja ID and the overlay loaded prices. Life, mana, and energy shield matched the game UI. |
-| Remaining samples | In-game placement of loot value chips, league reward panels, Atlas nodes/routes, and a second zone transition still need verification. The managed overlay starts with auto-flask off. |
+| Remaining samples | In-game placement of loot value chips, league reward panels, Atlas nodes/routes, and a second zone transition still need verification. |
 
 ## Run at launch
 
@@ -113,9 +113,8 @@ On the user's in-game signal, run from the repo root in PowerShell:
 GoLive fingerprints the running executable, waits for a loaded character, and starts a
 30-minute area watcher. It then requires a usable player position, an entity tree containing
 that player, and map projection data. It reports terrain and tiles separately so entity radar
-can start while those reads are being repaired. The overlay starts with `--no-input` and shared
-candidate settings. GoLive checks the managed process's local `/health` response and records its
-first published `/state` snapshot.
+can start while those reads are being repaired. The overlay starts with shared candidate settings.
+GoLive checks the managed process's local `/health` response and records its first published `/state` snapshot.
 
 | Go-live evidence | What to look for |
 | --- | --- |

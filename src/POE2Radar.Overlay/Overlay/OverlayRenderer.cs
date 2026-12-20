@@ -1501,7 +1501,7 @@ public sealed class OverlayRenderer : IDisposable
         _legendRowRects.Clear();
 
         var expanded = ctx.NavMenuExpanded;
-        var controlsH = expanded && ctx.AutoRadar != null ? 2 * NavRowH : 0;
+        var controlsH = expanded && ctx.AutoRadar != null ? 3 * NavRowH : 0;
         var maxRows = Math.Max(0, (int)((ctx.WindowHeight - 2 * NavMargin - NavHeaderH - controlsH - 2 * NavPad) / NavRowH));
         var rowCount = expanded ? Math.Min(ctx.Legend.Count, maxRows) : 0;
         var clipped = expanded && rowCount < ctx.Legend.Count;
@@ -1573,6 +1573,7 @@ public sealed class OverlayRenderer : IDisposable
             DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
                 ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
             DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
+            DrawFilters([("Ritual Grind", "ritualgrind", auto.RitualGrind)]);
         }
         // Keep selected targets accessible even when a large campaign area produces more rows than fit.
         var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
@@ -1597,7 +1598,9 @@ public sealed class OverlayRenderer : IDisposable
 
             // Selected rows get a "> " marker + the highlight color. Entity POIs get a "*" prefix so
             // they're distinguishable from tile landmarks at a glance. Name is already prettified/curated.
-            var prefix = row.IsSelected ? "> " : (row.Target.IsEntity ? "* " : "  ");
+            var prefix = row.IsSelected
+                ? (ctx.AutoRadar?.RitualGrind == true ? $"> {row.ColorSlot + 1}. " : "> ")
+                : (row.Target.IsEntity ? "* " : "  ");
             var text = prefix + row.Target.Name;
             var textBrush = row.IsSelected ? _bPlayer! : (row.Target.IsEntity ? _bLandmark! : _bText!);
             rt.DrawText(text, _tf!, new Rect(left + NavPad + NavSwatch + 5f, y, left + panelW - 4f, y + NavRowH), textBrush, DrawTextOptions.Clip);

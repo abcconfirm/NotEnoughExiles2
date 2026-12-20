@@ -4,7 +4,6 @@ using NumVec2 = System.Numerics.Vector2;
 using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Input;
 using POE2Radar.Overlay.Items;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
@@ -248,16 +247,9 @@ public sealed class RadarApp : IDisposable
     private nint _gameHwnd;
     private volatile bool _shutdown;
 
-    // ── Auto-flask. Foreground + in-game gated; F8 master kill-switch.
-    //    Flask keys are configurable in RadarSettings (LifeKey/ManaKey). ──
-    private bool _autoFlask;                               // restored from settings in ctor; toggle with F8
-    private readonly bool _inputEnabled;
-    private DateTime _lifeFiredAt = DateTime.MinValue, _manaFiredAt = DateTime.MinValue;
-    private DateTime _nextToggleAt = DateTime.MinValue;
     private DateTime _nextPathKeyAt = DateTime.MinValue;
     private DateTime _nextBrowserAt = DateTime.MinValue;
     private float _hpPct = 100f, _manaPct = 100f, _esPct = 100f;
-    private string _flaskNote = "";
     private string _charName = "";   // render thread (RadarState.CharName); area code comes from the snapshot
     private nint _charNameFor;   // local-player ptr the cached _charName was read for (re-read only on change)
     private float[]? _cameraMatrix;
@@ -312,19 +304,21 @@ public sealed class RadarApp : IDisposable
     private readonly List<uint> _zoneOrder = new();                      // insertion order, for LRU eviction
     private uint _selectionAreaHash;
     private const int MaxRememberedZones = 64;
+    // Ritual Grind: altars reached by the player count as cleared (the game leaves their MinimapIcon
+    // CompletedState at 0), keyed by area hash so a town round-trip keeps them retired. World thread only.
+    private readonly Dictionary<uint, HashSet<uint>> _ritualClearedByArea = new();
+    private const float RitualClearRadiusGrid = 6f;
 
     // ── Collapsible "POE2Radar" navigation menu widget state (drawn always-on; persisted corner). ──
     private bool _navMenuExpanded;                                       // dropdown open? (default collapsed)
 
     public void RequestShutdown() => _shutdown = true;
 
-    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, bool inputEnabled = true)
+    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot)
     {
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
-        _inputEnabled = inputEnabled;
-        _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
         Console.WriteLine($"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
         _live = new Poe2Live(reader, gameStateSlot);
@@ -681,7 +675,7 @@ public sealed class RadarApp : IDisposable
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
-                          + "F8=auto-flask  F9=quit  F12=open dashboard");
+                          + "F9=quit  F12=open dashboard");
         Console.WriteLine("         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
@@ -1181,7 +1175,7 @@ public sealed class RadarApp : IDisposable
     }
 
     /// <summary>One RENDER frame (render thread): fast per-frame reads on the render reader stack
-    /// (player/vitals/camera/map + auto-flask + HP-bar live pos), then draw from the lock-free world
+    /// (player/vitals/camera/map + HP-bar live pos), then draw from the lock-free world
     /// snapshot. The heavy walk is on <see cref="WorldLoop"/>.</summary>
     private void Tick()
     {
@@ -1240,14 +1234,15 @@ public sealed class RadarApp : IDisposable
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
             _cameraMatrix = _liveRender.CameraMatrix(inGameState);
 
-            // HP bars, priced item labels, loot-tag chips, vitals/auto-flask are auxiliary render data:
+            // HP bars, priced item labels, loot-tag chips, vitals are auxiliary render data:
             // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
             var auxDue = System.Diagnostics.Stopwatch.GetTimestamp() >= _nextAuxReadTicks;
             if (auxDue)
             {
                 _nextAuxReadTicks = System.Diagnostics.Stopwatch.GetTimestamp()
                     + (long)(System.Diagnostics.Stopwatch.Frequency * AuxReadIntervalMs / 1000.0);
-                TickAutoFlask(localPlayer);
+                if (_liveRender.PlayerVitals(localPlayer) is { } vitals)
+                { _hpPct = vitals.HpPct; _manaPct = vitals.ManaPct; _esPct = vitals.EsPct; }
 
                 // Refresh each HP-bar mob's live position + HP from the world tick's spec (which captured the
                 // mob's Render/Life component addresses) using the RENDER reader — so bars track moving mobs
@@ -1352,7 +1347,7 @@ public sealed class RadarApp : IDisposable
             ? mr.Markers : (IReadOnlyList<MonolithMarker>)Array.Empty<MonolithMarker>();
 
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
-            snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct, _autoFlask, _flaskNote,
+            snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
             ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
             ReadCount: _reader.ReadCount + _readerRender.ReadCount + _readerApi.ReadCount,
@@ -1379,10 +1374,6 @@ public sealed class RadarApp : IDisposable
             ScaleMul: _settings.ScaleMul,
             OffsetX: _settings.OffX,
             OffsetY: _settings.OffY,
-            HpPct: _hpPct,
-            ManaPct: _manaPct,
-            EsPct: _esPct,
-            FlaskNote: _flaskNote,
             AreaCode: snap.AreaCode,
             CharLevel: snap.CharLevel,
             CameraMatrix: _cameraMatrix,
@@ -1502,10 +1493,9 @@ public sealed class RadarApp : IDisposable
         var player = _live.PlayerGrid(localPlayer) ?? NumVec2.Zero;
         _worldPlayer = player;   // for off-thread replans (EnqueueReplan)
 
-        // Tick the player's vitals on THIS (world) reader too — not for the flask (that's on the render
-        // thread's _liveRender), but for the side effect: it self-heals _live's Health-offset (drift) which
-        // backs the monster HP reads in Entities()/ReadHp. Pre-split the one _live instance did both, so the
-        // heal benefited monster bars; with split readers, _live must heal independently. Result discarded.
+        // Tick the player's vitals on THIS (world) reader too for the side effect: it self-heals
+        // _live's Health-offset (drift) which backs the monster HP reads in Entities()/ReadHp.
+        // With split readers, _live must heal independently. Result discarded.
         _ = _live.PlayerVitals(localPlayer);
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
@@ -1630,7 +1620,7 @@ public sealed class RadarApp : IDisposable
             firstVisit = OnAreaChanged(areaHash);
         }
 
-        var campaignMarkers = UpdateCampaignNavigation(candidates, player, areaCode, autoRadar, firstVisit);
+        var campaignMarkers = UpdateCampaignNavigation(candidates, player, areaCode, autoRadar, firstVisit, areaHash);
         SelectDiscoveredSupplyChests(autoRadar);
 
         // Per-tick route maintenance (draw-only, NO A* on this thread). For each selected
@@ -1724,6 +1714,7 @@ public sealed class RadarApp : IDisposable
                 "checkpoints" => a with { Checkpoints = !a.Checkpoints },
                 "rewards" => a with { Rewards = !a.Rewards },
                 "mechanics" => a with { Mechanics = !a.Mechanics },
+                "ritualgrind" => a with { RitualGrind = !a.RitualGrind },
                 _ => a,
             });
             _settings.Save();
@@ -2240,67 +2231,10 @@ public sealed class RadarApp : IDisposable
         return 0xFFFFFFFFu;
     }
 
-    /// <summary>
-    /// Auto-flask: press the life/mana flask key when the corresponding pool drops below its
-    /// threshold. Hard-gated: enabled + PoE2 is the foreground window + per-flask cooldown.
-    /// The life flask's trigger pool is selectable (LifeFlaskMode): Health%, Energy Shield%, or
-    /// Either — ES is ignored on builds with no ES pool, so "Either" is safe for a pure-life build.
-    /// </summary>
-    private void TickAutoFlask(nint localPlayer)
-    {
-        // No plausible vitals read (Life component missing, or vital offsets drifted past the auto-
-        // relocation's reach): DON'T fire — firing on unknown HP would either spam or never trigger.
-        // Surface it so a post-patch break is visible instead of silently "armed but never fires".
-        if (_liveRender.PlayerVitals(localPlayer) is not { } v)
-        {
-            _flaskNote = "paused (vitals unreadable — offsets may have drifted)";
-            return;
-        }
-        _hpPct = v.HpPct; _manaPct = v.ManaPct; _esPct = v.EsPct;
-
-        if (!_autoFlask) { _flaskNote = _inputEnabled ? "OFF (F8)" : "OFF (research mode)"; return; }
-        if (v.HpCur <= 0) { _flaskNote = "paused (character dead)"; return; }
-        if (GetForegroundWindow() != _gameHwnd) { _flaskNote = "paused (PoE2 not focused)"; return; }
-        _flaskNote = "armed";
-
-        // Which pool(s) the single life-flask key watches. ES only participates when a real ES pool is
-        // present (HasEs) — a build with no shield never trips the ES branch even in "Either" mode.
-        var hpLow = v.HpPct < _settings.LifeThresholdPct;
-        var esLow = v.HasEs && v.EsPct < _settings.EsThresholdPct;
-        var (lifeTrigger, lifeReason) = _settings.LifeFlaskMode switch
-        {
-            "EnergyShield" => (esLow, $"es@{v.EsPct:F0}%"),
-            "Either"       => (hpLow || esLow, hpLow ? $"life@{v.HpPct:F0}%" : $"es@{v.EsPct:F0}%"),
-            _              => (hpLow, $"life@{v.HpPct:F0}%"), // "Health" (default)
-        };
-
-        var now = DateTime.UtcNow;
-        if (lifeTrigger && now - _lifeFiredAt >= TimeSpan.FromMilliseconds(_settings.LifeCooldownMs))
-        {
-            _flaskNote = SendInputNative.TryTap((ushort)_settings.LifeKey) ? lifeReason : "life input failed";
-            _lifeFiredAt = now;
-        }
-        if (v.ManaPct < _settings.ManaThresholdPct &&
-            now - _manaFiredAt >= TimeSpan.FromMilliseconds(_settings.ManaCooldownMs))
-        {
-            _flaskNote = SendInputNative.TryTap((ushort)_settings.ManaKey) ? $"mana@{v.ManaPct:F0}%" : "mana input failed";
-            _manaFiredAt = now;
-        }
-    }
-
-    /// <summary>Poll overlay hotkeys: F8 auto-flask toggle, F9 quit, F12 dashboard, F6/F7 path targets.
+    /// <summary>Poll overlay hotkeys: F9 quit, F12 dashboard, F6/F7 path targets.
     /// Map calibration is web-config-only (no in-game keys, to avoid accidental presses).</summary>
     private void HandleHotkeys()
     {
-        // F8 master kill-switch for auto-flask (debounced).
-        if (_inputEnabled && Down(0x77) && DateTime.UtcNow >= _nextToggleAt)
-        {
-            _autoFlask = !_autoFlask;
-            _nextToggleAt = DateTime.UtcNow.AddMilliseconds(300);
-            _settings.AutoFlaskEnabled = _autoFlask;   // persist so the choice survives a restart
-            _settings.Save();
-            Console.WriteLine($"\nAuto-flask: {(_autoFlask ? "ON" : "OFF")}");
-        }
         // F9 quits the overlay (besides the tray-icon Exit).
         if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown(); }
 
@@ -2489,8 +2423,9 @@ public sealed class RadarApp : IDisposable
         foreach (var e in _entities)
         {
             if (AutoRadarMatcher.IsCompleted(e)) continue;
+            var ritualAltar = autoRadar.RitualGrind && AutoRadarMatcher.IsRitualAltarMetadata(e.Metadata);
             var rule = _displayRules.Resolve(e);
-            if (rule?.Hide == true || (Poe2Live.IsSupplyChest(e.Metadata) && rule is not { Hide: false })) continue;
+            if ((rule?.Hide == true && !ritualAltar) || (Poe2Live.IsSupplyChest(e.Metadata) && rule is not { Hide: false })) continue;
             string? community = null;
             if (communityByMeta != null && !communityByMeta.TryGetValue(e.Metadata, out community))
                 communityByMeta[e.Metadata] = community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
@@ -2498,7 +2433,7 @@ public sealed class RadarApp : IDisposable
             var nav = eligible && ((rule?.Navigable ?? false) || (community != null && _settings.AutoRouteCommunityLandmarks));
             var boss = e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique;
             var transition = e.Category == Poe2Live.EntityCategory.Transition;
-            if (!e.Poi && !boss && !transition && !nav && community == null) continue;
+            if (!e.Poi && !boss && !transition && !nav && community == null && !ritualAltar) continue;
             var target = EntityNavTarget(e, community, nav, eligible);
             if (seen.Add(target.Id)) entityTargets.Add(target);
         }
@@ -2518,16 +2453,41 @@ public sealed class RadarApp : IDisposable
     }
 
     private CampaignMapMarkers? UpdateCampaignNavigation(List<NavTarget> candidates, NumVec2 player, string areaCode,
-        AutoRadarSettings settings, bool firstVisit)
+        AutoRadarSettings settings, bool firstVisit, uint areaHash)
     {
         var completedIds = new HashSet<uint>();
         var completed = new List<NavTarget>();
         var clean = _settings.CleanObjectiveMarkers;
+
+        // Ritual Grind: reaching an altar marks it cleared for this area instance — the game never flips
+        // its MinimapIcon CompletedState, so proximity is the draw-only signal that advances the route.
+        HashSet<uint>? cleared = null;
+        if (settings.RitualGrind && areaHash != 0)
+        {
+            if (!_ritualClearedByArea.TryGetValue(areaHash, out cleared))
+            {
+                if (_ritualClearedByArea.Count >= MaxRememberedZones) _ritualClearedByArea.Clear();
+                cleared = new HashSet<uint>();
+                _ritualClearedByArea[areaHash] = cleared;
+            }
+            var reachSq = RitualClearRadiusGrid * RitualClearRadiusGrid;
+            foreach (var e in _entities)
+            {
+                if (cleared.Contains(e.Id) || !AutoRadarMatcher.IsRitualAltarMetadata(e.Metadata)) continue;
+                if (NumVec2.DistanceSquared(e.Grid, player) <= reachSq) cleared.Add(e.Id);
+            }
+            if (cleared.Count > 0)
+                candidates = candidates.Where(t => !(t.IsEntity && AutoRadarMatcher.IsRitualAltarMetadata(t.MatchKey) &&
+                    t.Id.StartsWith("e:", StringComparison.Ordinal) && uint.TryParse(t.Id.AsSpan(2), out var id) &&
+                    cleared.Contains(id))).ToList();
+        }
+
         foreach (var e in _entities)
         {
-            if (!AutoRadarMatcher.IsCompleted(e)) continue;
+            var clearedRitual = cleared != null && cleared.Contains(e.Id) && AutoRadarMatcher.IsRitualAltarMetadata(e.Metadata);
+            if (!AutoRadarMatcher.IsCompleted(e) && !clearedRitual) continue;
             completedIds.Add(e.Id);
-            if (!clean) continue;
+            if (!clean || clearedRitual) continue;
             // Ordinary dead monsters never represent a static campaign objective.
             if (e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
             if (!e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
@@ -2539,7 +2499,7 @@ public sealed class RadarApp : IDisposable
             _navTargets = _campaignNav.CleanTargets(candidates, completed, clean,
                 deduplicateBosses: ZoneGuide.Shared.Area(areaCode) is { Act: > 0 } || areaCode is ['G', >= '1' and <= '6', '_', ..]);
             _campaignNav.Reconcile(_selectedIds, _navTargets, completedIds, clean);
-            if (firstVisit && !settings.Enabled)
+            if (firstVisit && !settings.Enabled && !settings.RitualGrind)
             {
                 foreach (var target in _navTargets)
                 {
@@ -2933,6 +2893,7 @@ public sealed class RadarApp : IDisposable
         if (string.IsNullOrEmpty(metadata)) return "(entity)";
         if (AbyssMarkerMemory.Kind(metadata) is { } abyss) return abyss;
         if (Poe2Live.IsSupplyChest(metadata)) return Poe2Live.SupplyChestName;
+        if (AutoRadarMatcher.IsRitualAltarMetadata(metadata)) return "Ritual Altar";
 
         // Prefer a curated friendly name from the entity-name table when one exists
         // (e.g. "Lightning Wraith"); fall back to the path-derived prettifier below.
