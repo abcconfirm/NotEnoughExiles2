@@ -35,6 +35,8 @@ namespace POE2Radar.Overlay.Web;
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
+///   POST /api/ritual/advice       — pure Ritual Reward Advisor calculation from the open shop snapshot
+///                                   + manual page inputs; loopback-Host-gated, rejects stale page keys
 /// </summary>
 public sealed class ApiServer : IDisposable
 {
@@ -190,6 +192,9 @@ public sealed class ApiServer : IDisposable
                         offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended }),
                         wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended }),
                     },
+                    // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint
+                    // (null when the shop is closed or the experimental advisor is off).
+                    ritualShop = s.RitualShop,
                 }, Json));
                 break;
             }
@@ -470,6 +475,21 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/ritual/advice":
+            {
+                // Pure advisor calculation for the dashboard Ritual card. Never touches the game: reads the
+                // published live shop snapshot + manual page inputs, rejects stale page keys.
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (ctx.Request.ContentLength64 is <= 0 or > 65536)
+                {
+                    Write(ctx, 400, JsonSerializer.Serialize(new { error = "expected a bounded JSON request" }, Json));
+                    break;
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(RitualAdvice(s, ReadBody(ctx)), Json));
+                break;
+            }
+
             case "/api/landmarks":
             {
                 if (ctx.Request.HttpMethod == "GET")
@@ -570,6 +590,7 @@ public sealed class ApiServer : IDisposable
         stashValue = _settings.StashValue,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
+        ritualAdvisor = _settings.RitualAdvisor, // experimental ritual advisor thresholds (off by default)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
         atlasHideCompleted = _settings.AtlasHideCompleted,
         atlasHideAccessible = _settings.AtlasHideAccessible,
@@ -696,6 +717,9 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "currencyExchange" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseCurrencyExchange(p.Value, out var ce)) { _settings.CurrencyExchange = ce; applied.Add(p.Name); }
+                    break;
+                case "ritualAdvisor" when p.Value.ValueKind == JsonValueKind.Object:
+                    if (TryParseRitualAdvisor(p.Value, out var ra)) { _settings.RitualAdvisor = ra; applied.Add(p.Name); }
                     break;
                 // Atlas colour groups (#7): the dashboard re-POSTs the full array on edit.
                 case "atlasGroups" when p.Value.ValueKind == JsonValueKind.Array:
@@ -905,6 +929,89 @@ public sealed class ApiServer : IDisposable
             return true;
         }
         catch (JsonException) { return false; }
+    }
+
+    /// <summary>Deserialize + clamp the experimental Ritual Reward Advisor thresholds from posted JSON.</summary>
+    private static bool TryParseRitualAdvisor(JsonElement el, out RitualAdvisorSettings r)
+    {
+        r = new RitualAdvisorSettings();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<RitualAdvisorSettings>(el.GetRawText(), Json);
+            if (parsed == null) return false;
+            parsed.ReserveTribute = double.IsFinite(parsed.ReserveTribute) ? Math.Clamp(parsed.ReserveTribute, 0, 1_000_000) : 1200;
+            parsed.MinValuePerTributeEx = double.IsFinite(parsed.MinValuePerTributeEx) ? Math.Clamp(parsed.MinValuePerTributeEx, 0, 1000) : 0.005;
+            parsed.ValuableMinEx = double.IsFinite(parsed.ValuableMinEx) ? Math.Clamp(parsed.ValuableMinEx, 0, 1_000_000) : 5;
+            r = parsed;
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>Build the pure advisor result for POST /api/ritual/advice. The live reward grid (names,
+    /// stacks, PriceBook values) comes from the published snapshot; all costs/balance/reroll/page state are
+    /// manual inputs. A pageKey that no longer matches the live shop page is rejected as stale.</summary>
+    private object RitualAdvice(RadarState s, string body)
+    {
+        if (!_settings.RitualAdvisor.Enabled)
+            return new { ok = false, stale = false, error = "Ritual advisor is disabled" };
+        var snapshot = s.RitualShop;
+        if (snapshot is null || snapshot.Rewards.Count == 0)
+            return new { ok = false, stale = true, error = "Ritual tribute shop is not open" };
+
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(body); }
+        catch (JsonException) { return new { ok = false, stale = false, error = "invalid JSON" }; }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new { ok = false, stale = false, error = "invalid JSON" };
+            var pageKey = Str(root, "pageKey") ?? "";
+            if (!string.Equals(pageKey, snapshot.PageKey, StringComparison.Ordinal))
+                return new { ok = false, stale = true, currentPageKey = snapshot.PageKey, error = "Shop page changed; manual inputs were not applied" };
+
+            static double? Number(JsonElement o, string name)
+            {
+                if (!o.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetDouble(out var d) || !double.IsFinite(d))
+                    return null;
+                return Math.Max(0, d);
+            }
+            static int? Count(JsonElement o, string name)
+            {
+                if (!o.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var i))
+                    return null;
+                return Math.Max(0, i);
+            }
+            var tribute = Number(root, "tribute") ?? 0;
+            var rerollCost = Number(root, "rerollCost");
+            var rerollsRemaining = Count(root, "rerollsRemaining");
+            var finalPage = root.TryGetProperty("finalPage", out var fp) && fp.ValueKind == JsonValueKind.True;
+
+            var manualBySlot = new Dictionary<int, (double? Cost, double? Defer, double? Value)>();
+            if (root.TryGetProperty("rewards", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    if (!item.TryGetProperty("slot", out var slotEl) || slotEl.ValueKind != JsonValueKind.Number || !slotEl.TryGetInt32(out var slot))
+                        continue;
+                    if (!manualBySlot.ContainsKey(slot))
+                        manualBySlot[slot] = (Number(item, "cost"), Number(item, "deferCost"), Number(item, "valueEx"));
+                }
+            }
+            var offers = new List<RitualRewardOffer>(snapshot.Rewards.Count);
+            foreach (var r in snapshot.Rewards)
+            {
+                manualBySlot.TryGetValue(r.Slot, out var manual);
+                offers.Add(new RitualRewardOffer(r.Slot, r.Name, manual.Value ?? r.TotalValueEx,
+                    manual.Cost, manual.Defer, r.Stack));
+            }
+            var cfg = new RitualAdvisorConfig(_settings.RitualAdvisor.ReserveTribute,
+                _settings.RitualAdvisor.MinValuePerTributeEx, _settings.RitualAdvisor.ValuableMinEx);
+            var plan = RitualAdvisor.Plan(offers, tribute, rerollCost, rerollsRemaining, finalPage, cfg);
+            return new { ok = true, stale = false, pageKey = snapshot.PageKey, plan };
+        }
     }
 
     /// <summary>The navigation selection as a list of {id, slot} objects (for the GET/POST payloads).</summary>
@@ -1281,7 +1388,9 @@ public sealed record RadarState(
     long ReadBytes = 0,
     long FailedReads = 0,
     float PresentMs = 0,
-    bool GpuOverlay = false)
+    bool GpuOverlay = false,
+    // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint (null when closed/off).
+    RitualShopSnapshot? RitualShop = null)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

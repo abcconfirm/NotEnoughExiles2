@@ -220,6 +220,11 @@ public sealed class RadarSettings
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
 
+    // ── Ritual Reward Advisor: experimental, off by default. The live shop grid + PriceBook values are
+    //    read-only data; tribute balance, per-reward costs, reroll inputs and final page are manual in the
+    //    dashboard. The pure advisor uses these documented thresholds. ──
+    public RitualAdvisorSettings RitualAdvisor { get; set; } = new();
+
     // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──
     public ExpeditionSettings Expedition { get; set; } = new();
 
@@ -268,6 +273,10 @@ public sealed class RadarSettings
             loaded.RareScoring ??= new RareScoringSettings();
             loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
+            loaded.RitualAdvisor ??= new RitualAdvisorSettings();
+            loaded.RitualAdvisor.ReserveTribute = double.IsFinite(loaded.RitualAdvisor.ReserveTribute) ? Math.Clamp(loaded.RitualAdvisor.ReserveTribute, 0, 1_000_000) : 1200;
+            loaded.RitualAdvisor.MinValuePerTributeEx = double.IsFinite(loaded.RitualAdvisor.MinValuePerTributeEx) ? Math.Clamp(loaded.RitualAdvisor.MinValuePerTributeEx, 0, 1000) : 0.005;
+            loaded.RitualAdvisor.ValuableMinEx = double.IsFinite(loaded.RitualAdvisor.ValuableMinEx) ? Math.Clamp(loaded.RitualAdvisor.ValuableMinEx, 0, 1_000_000) : 5;
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())
@@ -493,6 +502,19 @@ public sealed class CurrencyExchangeSettings
     public bool Enabled { get; set; } = true;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+}
+
+/// <summary>
+/// Ritual Reward Advisor (experimental, off by default). The pure <see cref="Core.Game.RitualAdvisor"/>
+/// uses these thresholds; the dashboard card edits them live. ReserveTribute is kept for future deferrals
+/// unless the page is marked final page / no defer risk.
+/// </summary>
+public sealed class RitualAdvisorSettings
+{
+    public bool Enabled { get; set; }
+    public double ReserveTribute { get; set; } = 1200;
+    public double MinValuePerTributeEx { get; set; } = 0.005;
+    public double ValuableMinEx { get; set; } = 5;
 }
 
 /// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>

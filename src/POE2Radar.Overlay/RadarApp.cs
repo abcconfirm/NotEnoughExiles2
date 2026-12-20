@@ -126,6 +126,9 @@ public sealed class RadarApp : IDisposable
         public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
+    // Ritual advisor: priced live shop grid + page fingerprint for the dashboard card. Null when closed or
+    // when the experimental advisor is off.
+    private volatile RitualShopSnapshot? _ritualShop;
     private DateTime _nextRitualScanUtc = DateTime.MinValue;     // world-thread scan throttle
     private DateTime _nextExchangeScanUtc = DateTime.MinValue;   // world-thread exchange panel scan throttle
 
@@ -822,6 +825,8 @@ public sealed class RadarApp : IDisposable
             _builtAtlasOnce = false; _lastAtlasSig = 0;
         }
         if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
+        if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+        _ritualShop = null;
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
@@ -905,12 +910,16 @@ public sealed class RadarApp : IDisposable
     /// and publish a priced value label per offered reward for the renderer to draw on each tile. Uniques
     /// price by 2D-art basename, everything else by base-type name (same rule as ground items). Shares the
     /// ground-item pricing toggle + league + value floor. World thread.</summary>
-    private void UpdateRitualRewards(nint inGameState)
+    private void UpdateRitualRewards(nint inGameState, uint areaHash)
     {
         var cfg = _settings.GroundItems;   // shares the ground-item pricing toggle + league + thresholds
-        if (!cfg.Enabled || !_priceBook.IsLoaded)
+        var advisorCfg = _settings.RitualAdvisor;
+        var labelsEnabled = cfg.Enabled && _priceBook.IsLoaded;
+        var advisorEnabled = advisorCfg.Enabled;
+        if (!labelsEnabled && !advisorEnabled)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+            _ritualShop = null;
             return;
         }
         var now = DateTime.UtcNow;
@@ -920,25 +929,77 @@ public sealed class RadarApp : IDisposable
         if (rewards.Count == 0)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+            _ritualShop = null;
             return;
         }
-        var labels = new List<RitualLabel>(rewards.Count);
+        var labels = labelsEnabled ? new List<RitualLabel>(rewards.Count) : null;
+        var shopRewards = advisorEnabled ? new List<RitualShopReward>(rewards.Count) : null;
+        for (var i = 0; i < rewards.Count; i++)
+        {
+            var r = rewards[i];
+            var stack = Math.Max(1, r.Stack);
+            Pricing.PriceResult? price = null;
+            if (_priceBook.IsLoaded)
+            {
+                // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
+                // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
+                var lookup = r.Rarity == Poe2Live.Rarity.Unique
+                    ? _priceBook.TryByArt(r.Art, r.Name)
+                    : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
+                if (lookup is { } p) price = p;
+            }
+            if (labels is not null && price is { } labelPrice)
+            {
+                var total = RitualAdvisor.StackTotal(labelPrice.Exalted, stack);
+                var thin = labelPrice.LowConfidence(cfg.MinQuantity);
+                var text = _priceBook.Format(total) + (thin ? " ?" : "");
+                // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
+                var color = thin ? 0xFF9A9488u : total >= 5.0 ? 0xFF66E066u : total < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
+                labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin));
+            }
+            if (shopRewards is not null)
+            {
+                var name = string.IsNullOrWhiteSpace(r.Name)
+                    ? (string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art!.Trim())
+                    : r.Name!.Trim();
+                var thin = price is { } shopPrice && shopPrice.LowConfidence(cfg.MinQuantity);
+                shopRewards.Add(new RitualShopReward(i, name, r.Rarity.ToString(), r.Identified, stack,
+                    price?.Exalted,
+                    price is { } totalPrice ? RitualAdvisor.StackTotal(totalPrice.Exalted, stack) : null,
+                    thin));
+            }
+        }
+        _ritualRender = labels is { Count: > 0 } ? new RitualRender(true, labels) : RitualRender.Closed;
+        _ritualShop = shopRewards is { Count: > 0 }
+            ? new RitualShopSnapshot(RitualPageKey(areaHash, rewards), shopRewards)
+            : null;
+    }
+
+    /// <summary>Stable fingerprint for the open Ritual shop page (area + ordered reward grid). Changes when
+    /// rewards appear/disappear or are rerolled so manual browser inputs from an old page are rejected.</summary>
+    private static string RitualPageKey(uint areaHash, List<Poe2Live.RitualReward> rewards)
+    {
+        ulong h = 14695981039346656037UL;
+        void Mix(string? s)
+        {
+            if (!string.IsNullOrEmpty(s))
+                foreach (var ch in s)
+                {
+                    h ^= (byte)ch; h *= 1099511628211UL;
+                    h ^= (byte)(ch >> 8); h *= 1099511628211UL;
+                }
+            h ^= 0x1F; h *= 1099511628211UL;
+        }
+        Mix(areaHash.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var r in rewards)
         {
-            // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
-            // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
-            var pr = r.Rarity == Poe2Live.Rarity.Unique
-                ? _priceBook.TryByArt(r.Art, r.Name)
-                : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
-            if (pr is not { } p) continue;                       // unknown reward → no label
-            var total = p.Exalted * Math.Max(1, r.Stack);
-            var thin = p.LowConfidence(cfg.MinQuantity);
-            var text = _priceBook.Format(total) + (thin ? " ?" : "");
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
-            var color = thin ? 0xFF9A9488u : total >= 5.0 ? 0xFF66E066u : total < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
-            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin));
+            Mix(r.Name);
+            Mix(r.Art);
+            Mix(r.Stack.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Mix(r.Rarity.ToString());
+            Mix(r.Identified ? "1" : "0");
         }
-        _ritualRender = new RitualRender(labels.Count > 0, labels);
+        return h.ToString("X16", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Scan the visible UI tree for loot-tag text (world thread, THROTTLED + invisible-subtree
@@ -1213,6 +1274,7 @@ public sealed class RadarApp : IDisposable
         var rr = _runeRender;
         var ex = _exchangeRender;
         var rit = _ritualRender;
+        var ritualShop = _ritualShop;
         var mr = _monoRender;
         var lt = _lootTags;
 
@@ -1354,7 +1416,8 @@ public sealed class RadarApp : IDisposable
             ReadBytes: _reader.BytesRead + _readerRender.BytesRead + _readerApi.BytesRead,
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
             PresentMs: _window.LastPresentMs,
-            GpuOverlay: _window.IsGpu);
+            GpuOverlay: _window.IsGpu,
+            RitualShop: ritualShop);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
@@ -1587,7 +1650,7 @@ public sealed class RadarApp : IDisposable
         // Rune-crafting reward prices — cheap when the panel is closed (the fingerprint walk bails at the
         // visible-gate step). Publishes its own _runeRender bundle.
         UpdateRuneforge(inGameState);
-        UpdateRitualRewards(inGameState);
+        UpdateRitualRewards(inGameState, areaHash);
         UpdateBattlefield(inGameState, areaHash);
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
