@@ -2,6 +2,7 @@ using System.Globalization;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Grind;
+using POE2Radar.Overlay.Navigation;
 using NumVec2 = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay;
@@ -24,7 +25,7 @@ public sealed record CampaignMapMarkers(IReadOnlyDictionary<uint, string> Labels
 
 /// <summary>One selected target's smoothed A* route: the selection-order color slot (0..7) used to pick
 /// its draw/legend color and the smoothed grid-cell waypoints. Empty <see cref="Points"/> = no path.</summary>
-public readonly record struct SelectedPath(int ColorSlot, IReadOnlyList<(int x, int y)> Points);
+public readonly record struct SelectedPath(int ColorSlot, IReadOnlyList<(int x, int y)> Points, string TargetId);
 public readonly record struct ItemSlotHighlight(nint Element, nint Item, float X, float Y, float W, float H, string Badge, string Color);
 
 /// <summary>A monster HP bar to draw, with everything expensive already decided at world rate: the style
@@ -423,4 +424,5 @@ public sealed record RenderContext(
     // Panel-aware map bundle mode; null keeps the legacy Map.IsVisible -> Map / WorldPaths switch.
     MapOverlayMode? MapOverlay = null,
     // Optional immutable HUD snapshot (preformatted at world rate; null when disabled/hidden/not in map).
-    GrindHudSnapshot? GrindHud = null);
+    GrindHudSnapshot? GrindHud = null,
+    GuidancePrompt? Guidance = null);

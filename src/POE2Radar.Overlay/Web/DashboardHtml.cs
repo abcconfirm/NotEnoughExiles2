@@ -855,6 +855,22 @@ internal static class DashboardHtml
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg">&#10003; saved to config</span></div>
       </section>
 
+      <section class="view" data-view="guidance" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3>Guided Play <span class="tag">&middot; opt-in &middot; display only</span></h3>
+            <div class="row"><div class="rl">Guided Play<small>Show brief prompts near the top of the game screen. They never click or move for you.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="enabled" aria-label="Guided Play enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ritual complete<small>Show the next destination when a route is ready. Completion alerts also work with Ritual Grind off.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="ritualCompletion" aria-label="Ritual completion prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Altar nearby<small>Alert once as you approach an unfinished altar on your selected route.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="ritualApproach" aria-label="Ritual altar nearby cue"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl hint-row">Example &nbsp; <b>Ritual complete &middot; Follow the route to the next altar</b></div></div>
+            <div style="margin-top:12px"><span class="saved" id="savedMsgGuidance">&#10003; saved to config</span></div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="value" hidden>
         <div class="panel-grid">
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
@@ -975,6 +991,7 @@ const pages=[
   ['Radar'],
   ['filters','Display rules','M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2M10 4v4M6 10v4m8 2v4'],
   ['campaign','Campaign','M4 20l5-8-3-5 5-4 8 3-5 5 5 7M3 20h3m11-2h4'],
+  ['guidance','Guidance','M9 18h6m-5 3h4M12 2a7 7 0 0 0-4 12c1 1 1 2 1 4h6c0-2 0-3 1-4a7 7 0 0 0-4-12z'],
   ['landmarks','Landmarks','M5 21V4l7-1 7 3v10l-7-3-7 1'],
   ['atlas','Atlas','M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17'],
   ['settings','Settings','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
@@ -1061,7 +1078,7 @@ function selectPage(id,title){
     renderDrules();
   }
   $('.view:not([hidden])').scrollTop=0;
-  if(id==='settings'||id==='value'||economyCard||terms) loadSettings();
+  if(id==='settings'||id==='value'||id==='guidance'||economyCard||terms) loadSettings();
   if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
@@ -1109,6 +1126,7 @@ async function loadSettings(){
     grindCfg = s.grind || {};
     if(activeTab==='value') loadModVocab().then(()=>renderWaystone());
     renderAutoRadar(s.autoRadar);
+    renderGuidance(s.guidance);
     renderGrindCfg();
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
   }catch(e){}
@@ -1131,6 +1149,17 @@ function renderAutoRadar(settings){
       autoRadarSave=autoRadarSave.then(()=>saveSetting('autoRadar',{[key]:value})).finally(()=>autoRadarPending--);
     };
   });
+}
+
+/* ── Guidance tab ── */
+function renderGuidance(settings){
+  if(!settings) return;
+  $$('[data-gd]').forEach(el=>{ el.checked=!!settings[el.dataset.gd]; });
+}
+function wireGuidance(){
+  $$('[data-gd]').forEach(el=>el.addEventListener('change',()=>{
+    saveSetting('guidance',{[el.dataset.gd]:el.checked});
+  }));
 }
 
 /* ── ground-item pricing (nested object: POST the whole {groundItems}) ── */
@@ -2516,7 +2545,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

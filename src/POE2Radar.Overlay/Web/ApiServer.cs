@@ -640,6 +640,7 @@ public sealed class ApiServer : IDisposable
         allowPartialRoutes = _settings.AllowPartialRoutes,
         cleanObjectiveMarkers = _settings.CleanObjectiveMarkers,
         autoRadar = _settings.AutoRadar,
+        guidance = _settings.Guidance,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
@@ -717,6 +718,16 @@ public sealed class ApiServer : IDisposable
                         Rewards = ReadAutoRadarBool(filters, "rewards", current.Rewards),
                         Mechanics = ReadAutoRadarBool(filters, "mechanics", current.Mechanics),
                         RitualGrind = ReadAutoRadarBool(filters, "ritualGrind", current.RitualGrind),
+                    });
+                    applied.Add(p.Name);
+                    break;
+                case "guidance" when p.Value.ValueKind == JsonValueKind.Object:
+                    var guidance = p.Value;
+                    _settings.EditGuidance(current => current with
+                    {
+                        Enabled = ReadAutoRadarBool(guidance, "enabled", current.Enabled),
+                        RitualCompletion = ReadAutoRadarBool(guidance, "ritualCompletion", current.RitualCompletion),
+                        RitualApproach = ReadAutoRadarBool(guidance, "ritualApproach", current.RitualApproach),
                     });
                     applied.Add(p.Name);
                     break;

@@ -99,6 +99,18 @@ game's map.
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
   saved settings are respected. Unresolved anchors produce no recipe predictions.
+- **Guided Play prompts** (opt-in, off by default) — a dedicated **Guidance** dashboard tab controls short-lived,
+  non-interactive, high-contrast upper-center suggestions drawn by the overlay. **Ritual completion** fires
+  once per area/grid when a real Ritual altar at a previously observed location changes from unfinished to
+  `IconComplete`; it reads raw markers before filtering and works with **Ritual Grind off**. When an existing
+  route has a valid next target after filtering, the prompt adds `Follow the route to …` (next altar, named
+  boss or another destination); it never points at the just-completed altar or edits your selection. With no
+  verified route it stays factual (`Ritual complete`, or `Ritual complete · Next altar marked` only when
+  another real unfinished altar marker is known) and never infers that all Rituals, rewards or the map are
+  complete. **Ritual altar nearby** is a one-shot hysteresis cue for a tracked, unfinished altar already on
+  your selected route (it requires that existing route). One prompt shows at a time; completion preempts the
+  approach cue; prompts expire within a few seconds and clear on disable, zone change/loading, inactive game,
+  Atlas or open panels/shops. No new process reads and no input/actions.
 - **Ritual Reward Advisor** (experimental, off by default) — the world thread reads the open Favours
   panel's reward grid, PriceBook values, Tribute balance, reroll cost, rerolls remaining and each
   reward's purchase cost automatically (live-validated offsets), computes advice from that one coherent
