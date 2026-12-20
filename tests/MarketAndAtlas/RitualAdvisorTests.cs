@@ -326,11 +326,11 @@ internal static class RitualAdvisorTests
             "Summary placement falls back outside the grid when the panel has no room above it");
         var tiny = RitualOverlayLayout.PlaceSummary(new (float X, float Y, float W, float H)[] { (10f, 10f, 300f, 180f) },
             320, 200, 500, 60);
-        Check(tiny.X >= 4 && tiny.Y >= 4 && tiny.X + tiny.W <= 316.01f && tiny.Y + tiny.H <= 196.01f,
-            "Summary placement clamps to a small screen instead of overflowing");
+        Check(tiny.W == 0 && tiny.H == 0,
+            "Hide summary when every placement overlaps a reward");
         var pendingSummary = RitualOverlayLayout.BuildSummary(pendingFee, mixedRewards, 1920, 1080);
-        Check(pendingSummary.Line2.Contains("CHECK", StringComparison.Ordinal),
-            "Check-required plan summary recommends CHECK");
+        Check(pendingSummary.Line2.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal),
+            "Summary explains how to reveal missing defer fees");
 
         // Page invalidation fingerprint (area + ordered grid + balance/reroll state).
         var tribute = new RitualTribute(3501, 1000, 2);
@@ -343,7 +343,8 @@ internal static class RitualAdvisorTests
               pageKey != RitualAdvisor.BuildPageKey(7, [Reward("A", "a"), Reward("B", "b")], tribute with { RerollsRemaining = 1 }),
             "Ritual page fingerprint changes on page, area, reward order/cost, balance or reroll changes");
 
-        // Freshness/stale gating and independent toggles.
+        Check(RitualOverlayPolicy.ScanIntervalMs(true) < RitualOverlayPolicy.StaleMs,
+            "Open rewards refresh before labels expire even with the advisor disabled");
         var now = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
         Check(RitualOverlayPolicy.IsFresh(true, true, 7, 7, now, now.AddMilliseconds(500)) &&
               RitualOverlayPolicy.IsFresh(true, true, 7, 7, now, now.AddMilliseconds(RitualOverlayPolicy.StaleMs)),

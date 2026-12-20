@@ -679,7 +679,7 @@ public sealed class OverlayRenderer : IDisposable
                 rt.FillRectangle(box, _bPanel!);
                 if (r.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
                 _bStyle!.Color = ColorFromU(r.Color);
-                rt.DrawText(r.Text, _tf!, new Rect(box.Left + 3f, top + 1f, box.Right - 2f, top + boxH - 1f),
+                rt.DrawText(r.Text, _tf!, new Rect(box.Left + 3f, top + 1f, boxW - 5f, boxH - 2f),
                     _bStyle, DrawTextOptions.Clip);
             }
         }
@@ -697,7 +697,7 @@ public sealed class OverlayRenderer : IDisposable
                 rt.FillRectangle(box, _bPanel!);
                 _bStyle!.Color = ColorFromU(d.Color);
                 rt.DrawRectangle(box, _bStyle, 1f);
-                rt.DrawText(d.Text, _tf!, new Rect(x + 3f, y + 1f, x + badgeW - 2f, y + badgeH - 1f),
+                rt.DrawText(d.Text, _tf!, new Rect(x + 3f, y + 1f, badgeW - 5f, badgeH - 2f),
                     _bStyle, DrawTextOptions.Clip);
             }
         }
@@ -709,8 +709,8 @@ public sealed class OverlayRenderer : IDisposable
             rt.FillRectangle(box, _bPanel!);
             _bStyle!.Color = ColorFromU(s.Color);
             rt.DrawRectangle(box, _bStyle, 1f);
-            rt.DrawText(s.Line1, _tf!, new Rect(s.X + 5f, s.Y + 3f, s.X + s.W - 4f, s.Y + 18f), _bText!, DrawTextOptions.Clip);
-            rt.DrawText(s.Line2, _tf!, new Rect(s.X + 5f, s.Y + 18f, s.X + s.W - 4f, s.Y + s.H - 2f), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(s.Line1, _tf!, new Rect(s.X + 5f, s.Y + 3f, s.W - 9f, 15f), _bText!, DrawTextOptions.Clip);
+            rt.DrawText(s.Line2, _tf!, new Rect(s.X + 5f, s.Y + 18f, s.W - 9f, s.H - 20f), _bStyle, DrawTextOptions.Clip);
         }
     }
 

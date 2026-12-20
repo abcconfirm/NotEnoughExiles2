@@ -1094,9 +1094,8 @@ public sealed class RadarApp : IDisposable
         }
         var now = DateTime.UtcNow;
         if (now < _nextRitualScanUtc) return;
-        _nextRitualScanUtc = now.AddMilliseconds(advisorEnabled && _ritualShop != null ? 450 : 3000);
         var rewards = _live.ReadRitualRewards(inGameState, _window.Width, _window.Height, out var tribute, advisorEnabled);
-        if (tribute != null) _nextRitualScanUtc = DateTime.UtcNow.AddMilliseconds(450);
+        _nextRitualScanUtc = DateTime.UtcNow.AddMilliseconds(RitualOverlayPolicy.ScanIntervalMs(rewards.Count > 0));
         if (rewards.Count == 0)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;

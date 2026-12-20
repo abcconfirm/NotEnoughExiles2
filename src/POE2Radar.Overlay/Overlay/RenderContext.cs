@@ -86,6 +86,7 @@ public readonly record struct RitualSummaryLabel(float X, float Y, float W, floa
 public static class RitualOverlayPolicy
 {
     public const int StaleMs = 2000;
+    public static int ScanIntervalMs(bool hasRewards) => hasRewards ? 450 : 3000;
 
     public static bool IsFresh(bool open, bool inGame, uint liveAreaHash, uint snapshotAreaHash,
         DateTime capturedUtc, DateTime nowUtc)
@@ -162,8 +163,8 @@ public static class RitualOverlayLayout
         };
         foreach (var c in fallbacks)
             if (Clear(c.X, c.Y)) return (c.X, c.Y, w, h);
-        // Last resort on a tiny screen where no free region remains.
-        return (ClampX(Margin), ClampY(Margin), w, h);
+        // Hide the summary if every placement would obscure rewards.
+        return (Margin, Margin, 0, 0);
     }
 
     public static IReadOnlyList<RitualDecisionLabel> BuildDecisionLabels(
@@ -206,7 +207,8 @@ public static class RitualOverlayLayout
         var rerolls = plan.RerollsRemaining?.ToString(CultureInfo.InvariantCulture) ?? "?";
         var line1 = $"Tribute {before} -> {after}  Rerolls {rerolls}";
         var recommendation = string.IsNullOrWhiteSpace(plan.Banner) ? "Check" : plan.Banner.Trim();
-        var line2 = $"Recommendation: {recommendation.ToUpperInvariant()}";
+        var line2 = plan.Reason.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal)
+            ? $"CHECK · {RitualAdvisor.CheckFeesHint}" : $"Recommendation: {recommendation.ToUpperInvariant()}";
         var color = recommendation.Equals("Reroll", StringComparison.OrdinalIgnoreCase) ? 0xFFE6C84Du
             : recommendation.Equals("Keep", StringComparison.OrdinalIgnoreCase) ? 0xFF66E066u
             : 0xFF8FE3FFu;
