@@ -510,6 +510,29 @@ the correct league, and that blocking the network keeps stale prices flagged whi
 The sub-agent compiled the solution and `tests/MarketAndAtlas` only; no live game, API or test
 execution was performed.
 
+### Pricing degraded-refresh protection (2026-12-20)
+
+`PriceBook` now rejects a degraded poe.ninja refresh atomically instead of publishing a partial
+snapshot. A pass is degraded when a feed is malformed (invalid JSON, missing `lines`, invalid core
+rate, or non-empty `lines` with no usable rows), when a category that populated the prior
+same-league snapshot returns empty or HTTP 400/404, or when the divine or chaos conversion rate is
+missing/non-finite/non-positive. The prior snapshot stays untouched: prices, rates, `LastFetchUtc`,
+`IsStale` state, revision and the version-3 disk cache are unchanged, so old values never inherit a
+new freshness timestamp. The status reports `degraded refresh rejected (...)` with the reason and
+retry window, and the existing 15-minute failure backoff throttles the next attempt.
+
+A category unavailable (HTTP 400/404) or empty when it had no rows in the prior same-league
+snapshot is treated as legitimately absent for that league and does not block a valid pass. Full
+recovery still swaps the complete snapshot and saves the same two-hour cache format; offline
+version-2/version-3 caches remain readable. Request cadence is unchanged (one league lookup when
+needed plus the normal 24-feed pass; systemic transport errors still abort on the first failure).
+`tests/MarketAndAtlas/PriceBookRegression.cs` adds synthetic transport/cache fixtures for
+malformed, empty and missing categories, missing conversion rates, legitimate absent categories,
+new-league rejection/backoff/recovery, stale preservation, disk-cache non-overwrite, revision
+coherency and restart reuse. Verification was offline only: `dotnet build POE2Radar.slnx -c
+Release` and `dotnet run --project tests/MarketAndAtlas -c Release` passed; no live game, network
+feeds or probes were run.
+
 ## Community fork comparison
 
 The inspected download points to `chickyd3v/POE2Radar`. Its main-chain layout precedes 1.0,

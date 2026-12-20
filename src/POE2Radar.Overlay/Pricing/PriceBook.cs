@@ -83,6 +83,9 @@ public sealed class PriceBook
 
     private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1);
 
+    private enum FeedStatus { Ok, Unavailable, Malformed }
+    private readonly record struct FeedResult(NinjaCore? Core, FeedStatus Status, int Rows);
+
     // One immutable published view: indices, rates, league and fetch time always move together.
     private sealed record Snapshot(
         Dictionary<string, PricedItem> ByArt,
@@ -323,29 +326,57 @@ public sealed class PriceBook
 
             var byArt = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
             var byName = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
+            var prior = _snapshot;
+            var priorCategories = prior.HasData &&
+                string.Equals(prior.League, league, StringComparison.OrdinalIgnoreCase)
+                ? PopulatedCategories(prior) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var malformed = new List<string>();
+            var missing = new List<string>();
 
             double? exPerDivine = null;
             double? exPerChaos = null;
             foreach (var type in ExchangeTypes)
             {
-                var core = await FetchExchangeAsync(lg, type, byArt, byName).ConfigureAwait(false);
-                exPerDivine ??= core?.ExaltedPer("divine");
-                exPerChaos ??= core?.ExaltedPer("chaos");
+                var feed = await FetchExchangeAsync(lg, type, byArt, byName).ConfigureAwait(false);
+                if (feed.Status == FeedStatus.Malformed) malformed.Add(type);
+                else
+                {
+                    if (priorCategories.Contains(type) && (feed.Status == FeedStatus.Unavailable || feed.Rows == 0))
+                        missing.Add(type);
+                    if (feed.Status == FeedStatus.Ok)
+                    {
+                        exPerDivine ??= ValidRate(feed.Core, "divine");
+                        exPerChaos ??= ValidRate(feed.Core, "chaos");
+                    }
+                }
             }
             foreach (var type in UniqueTypes)
             {
-                var core = await FetchUniquesAsync(lg, type, byArt, byName).ConfigureAwait(false);
-                exPerDivine ??= core?.ExaltedPer("divine");
-                exPerChaos ??= core?.ExaltedPer("chaos");
+                var feed = await FetchUniquesAsync(lg, type, byArt, byName).ConfigureAwait(false);
+                if (feed.Status == FeedStatus.Malformed) malformed.Add(type);
+                else
+                {
+                    if (priorCategories.Contains(type) && (feed.Status == FeedStatus.Unavailable || feed.Rows == 0))
+                        missing.Add(type);
+                    if (feed.Status == FeedStatus.Ok)
+                    {
+                        exPerDivine ??= ValidRate(feed.Core, "divine");
+                        exPerChaos ??= ValidRate(feed.Core, "chaos");
+                    }
+                }
             }
 
             if (byArt.Count == 0 && byName.Count == 0) { Fail(generation, "fetch returned no rows"); return; }
 
-            var snap = new Snapshot(
-                byArt, byName,
-                exPerDivine is double d && double.IsFinite(d) && d > 0 ? d : 1,
-                exPerChaos is double c && double.IsFinite(c) && c > 0 ? c : 1,
-                league, source, _utcNow());
+            if (malformed.Count > 0 || missing.Count > 0 || exPerDivine is not double divineRate || exPerChaos is not double chaosRate)
+            {
+                var reason = malformed.Count > 0 ? $"malformed {string.Join(", ", malformed)}" :
+                    missing.Count > 0 ? $"missing/empty {string.Join(", ", missing)}" : "missing conversion rates";
+                Fail(generation, $"degraded refresh rejected ({reason}); keeping previous prices, retry in {Math.Max(0, RetryIntervalMinutes)}m");
+                return;
+            }
+
+            var snap = new Snapshot(byArt, byName, divineRate, chaosRate, league, source, _utcNow());
             lock (_gate)
             {
                 if (generation != _generation)
@@ -363,6 +394,17 @@ public sealed class PriceBook
         }
         catch (Exception ex) { Fail(generation, $"fetch failed: {ex.Message}"); }
     }
+
+    private static HashSet<string> PopulatedCategories(Snapshot snap)
+    {
+        var categories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in snap.ByArt.Values) categories.Add(item.Category);
+        foreach (var item in snap.ByName.Values) categories.Add(item.Category);
+        return categories;
+    }
+
+    private static double? ValidRate(NinjaCore? core, string currency) =>
+        core?.ExaltedPer(currency) is double rate && double.IsFinite(rate) && rate > 0 ? rate : null;
 
     private void Fail(int generation, string status)
     {
@@ -400,7 +442,7 @@ public sealed class PriceBook
         return leagues.FirstOrDefault()?.Id ?? "";
     }
 
-    private async Task<NinjaCore?> FetchExchangeAsync(string leagueEscaped, string type,
+    private async Task<FeedResult> FetchExchangeAsync(string leagueEscaped, string type,
         Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
         var url = $"{NinjaExchange}?league={leagueEscaped}&type={type}";
@@ -411,11 +453,11 @@ public sealed class PriceBook
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
         {
-            return null; // Categories can be unavailable in some leagues.
+            return new FeedResult(null, FeedStatus.Unavailable, 0); // Categories can be unavailable in some leagues.
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return new FeedResult(null, FeedStatus.Malformed, 0); }
         if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate ||
-            !double.IsFinite(rate) || rate <= 0) return null;
+            !double.IsFinite(rate) || rate <= 0) return new FeedResult(null, FeedStatus.Malformed, 0);
 
         // items[] maps id → name/image; join the priced lines[] to it by id.
         var meta = new Dictionary<string, NinjaItem>(StringComparer.Ordinal);
@@ -423,6 +465,7 @@ public sealed class PriceBook
             foreach (var it in data.Items)
                 if (!string.IsNullOrEmpty(it.Id)) meta[it.Id] = it;
 
+        var rows = 0;
         foreach (var ln in data.Lines)
         {
             if (ln.Id.ValueKind != JsonValueKind.String) continue; // exchange ids are strings
@@ -439,11 +482,13 @@ public sealed class PriceBook
             Upsert(byName, Normalize(m.Name), item);
             var art = ArtBasenameFromIcon(m.Image);
             if (art != null) Upsert(byArt, art, item, preferVolume: true);
+            rows++;
         }
-        return data.Core;
+        if (data.Lines.Count > 0 && rows == 0) return new FeedResult(null, FeedStatus.Malformed, 0);
+        return new FeedResult(data.Core, FeedStatus.Ok, rows);
     }
 
-    private async Task<NinjaCore?> FetchUniquesAsync(string leagueEscaped, string type,
+    private async Task<FeedResult> FetchUniquesAsync(string leagueEscaped, string type,
         Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
         var url = $"{NinjaStashItem}?league={leagueEscaped}&type={type}";
@@ -454,12 +499,13 @@ public sealed class PriceBook
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
         {
-            return null;
+            return new FeedResult(null, FeedStatus.Unavailable, 0);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return new FeedResult(null, FeedStatus.Malformed, 0); }
         if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate ||
-            !double.IsFinite(rate) || rate <= 0) return null;
+            !double.IsFinite(rate) || rate <= 0) return new FeedResult(null, FeedStatus.Malformed, 0);
 
+        var rows = 0;
         foreach (var ln in data.Lines)
         {
             if (string.IsNullOrWhiteSpace(ln.Name) || !double.IsFinite(ln.PrimaryValue) || ln.PrimaryValue <= 0) continue;
@@ -475,8 +521,10 @@ public sealed class PriceBook
                 Upsert(byArt, art, item, preferVolume: true);
                 if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byArt, VariantKey(art, ln.BaseType), item, preferVolume: true);
             }
+            rows++;
         }
-        return data.Core;
+        if (data.Lines.Count > 0 && rows == 0) return new FeedResult(null, FeedStatus.Malformed, 0);
+        return new FeedResult(data.Core, FeedStatus.Ok, rows);
     }
 
     /// <summary>Insert/replace on a key collision. For uniques the common listing wins. By ART,

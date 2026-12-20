@@ -1,5 +1,6 @@
 #nullable enable
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
@@ -53,12 +54,15 @@ internal static class PriceBookRegression
         File.WriteAllText(path, JsonSerializer.Serialize(dto));
     }
 
-    private static string FeedResponse(string url, double exOrb, double uniqueEx)
+    private static string FeedResponse(string url, double exOrb, double uniqueEx,
+        bool includeDivine = true, bool includeChaos = true)
     {
         if (url.Contains("/economy/leagues", StringComparison.Ordinal))
             return """[{"id":"test-sc","name":"Test SC"},{"id":"test-hc","name":"Test HC"}]""";
 
-        var rates = new Dictionary<string, double> { ["exalted"] = 1, ["divine"] = 1.0 / 128.0, ["chaos"] = 1.0 / 32.0 };
+        var rates = new Dictionary<string, double> { ["exalted"] = 1 };
+        if (includeDivine) rates["divine"] = 1.0 / 128.0;
+        if (includeChaos) rates["chaos"] = 1.0 / 32.0;
         if (url.Contains("/exchange/", StringComparison.Ordinal) && url.Contains("type=Currency", StringComparison.Ordinal))
         {
             return JsonSerializer.Serialize(new
@@ -107,6 +111,8 @@ internal static class PriceBookRegression
         public double UniqueEx = 300;
         public int Mode; // 0 = success, 1 = network error, 2 = empty feeds
         public TaskCompletionSource<string>? FirstGate;
+        public Func<string, string?>? Override;
+        public Func<string, Exception?>? Throw;
 
         public int Count { get { lock (Requests) return Requests.Count; } }
 
@@ -123,6 +129,8 @@ internal static class PriceBookRegression
             if (first && FirstGate != null) return FirstGate.Task;
             if (Mode == 1) throw new HttpRequestException("offline");
             if (Mode == 2) return Task.FromResult(EmptyResponse());
+            if (Throw?.Invoke(url) is { } thrown) throw thrown;
+            if (Override?.Invoke(url) is { } payload) return Task.FromResult(payload);
             return Task.FromResult(FeedResponse(url, ExaltedOrbEx, UniqueEx));
         }
     }
@@ -132,6 +140,7 @@ internal static class PriceBookRegression
         FormattingAndLookup();
         CacheExpiryRestartAndSingleFlight();
         FailureBackoffAndNoInventedPrices();
+        DegradedRefreshProtection();
         LeagueSeparationAndInFlightDiscard();
         StashStackFormatting();
     }
@@ -287,6 +296,151 @@ internal static class PriceBookRegression
             Check(emptyServer.Count <= 2, "Cold fetch failure aborts after league lookup + first feed");
         }
         finally { Cleanup(path); Cleanup(emptyPath); }
+    }
+
+    private static void DegradedRefreshProtection()
+    {
+        var variants = new (string Label, Func<string, string?>? Override, Func<string, Exception?>? Throw)[]
+        {
+            ("malformed", url => url.Contains("type=UniqueWeapons", StringComparison.Ordinal) ? "{\"core\":" : null, null),
+            ("empty", url => url.Contains("type=UniqueWeapons", StringComparison.Ordinal) ? EmptyResponse() : null, null),
+            ("unavailable", null, url => url.Contains("type=UniqueWeapons", StringComparison.Ordinal)
+                ? new HttpRequestException("missing", null, HttpStatusCode.NotFound) : null),
+        };
+        foreach (var (label, over, thrown) in variants)
+        {
+            var path = TempCache();
+            try
+            {
+                var now = Utc(20, 12);
+                var fetched = now.AddMinutes(-121);
+                WriteCache(path, "test-sc", "Test SC", fetched);
+                var cachedBefore = File.ReadAllText(path);
+                var server = new FakeServer { ExaltedOrbEx = 25, UniqueEx = 400, Override = over, Throw = thrown };
+                var book = new PriceBook(path, null, () => now, server.Get);
+                Check(book.TryByName("Exalted Orb")?.Exalted == 20 && book.TryByName("Test Unique")?.Exalted == 300 &&
+                      book.IsStale && book.Revision == 1, $"{label}: stale same-league cache starts intact");
+                book.RefreshIfDue();
+                book.PendingRefresh.GetAwaiter().GetResult();
+                Check(book.Status.Contains("degraded", StringComparison.OrdinalIgnoreCase) &&
+                      book.Status.Contains("retry", StringComparison.OrdinalIgnoreCase),
+                    $"{label}: degraded refresh reports rejection and retry");
+                Check(book.TryByName("Exalted Orb")?.Exalted == 20 && book.TryByName("Test Unique")?.Exalted == 300 &&
+                      book.TryByArt("TestUnique")?.Exalted == 300,
+                    $"{label}: degraded refresh keeps prior known-good prices");
+                Check(book.LastFetchUtc == fetched && book.IsStale && book.Revision == 1 && !book.Refreshing,
+                    $"{label}: old data never becomes fresh or bumps revision");
+                Check(book.ExPerDivine == 150 && book.ExPerChaos == 50,
+                    $"{label}: known-good conversion rates survive");
+                Check(server.Count == 24, $"{label}: one ordinary 24-feed pass, no request amplification");
+                Check(File.ReadAllText(path) == cachedBefore, $"{label}: degraded refresh does not overwrite disk cache");
+
+                now = now.AddMinutes(5);
+                for (var i = 0; i < 20; i++) book.RefreshIfDue();
+                Check(server.Count == 24, $"{label}: degraded retry backs off for 15 minutes");
+
+                now = now.AddMinutes(15);
+                server.Override = null;
+                server.Throw = null;
+                server.ExaltedOrbEx = 30;
+                server.UniqueEx = 450;
+                book.RefreshIfDue();
+                book.PendingRefresh.GetAwaiter().GetResult();
+                Check(book.TryByName("Exalted Orb")?.Exalted == 30 && book.TryByName("Test Unique")?.Exalted == 450 &&
+                      book.TryByArt("TestUnique")?.Exalted == 450 && !book.IsStale && book.LastFetchUtc == now &&
+                      book.Revision == 2 && server.Count == 48,
+                    $"{label}: full recovery publishes fresh data in one pass");
+
+                var restarted = new PriceBook(path, null, () => now, server.Get);
+                for (var i = 0; i < 20; i++) restarted.RefreshIfDue();
+                Check(restarted.TryByName("Exalted Orb")?.Exalted == 30 &&
+                      restarted.TryByArt("TestUnique")?.Exalted == 450 &&
+                      restarted.LastFetchUtc == now && !restarted.IsStale && server.Count == 48,
+                    $"{label}: recovered two-hour cache is reused across restart");
+            }
+            finally { Cleanup(path); }
+        }
+
+        // Missing conversion rates reject the pass instead of falling back to an invented 1:1 rate.
+        foreach (var (label, includeDivine, includeChaos) in new[] { ("no divine", false, true), ("no chaos", true, false) })
+        {
+            var path = TempCache();
+            try
+            {
+                var now = Utc(20, 12);
+                var fetched = now.AddMinutes(-121);
+                WriteCache(path, "test-sc", "Test SC", fetched);
+                var server = new FakeServer
+                {
+                    Override = url => url.Contains("/economy/leagues", StringComparison.Ordinal)
+                        ? null : FeedResponse(url, 25, 400, includeDivine, includeChaos),
+                };
+                var book = new PriceBook(path, null, () => now, server.Get);
+                book.RefreshIfDue();
+                book.PendingRefresh.GetAwaiter().GetResult();
+                Check(book.Status.Contains("degraded", StringComparison.OrdinalIgnoreCase) &&
+                      book.Status.Contains("rate", StringComparison.OrdinalIgnoreCase),
+                    $"{label}: missing conversion rates are rejected explicitly");
+                Check(book.TryByName("Exalted Orb")?.Exalted == 20 && book.ExPerDivine == 150 &&
+                      book.ExPerChaos == 50 && book.IsStale && book.LastFetchUtc == fetched,
+                    $"{label}: prior prices/rates survive without an invented fallback");
+            }
+            finally { Cleanup(path); }
+        }
+
+        // A degraded first fetch for a new league publishes nothing; old league data is gone and stays gone.
+        var newPath = TempCache();
+        try
+        {
+            var now = Utc(20, 12);
+            WriteCache(newPath, "test-sc", "Test SC", now.AddMinutes(-121));
+            var server = new FakeServer { ExaltedOrbEx = 25, UniqueEx = 400 };
+            var book = new PriceBook(newPath, null, () => now, server.Get);
+            book.SetDetectedLeague("Test HC");
+            Check(!book.IsLoaded && book.TryByName("Exalted Orb") is null,
+                "New league drops the old league cache before fetching");
+            var revision = book.Revision;
+            server.Override = url => url.Contains("type=UniqueWeapons", StringComparison.Ordinal) ? "not json" : null;
+            book.RefreshIfDue();
+            book.PendingRefresh.GetAwaiter().GetResult();
+            Check(!book.IsLoaded && book.League == "" && book.TryByName("Exalted Orb") is null && book.IsStale &&
+                  book.Revision == revision, "Degraded new-league fetch publishes nothing and preserves revision");
+            Check(book.Status.Contains("degraded", StringComparison.OrdinalIgnoreCase),
+                "Degraded new-league fetch reports rejection");
+            Check(server.Count == 25, "New league degraded fetch is one league lookup plus one feed pass");
+            now = now.AddMinutes(5);
+            for (var i = 0; i < 20; i++) book.RefreshIfDue();
+            Check(server.Count == 25, "Degraded new-league retry is throttled");
+            now = now.AddMinutes(15);
+            server.Override = null;
+            book.RefreshIfDue();
+            book.PendingRefresh.GetAwaiter().GetResult();
+            Check(book.League == "test-hc" && book.IsLoaded && !book.IsStale &&
+                  book.TryByName("Exalted Orb")?.Exalted == 25 && book.TryByName("Test Unique")?.Exalted == 400 &&
+                  server.Count == 50, "New league recovers after backoff with fresh prices");
+        }
+        finally { Cleanup(newPath); }
+
+        // An unavailable category with no prior rows is legitimately absent from the league, not degradation.
+        var absentPath = TempCache();
+        try
+        {
+            var now = Utc(20, 12);
+            WriteCache(absentPath, "test-sc", "Test SC", now.AddMinutes(-121));
+            var server = new FakeServer
+            {
+                ExaltedOrbEx = 40, UniqueEx = 500,
+                Throw = url => url.Contains("type=Verisium", StringComparison.Ordinal)
+                    ? new HttpRequestException("absent", null, HttpStatusCode.NotFound) : null,
+            };
+            var book = new PriceBook(absentPath, null, () => now, server.Get);
+            book.RefreshIfDue();
+            book.PendingRefresh.GetAwaiter().GetResult();
+            Check(!book.IsStale && book.TryByName("Exalted Orb")?.Exalted == 40 &&
+                  book.TryByName("Test Unique")?.Exalted == 500 && server.Count == 24,
+                "Unavailable category with no prior rows does not block a valid refresh");
+        }
+        finally { Cleanup(absentPath); }
     }
 
     private static void LeagueSeparationAndInFlightDiscard()
