@@ -4,9 +4,11 @@ namespace POE2Radar.Core.Game;
 
 public sealed partial class Poe2Live
 {
-    public readonly record struct ItemModInfo(string ModId, IReadOnlyList<int> Values, IReadOnlyList<string> TranslatedLines);
+    public readonly record struct ItemModInfo(string ModId, IReadOnlyList<int> Values, IReadOnlyList<string> TranslatedLines,
+        AffixKind Kind = AffixKind.Explicit);
     public readonly record struct ItemDetails(nint ItemAddr, Rarity Rarity, bool Identified, string Metadata,
-        string? BaseName, int Sockets, IReadOnlyList<ItemModInfo> Mods, string? Art = null, int Stack = 1);
+        string? BaseName, int Sockets, IReadOnlyList<ItemModInfo> Mods, string? Art = null, int Stack = 1,
+        int? ItemLevel = null);
     public readonly record struct UiItemSlot(UiItemPanelKind Panel, nint Element, ItemDetails Item, float X, float Y, float W, float H, bool InViewport = true);
     public sealed record ItemPanelScan(IReadOnlyList<UiItemSlot> Slots, bool Complete);
 
@@ -116,11 +118,12 @@ public sealed partial class Poe2Live
                     var (rarity, art, identified, name) = ReadIdentityFromItem(r.Item);
                     var inspection = inspectMods && kind != UiItemPanelKind.Inventory ? InspectItem(r.Item, identified) : null;
                     var mods = inspection?.Affixes.Select(a => new ItemModInfo(a.Id, a.Values,
-                        ItemModTranslator.Shared.RenderMod(a.Id, a.Values))).ToArray() ?? [];
+                        ItemModTranslator.Shared.RenderMod(a.Id, a.Values), a.Kind)).ToArray() ?? [];
                     var stack = 1;
                     if (valuation && ResolveComponent(r.Item, "Stack") is var stackComp && stackComp != 0 &&
                         _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out var count) && count > 0) stack = count;
-                    details = new ItemDetails(r.Item, rarity, identified, metadata, name, inspection?.SocketCount ?? 0, mods, art, stack);
+                    details = new ItemDetails(r.Item, rarity, identified, metadata, name, inspection?.SocketCount ?? 0, mods, art, stack,
+                        inspection?.ItemLevel);
                     itemCache[r.Item] = details;
                 }
                 result.Add(new UiItemSlot(kind, r.Element, details, r.X, r.Y, r.W, r.H, inViewport));

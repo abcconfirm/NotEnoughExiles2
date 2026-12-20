@@ -450,4 +450,5 @@ PriceBookRegression.Run();
 
 PanelMapRegression.Run();
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
+WaystoneTabletFixtures.Run(Check);
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");

@@ -35,6 +35,7 @@ namespace POE2Radar.Overlay.Web;
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
+///   GET  /api/waystone            — hovered waystone/tablet card + visible stash/vendor profile matches
 /// </summary>
 public sealed class ApiServer : IDisposable
 {
@@ -68,6 +69,7 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
     private readonly Func<object>? _stashValue;
+    private readonly Func<object>? _waystone;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -91,7 +93,8 @@ public sealed class ApiServer : IDisposable
         int port = 7777,
         Func<object>? expeditionProvider = null,
         Func<string, object>? expeditionAction = null,
-        Func<object>? stashProvider = null)
+        Func<object>? stashProvider = null,
+        Func<object>? waystoneProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -101,6 +104,7 @@ public sealed class ApiServer : IDisposable
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
         _stashValue = stashProvider;
+        _waystone = waystoneProvider;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -204,6 +208,10 @@ public sealed class ApiServer : IDisposable
 
             case "/stash":
                 Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
+                break;
+
+            case "/api/waystone":
+                Write(ctx, 200, JsonSerializer.Serialize(_waystone?.Invoke() ?? new { enabled = false, hover = (object?)null, matches = Array.Empty<object>() }, Json));
                 break;
 
             case "/landmarks":
@@ -566,6 +574,7 @@ public sealed class ApiServer : IDisposable
         groundItems = _settings.GroundItems, // ground-item value overlay (enabled / highlight threshold / league)
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
         itemHighlight = _settings.ItemHighlight,
+        waystoneAnalyzer = _settings.WaystoneAnalyzer,
         rareScoring = _settings.RareScoring,
         stashValue = _settings.StashValue,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
@@ -666,6 +675,14 @@ public sealed class ApiServer : IDisposable
                             _settings.ItemHighlight = highlights;
                             applied.Add(p.Name);
                         }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "waystoneAnalyzer" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var analyzer = p.Value.Deserialize<WaystoneAnalyzerSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (analyzer != null) { analyzer.Sanitize(); _settings.WaystoneAnalyzer = analyzer; applied.Add(p.Name); }
                     }
                     catch (JsonException) { }
                     break;

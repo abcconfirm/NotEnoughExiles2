@@ -52,6 +52,16 @@ game's map.
   hints, and currency-relative colors. Traditional Chinese item names match English market entries.
   Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
   the visible open stash tab and backpack. Partial scans are indicated in the panel.
+- **Waystone & Precursor Tablet analyzer (experimental, off by default)** — shows a readable card
+  beside the hover price chip and in the dashboard for Waystones (Tier 1–16) and Precursor Tablets
+  in inventory, stash and vendor UIs. The card lists kind/base, tier with unknown area level or
+  tablet type/uses, item level when read, all translated implicit/explicit mods with raw ID+value
+  fallback, documented danger/reward flags, a simple score/keep hint and an optional labelled
+  base-item price estimate. Editable dashboard profiles (minimum tier, tablet type/minimum uses,
+  required AND/OR mod clauses and avoided NOT clauses) highlight visible stash/vendor matches
+  through the existing highlight pipeline. A user-click button copies simple stash search text
+  (no input automation). `--waystone-probe` in Research prints hovered metadata, mods,
+  translations and flags for later live validation.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
@@ -82,7 +92,7 @@ game's map.
   dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
-  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`, `/api/waystone`.
 
 ## Panel-aware map overlay
 
