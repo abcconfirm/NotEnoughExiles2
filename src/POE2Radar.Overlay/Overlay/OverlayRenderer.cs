@@ -663,22 +663,54 @@ public sealed class OverlayRenderer : IDisposable
 
     /// <summary>Ritual tribute-shop reward values: a value chip centered on the bottom edge of each reward
     /// tile in the open shop. Rects are screen-space (already scaled in Poe2Live.ReadRitualRewards); text +
-    /// tier color are precomputed in RadarApp. High-value rewards get a gold border. No world projection.</summary>
+    /// tier color are precomputed in RadarApp. High-value rewards get a gold border. No world projection.
+    /// The same method draws the advisor's compact tile verdicts and noninteractive panel-local summary.</summary>
     private void DrawRitualRewards(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        if (ctx.RitualRewards is not { Count: > 0 } labels) return;
-        const float boxH = 20f;
-        foreach (var r in labels)
+        if (ctx.RitualRewards is { Count: > 0 } labels)
         {
-            var boxW = MathF.Max(44f, 7.5f * (r.Text.Length + 1));
-            var cx = r.X + r.W * 0.5f;
-            var top = r.Y + r.H - boxH;            // sit on the tile's bottom edge
-            var box = new Vortice.RawRectF(cx - boxW * 0.5f, top, cx + boxW * 0.5f, top + boxH);
+            const float boxH = 20f;
+            foreach (var r in labels)
+            {
+                var boxW = MathF.Max(44f, 7.5f * (r.Text.Length + 1));
+                var cx = r.X + r.W * 0.5f;
+                var top = r.Y + r.H - boxH;            // sit on the tile's bottom edge
+                var box = new Vortice.RawRectF(cx - boxW * 0.5f, top, cx + boxW * 0.5f, top + boxH);
+                rt.FillRectangle(box, _bPanel!);
+                if (r.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
+                _bStyle!.Color = ColorFromU(r.Color);
+                rt.DrawText(r.Text, _tf!, new Rect(box.Left + 3f, top + 1f, box.Right - 2f, top + boxH - 1f),
+                    _bStyle, DrawTextOptions.Clip);
+            }
+        }
+        if (ctx.RitualDecisions is { Count: > 0 } verdicts)
+        {
+            const float badgeH = 16f;
+            foreach (var d in verdicts)
+            {
+                if (!float.IsFinite(d.X) || !float.IsFinite(d.Y) || !float.IsFinite(d.W) || !float.IsFinite(d.H)) continue;
+                if (string.IsNullOrEmpty(d.Text)) continue;
+                var badgeW = MathF.Max(32f, 7.5f * (d.Text.Length + 1));
+                var x = Math.Clamp(d.X + 2f, 2f, MathF.Max(2f, ctx.WindowWidth - badgeW - 2f));
+                var y = Math.Clamp(d.Y + 2f, 2f, MathF.Max(2f, ctx.WindowHeight - badgeH - 2f));
+                var box = new Vortice.RawRectF(x, y, x + badgeW, y + badgeH);
+                rt.FillRectangle(box, _bPanel!);
+                _bStyle!.Color = ColorFromU(d.Color);
+                rt.DrawRectangle(box, _bStyle, 1f);
+                rt.DrawText(d.Text, _tf!, new Rect(x + 3f, y + 1f, x + badgeW - 2f, y + badgeH - 1f),
+                    _bStyle, DrawTextOptions.Clip);
+            }
+        }
+        if (ctx.RitualSummary is { } s)
+        {
+            if (!float.IsFinite(s.X) || !float.IsFinite(s.Y) || !float.IsFinite(s.W) || !float.IsFinite(s.H) ||
+                s.W <= 0 || s.H <= 0) return;
+            var box = new Vortice.RawRectF(s.X, s.Y, s.X + s.W, s.Y + s.H);
             rt.FillRectangle(box, _bPanel!);
-            if (r.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
-            _bStyle!.Color = ColorFromU(r.Color);
-            rt.DrawText(r.Text, _tf!, new Rect(box.Left + 3f, top + 1f, box.Right - 2f, top + boxH - 1f),
-                _bStyle, DrawTextOptions.Clip);
+            _bStyle!.Color = ColorFromU(s.Color);
+            rt.DrawRectangle(box, _bStyle, 1f);
+            rt.DrawText(s.Line1, _tf!, new Rect(s.X + 5f, s.Y + 3f, s.X + s.W - 4f, s.Y + 18f), _bText!, DrawTextOptions.Clip);
+            rt.DrawText(s.Line2, _tf!, new Rect(s.X + 5f, s.Y + 18f, s.X + s.W - 4f, s.Y + s.H - 2f), _bStyle, DrawTextOptions.Clip);
         }
     }
 

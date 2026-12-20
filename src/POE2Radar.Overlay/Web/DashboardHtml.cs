@@ -636,27 +636,15 @@ internal static class DashboardHtml
           </div>
           <div class="card" data-page="ritual" hidden>
             <h3>Ritual Reward Advisor <span class="tag">&middot; experimental &middot; read-only</span></h3>
-            <div class="row"><div class="rl">Enabled<small>plan Take / Defer / Pass from the open tribute shop and market prices; off by default until live-validated</small></div>
+            <div class="row"><div class="rl">Enabled<small>draw Take / Defer / Pass / Check labels on reward tiles plus a compact tribute, planned remaining, rerolls and recommendation summary on the open Favours page; off by default until live-validated</small></div>
               <label class="sw"><input type="checkbox" data-ra="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Reserve for future deferrals<small>tribute held back unless final page / no defer risk</small></div>
+            <div class="row"><div class="rl">Preferred reserve (tribute, optional)<small>soft preference to keep tribute available for deferrals; default 0 (no required reserve)</small></div>
               <input class="numin" type="number" step="50" min="0" data-ra="reserveTribute"></div>
             <div class="row"><div class="rl">Good value per tribute (Ex)<small>minimum Exalted per tribute to Take; also the reroll benchmark</small></div>
               <input class="numin" type="number" step="0.001" min="0" data-ra="minValuePerTributeEx"></div>
-            <div class="row"><div class="rl">Valuable defer minimum (Ex)<small>defer unaffordable or reserve-breaking rewards at or above this value</small></div>
+            <div class="row"><div class="rl">Valuable defer minimum (Ex)<small>defer unaffordable or preferred-reserve-blocked rewards at or above this value</small></div>
               <input class="numin" type="number" step="1" min="0" data-ra="valuableMinEx"></div>
-            <div class="row"><div class="rl hint-row">Prices update automatically. Open Defer in game once per page to read all fees. You choose all actions in game.</div></div>
-            <div id="ritualStatus" class="hint-row" style="margin:6px 0"></div>
-            <div id="ritualManual" hidden>
-              <details id="ritualFallback"><summary>Missing shop values</summary>
-              <div class="row"><div class="rl">Tribute balance</div><input class="numin" type="number" step="1" min="0" id="ritualBalance"></div>
-              <div class="row"><div class="rl">Reroll cost (tribute)<small>leave blank if unknown</small></div><input class="numin" type="number" step="1" min="0" id="ritualRerollCost"></div>
-              <div class="row"><div class="rl">Rerolls remaining<small>leave blank if unknown</small></div><input class="numin" type="number" step="1" min="0" id="ritualRerolls"></div>
-              <div class="row"><div class="rl">Final page / no defer risk<small>ignore the reserve and disable deferral</small></div>
-                <label class="sw"><input type="checkbox" id="ritualFinalPage"><span class="track"></span><span class="knob"></span></label></div>
-              </details>
-              <div id="ritualRewards"></div>
-            </div>
-            <div id="ritualPlan" style="margin-top:10px"></div>
+            <div class="row"><div class="rl hint-row">This tab only stores preferences. The overlay reads the open Favours page and computes advice locally; no game input is sent. Missing prices, costs, quotes or rerolls show CHECK, and missing defer fees hint &ldquo;Open Defer to check fees&rdquo;.</div></div>
           </div>
           </div>
           <div class="card" id="ruleCard" style="grid-column:1/-1">
@@ -1101,7 +1089,6 @@ async function tick(){
     if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
     if(activeTab==='expedition') pollExpedition(false);
     if(activeTab==='campaign'||activeTab==='ritual') pollAutoRadar();
-    if(activeTab==='ritual') renderRitual(state.ritualShop);
   }catch(e){ setConn(false); }
 }
 
@@ -1483,145 +1470,14 @@ function renderExchangeLive(){
   if(!a.enabled) html+='<div class="hint-row">Enable the experimental cross-rate helper in settings to show reference, spread, gain and row annotations.</div>';
   box.innerHTML=html;
 }
-/* ── Ritual Reward Advisor (experimental; live shop grid + manual page inputs) ── */
-let ra = null, ritualPageKey = '', ritualShopSig = '', ritualInputs = null, ritualAdviceReq = 0, ritualAdviceTimer = 0;
+/* ── Ritual Reward Advisor (settings only; live advice is computed and drawn by the overlay) ── */
+let ra = null;
 function renderRitualAdvisor(){
-  if(ra){
-    $$('[data-ra]').forEach(el=>{
-      const k=el.dataset.ra;
-      if(el.type==='checkbox') el.checked=!!ra[k];
-      else if(ra[k]!==undefined && ra[k]!==null) el.value=ra[k];
-    });
-  }
-  renderRitual(state && state.ritualShop);
-}
-function resetRitualInputs(pageKey){
-  ritualInputs={pageKey:pageKey||'',balance:'',rerollCost:'',rerollsRemaining:'',finalPage:false,rewards:{}};
-  const b=$('#ritualBalance'), rc=$('#ritualRerollCost'), rr=$('#ritualRerolls'), fp=$('#ritualFinalPage');
-  if(b) b.value=''; if(rc) rc.value=''; if(rr) rr.value=''; if(fp) fp.checked=false;
-}
-function renderRitualRewardRows(shop){
-  const list=$('#ritualRewards'); if(!list) return;
-  const fmt=v=>v==null?'—':(Math.round(v*100)/100).toLocaleString();
-  list.innerHTML=(shop.rewards||[]).map(r=>{
-    const rec=(ritualInputs && ritualInputs.rewards[r.slot])||{};
-    const valTxt=r.totalValueEx==null
-      ? '<span style="opacity:.6">no market price</span>'
-      : '<b>'+fmt(r.totalValueEx)+' ex</b>'+(r.stack>1&&r.unitValueEx!=null?' <span style="opacity:.65">('+fmt(r.unitValueEx)+' ex ×'+r.stack+')</span>':'')+(r.lowConfidence?' ?':'');
-    const input=(key,label,step=1)=>'<label>'+label+' <input class="numin" style="width:92px" type="number" min="0" step="'+step+'" data-rr="'+key+'" value="'+esc(rec[key]??'')+'"></label>';
-    const missing=[
-      r.tributeCost==null?input('cost','Tribute cost'):'',
-      r.deferCost==null?input('deferCost','Defer fee'):'',
-      r.totalValueEx==null?input('valueEx','Value (Ex)',0.1):''
-    ].filter(Boolean);
-    return '<div class="ritual-rr" data-slot="'+r.slot+'" style="border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:7px 0">'
-      +'<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>#'+(r.slot+1)+' '+esc(r.name)+'</b><span>'+(r.stack>1?'×'+r.stack+' · ':'')+valTxt+'</span></div>'
-      +'<div style="font-size:12px">Buy '+fmt(r.tributeCost)+' · Defer '+fmt(r.deferCost)+' tribute</div>'
-      +'<div class="ritual-decision" data-decision="'+r.slot+'" style="margin-top:6px;font-size:12px;opacity:.85"></div>'
-      +(missing.length?'<details style="font-size:12px;margin-top:6px"><summary>Optional values</summary>'+missing.join(' ')+'</details>':'')+'</div>';
-  }).join('');
-}
-function renderRitual(shop){
-  const st=$('#ritualStatus'), manual=$('#ritualManual'), list=$('#ritualRewards'), plan=$('#ritualPlan');
-  if(!ra?.enabled || !shop?.rewards?.length){
-    st.textContent=ra?.enabled?'Open the Ritual Favours page in game.':'Enable the advisor to read the open Ritual shop.';
-    manual.hidden=true; list.innerHTML=''; plan.innerHTML='';
-    ritualPageKey=''; ritualShopSig=''; ritualInputs=null;
-    clearTimeout(ritualAdviceTimer); ritualAdviceReq++;
-    return;
-  }
-  const sig=JSON.stringify(shop);
-  if(ritualShopSig===sig) return;
-  ritualShopSig=sig;
-  if(ritualPageKey!==shop.pageKey){
-    ritualPageKey=shop.pageKey;
-    resetRitualInputs(shop.pageKey);
-    $('#ritualFallback').open=false;
-  }
-  const fmt=v=>v==null?'—':v.toLocaleString();
-  st.textContent=fmt(shop.balance)+' Tribute · Reroll '+fmt(shop.rerollCost)+' · '+fmt(shop.rerollsRemaining)+' rerolls left';
-  if(shop.rewards.some(r=>r.tributeCost==null)) st.textContent+=' · Switch to purchase mode to read prices.';
-  manual.hidden=false;
-  $('#ritualBalance').closest('.row').hidden=shop.balance!=null;
-  $('#ritualRerollCost').closest('.row').hidden=shop.rerollCost!=null;
-  $('#ritualRerolls').closest('.row').hidden=shop.rerollsRemaining!=null;
-  $('#ritualFinalPage').closest('.row').hidden=shop.rerollsRemaining!=null;
-  $('#ritualFallback').hidden=shop.balance!=null && shop.rerollCost!=null && shop.rerollsRemaining!=null;
-  renderRitualRewardRows(shop);
-  plan.innerHTML='';
-  scheduleRitualAdvice();
-}
-function scheduleRitualAdvice(){
-  clearTimeout(ritualAdviceTimer); ritualAdviceReq++;
-  if(!ritualInputs || !ritualPageKey || ritualInputs.pageKey!==ritualPageKey) return;
-  const bal=state?.ritualShop?.balance??ritualInputs.balance;
-  if(bal===undefined || bal===null || bal==='' || !Number.isFinite(parseFloat(bal))){
-    const planEl=$('#ritualPlan');
-    if(planEl) planEl.innerHTML='<div class="hint-row" style="font-size:12px">Waiting for tribute balance. You can fill in missing shop values above.</div>';
-    return;
-  }
-  ritualAdviceTimer=setTimeout(requestRitualAdvice,180);
-}
-async function requestRitualAdvice(){
-  if(!ritualInputs || !ritualPageKey || ritualInputs.pageKey!==ritualPageKey) return;
-  const num=v=>{ if(v===undefined||v===null||v==='') return null; const x=parseFloat(v); return Number.isFinite(x)&&x>=0?x:null; };
-  const tribute=state?.ritualShop?.balance??num(ritualInputs.balance);
-  if(tribute===null) return;
-  const body={
-    pageKey:ritualInputs.pageKey,
-    tribute:tribute,
-    rerollCost:num(ritualInputs.rerollCost),
-    rerollsRemaining:(()=>{ const x=num(ritualInputs.rerollsRemaining); return x===null?null:Math.floor(x); })(),
-    finalPage:!!ritualInputs.finalPage,
-    rewards:(state?.ritualShop?.rewards||[]).map(r=>{
-      const rec=ritualInputs.rewards[r.slot]||{};
-      return {slot:r.slot,cost:num(rec.cost),deferCost:num(rec.deferCost),valueEx:num(rec.valueEx)};
-    })
-  };
-  const req=++ritualAdviceReq;
-  try{
-    const r=await fetch('/api/ritual/advice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json();
-    if(req!==ritualAdviceReq) return;
-    if(j.stale){
-      $('#ritualPlan').innerHTML='<div style="color:#e6c84d;font-size:12px">Shop page changed — manual inputs cleared. Waiting for the current page…</div>';
-      ritualPageKey=''; ritualShopSig=''; ritualInputs=null;
-      return;
-    }
-    if(!j.ok){ $('#ritualPlan').innerHTML='<div style="opacity:.7;font-size:12px">'+esc(j.error||'Advisor unavailable')+'</div>'; return; }
-    renderRitualPlan(j.plan);
-  }catch(e){if(req===ritualAdviceReq){ ritualShopSig=''; $('#ritualPlan').textContent='Waiting for advisor…'; }}
-}
-function renderRitualPlan(plan){
-  const planEl=$('#ritualPlan'); if(!planEl||!plan) return;
-  const fmt=v=>v==null?'—':(Math.round(v*100)/100).toLocaleString();
-  const names=['Take','Defer','Pass'];
-  const col=plan.recommendReroll?'#e6c84d':'#66e066';
-  let html='<div style="border:1px solid '+col+';border-radius:6px;padding:10px 12px;background:rgba(255,255,255,.02)">'
-    +'<div style="font-size:15px;font-weight:600;color:'+col+'">'+(plan.recommendReroll?'Reroll':'Keep')+' <span style="font-size:12px;font-weight:400;opacity:.85">'+esc(plan.reason)+'</span></div>'
-    +'<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12px">'
-    +'<span>Tribute before: <b>'+fmt(plan.tributeBefore)+'</b></span>'
-    +'<span>After actions: <b>'+fmt(plan.tributeAfterActions)+'</b></span>'
-    +'<span>Reserve: <b>'+fmt(plan.reserveTribute)+'</b>'+(plan.finalPage?' <span style="opacity:.7">(final page)</span>':'')+'</span>'
-    +'<span>Taken value: <b>'+fmt(plan.totalTakenValueEx)+' ex</b></span>'
-    +(plan.rerollCost!=null?'<span>Reroll cost: <b>'+fmt(plan.rerollCost)+'</b></span>':'')
-    +(plan.tributeAfterReroll!=null?'<span>After reroll: <b>'+fmt(plan.tributeAfterReroll)+'</b></span>':'')
-    +(plan.rerollsRemaining!=null?'<span>Rerolls left: <b>'+plan.rerollsRemaining+'</b></span>':'')
-    +'</div>'
-    +(plan.warning?'<div style="margin-top:8px;color:#ff8888;font-size:12px">Warning: '+esc(plan.warning)+'</div>':'')
-    +(plan.offerLeftoverToKing?'<div style="margin-top:6px;color:#e6c84d;font-size:12px">Offer leftover <b>'+fmt(plan.leftoverForKing)+'</b> tribute to the King for an Audience.</div>':'')
-    +'</div>';
-  planEl.innerHTML=html;
-  (plan.rewards||[]).forEach(d=>{
-    const el=document.querySelector('[data-decision="'+d.slot+'"]'); if(!el) return;
-    const act=d.tributeCost==null || d.valueEx==null || (d.action===2 && d.reason.includes('defer cost not provided'))?'Check':names[d.action]||'Pass';
-    const ac=act==='Take'?'#66e066':act==='Pass'?'#ff8888':'#e6c84d';
-    const nums=[];
-    if(d.valueEx!=null) nums.push('value '+fmt(d.valueEx)+' ex');
-    if(d.valuePerTribute!=null) nums.push(fmt(d.valuePerTribute)+' ex/tribute');
-    if(d.tributeCost===0 && d.valueEx>0) nums.push('free');
-    el.innerHTML='<span style="color:'+ac+';font-weight:600">'+act+'</span> · '+esc(d.reason)
-      +(nums.length?'<div style="opacity:.65;margin-top:2px">'+nums.join(' · ')+'</div>':'');
+  if(!ra) return;
+  $$('[data-ra]').forEach(el=>{
+    const k=el.dataset.ra;
+    if(el.type==='checkbox') el.checked=!!ra[k];
+    else if(ra[k]!==undefined && ra[k]!==null) el.value=ra[k];
   });
 }
 function wireRitualAdvisor(){
@@ -1631,28 +1487,8 @@ function wireRitualAdvisor(){
       const k=el.dataset.ra;
       if(el.type==='checkbox') ra[k]=el.checked;
       else { const v=parseFloat(el.value); if(!Number.isFinite(v)||v<0) return; ra[k]=v; }
-      saveSetting('ritualAdvisor',ra).then(()=>{ ritualShopSig=''; renderRitualAdvisor(); });
+      saveSetting('ritualAdvisor',ra).then(renderRitualAdvisor);
     };
-  });
-  const bind=(id,key,isCheck)=>{
-    const el=$(id); if(!el) return;
-    el.addEventListener(isCheck?'change':'input',()=>{
-      if(!ritualInputs){ if(!ritualPageKey) return; resetRitualInputs(ritualPageKey); }
-      ritualInputs[key]=isCheck?el.checked:el.value;
-      scheduleRitualAdvice();
-    });
-  };
-  bind('#ritualBalance','balance',false);
-  bind('#ritualRerollCost','rerollCost',false);
-  bind('#ritualRerolls','rerollsRemaining',false);
-  bind('#ritualFinalPage','finalPage',true);
-  const rw=$('#ritualRewards');
-  if(rw) rw.addEventListener('input',e=>{
-    const inp=e.target.closest('[data-rr]'); if(!inp||!ritualInputs) return;
-    const row=inp.closest('[data-slot]'); if(!row) return;
-    const rec=ritualInputs.rewards[row.dataset.slot]||(ritualInputs.rewards[row.dataset.slot]={});
-    rec[inp.dataset.rr]=inp.value;
-    scheduleRitualAdvice();
   });
 }
 async function saveSetting(key,val){

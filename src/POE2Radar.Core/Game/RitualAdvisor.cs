@@ -6,8 +6,9 @@ namespace POE2Radar.Core.Game;
 /// Configurable thresholds for <see cref="RitualAdvisor"/>. The advisor itself is pure: it never reads
 /// memory, prices or game state and never sends input.
 /// <list type="bullet">
-/// <item><b>ReserveTribute</b> (default 1200): tribute held back for future deferrals unless the page is
-/// marked final page / no defer risk.</item>
+/// <item><b>ReserveTribute</b> (default 0): optional preference, not a mandatory or invented reserve.
+/// When configured above 0 the planner prefers keeping that much tribute available for future deferrals
+/// and rerolls; a zero balance still allows free takes and affordable defer fees are never blocked by it.</item>
 /// <item><b>MinValuePerTributeEx</b> (default 0.005 Ex/tribute): minimum market value per tribute for a
 /// reward to be considered a good Take, and the benchmark used to judge whether a page's taken value is
 /// low relative to the reroll cost.</item>
@@ -16,7 +17,7 @@ namespace POE2Radar.Core.Game;
 /// </list>
 /// </summary>
 public sealed record RitualAdvisorConfig(
-    double ReserveTribute = 1200,
+    double ReserveTribute = 0,
     double MinValuePerTributeEx = 0.005,
     double ValuableMinEx = 5);
 
@@ -25,18 +26,22 @@ public enum RitualRewardAction
     Take = 0,
     Defer = 1,
     Pass = 2,
+    Check = 3,
 }
 
 /// <summary>One reward on the current Ritual tribute-shop page. Values/costs are nullable so unknown data
 /// is never guessed. <see cref="ValueEx"/> is the stack total in Exalted; <see cref="TributeCost"/> and
-/// <see cref="DeferCost"/> are the total tribute amounts for the reward stack.</summary>
+/// <see cref="DeferCost"/> are the total tribute amounts for the reward stack. <see cref="LowConfidence"/>
+/// and <see cref="StaleQuote"/> force a CHECK decision instead of a confident spend/pass.</summary>
 public readonly record struct RitualRewardOffer(
     int Slot,
     string Name,
     double? ValueEx,
     double? TributeCost,
     double? DeferCost = null,
-    int Stack = 1);
+    int Stack = 1,
+    bool LowConfidence = false,
+    bool StaleQuote = false);
 
 public sealed record RitualRewardDecision(
     int Slot,
@@ -54,10 +59,9 @@ public sealed record RitualRewardDecision(
     bool DeferAvailable);
 
 public sealed record RitualPagePlan(
-    bool FinalPage,
-    double TributeBefore,
+    double? TributeBefore,
     double ReserveTribute,
-    double TributeAfterActions,
+    double? TributeAfterActions,
     double TotalTakenValueEx,
     double? RerollCost,
     int? RerollsRemaining,
@@ -67,12 +71,10 @@ public sealed record RitualPagePlan(
     string Banner,
     string Reason,
     double? TributeAfterReroll,
-    bool OfferLeftoverToKing,
-    double LeftoverForKing,
     string? Warning,
     IReadOnlyList<RitualRewardDecision> Rewards);
 
-/// <summary>One live reward read from the open Ritual tribute shop, priced by stack total for the dashboard.</summary>
+/// <summary>One live reward read from the open Ritual tribute shop, priced by stack total.</summary>
 public sealed record RitualShopReward(
     int Slot,
     string Name,
@@ -85,43 +87,96 @@ public sealed record RitualShopReward(
     int? TributeCost = null,
     int? DeferCost = null);
 
-/// <summary>Live shop snapshot published in <c>RadarState</c>. <see cref="PageKey"/> changes when the
-/// reward grid changes, so manual browser inputs for an old page can be rejected.</summary>
-public sealed record RitualShopSnapshot(string PageKey, IReadOnlyList<RitualShopReward> Rewards,
-    int? Balance, int? RerollCost, int? RerollsRemaining);
+/// <summary>Live shop snapshot published in <c>RadarState</c> and consumed by the overlay. The world
+/// thread builds the immutable <see cref="Plan"/> from this same coherent read; no browser or network
+/// request is needed. <see cref="PageKey"/> changes when the reward grid or balance/reroll state
+/// changes, and <see cref="CapturedUtc"/>/<see cref="StaleQuotes"/> let consumers drop stale data.</summary>
+public sealed record RitualShopSnapshot(
+    string PageKey,
+    IReadOnlyList<RitualShopReward> Rewards,
+    int? Balance,
+    int? RerollCost,
+    int? RerollsRemaining,
+    RitualPagePlan? Plan = null,
+    uint AreaHash = 0,
+    bool StaleQuotes = false,
+    DateTime CapturedUtc = default);
 
 /// <summary>
-/// Pure Ritual Reward Advisor. Plans against ONE tribute budget: Take good value-per-tribute rewards that
-/// are affordable while keeping the configured reserve, Defer valuable rewards that are unaffordable or
-/// reserve-breaking (paying the defer cost from the same balance), otherwise Pass. Unknown costs
-/// are never assumed. On the final page (no defer risk) the reserve is ignored and deferral is unavailable.
-/// The page banner keeps or recommends a reroll when the taken value is below the reroll benchmark
-/// (<c>RerollCost × MinValuePerTributeEx</c>) and the reroll still fits after actions and reserve; it warns
-/// when tribute after actions falls below the reserve and suggests offering leftover tribute over the
-/// reserve to the King for an Audience when no reroll is recommended.
+/// Pure Ritual Reward Advisor. Plans against ONE tribute budget. Unknown prices/costs, low-confidence or
+/// stale quotes and unknown defer fees on valuable blocked rewards produce CHECK rather than Pass or a
+/// confident spend. A configured reserve is an optional preference (default 0). Zero or unknown rerolls
+/// never produce a reroll recommendation, and zero rerolls does not imply that deferral is impossible.
+/// Unknown defer fees are never fabricated; the reason hints <see cref="CheckFeesHint"/> instead.
 /// </summary>
 public static class RitualAdvisor
 {
     private const double Epsilon = 1e-9;
+    public const string CheckFeesHint = "Open Defer to check fees";
 
     /// <summary>Stack-aware total value: unit Exalted × stack count (at least 1).</summary>
     public static double StackTotal(double unitValueEx, int stack) =>
         (double.IsFinite(unitValueEx) && unitValueEx > 0 ? unitValueEx : 0) * Math.Max(1, stack);
 
+    /// <summary>Stable fingerprint for the open Ritual shop page (area + ordered reward grid). Changes when
+    /// rewards appear/disappear, are rerolled, or costs/balance/rerolls change, so stale page data is rejected.</summary>
+    public static string BuildPageKey(uint areaHash, IReadOnlyList<Poe2Live.RitualReward> rewards, RitualTribute tribute)
+    {
+        ulong h = 14695981039346656037UL;
+        void Mix(string? s)
+        {
+            if (!string.IsNullOrEmpty(s))
+                foreach (var ch in s)
+                {
+                    h ^= (byte)ch; h *= 1099511628211UL;
+                    h ^= (byte)(ch >> 8); h *= 1099511628211UL;
+                }
+            h ^= 0x1F; h *= 1099511628211UL;
+        }
+        Mix(areaHash.ToString(CultureInfo.InvariantCulture));
+        Mix($"{tribute.Balance}/{tribute.RerollCost}/{tribute.RerollsRemaining}");
+        foreach (var r in rewards)
+        {
+            Mix($"{r.TributeCost}/{r.DeferCost}");
+            Mix(r.Name);
+            Mix(r.Art);
+            Mix(r.Stack.ToString(CultureInfo.InvariantCulture));
+            Mix(r.Rarity.ToString());
+            Mix(r.Identified ? "1" : "0");
+        }
+        return h.ToString("X16", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Plan directly from a live shop reward grid and its page-level values.</summary>
+    public static RitualPagePlan PlanShop(
+        IReadOnlyList<RitualShopReward> rewards,
+        int? balance,
+        int? rerollCost,
+        int? rerollsRemaining,
+        bool staleQuotes,
+        RitualAdvisorConfig? config = null)
+    {
+        var offers = new List<RitualRewardOffer>(rewards?.Count ?? 0);
+        if (rewards != null)
+            foreach (var r in rewards)
+                offers.Add(new RitualRewardOffer(r.Slot, r.Name, r.TotalValueEx, r.TributeCost, r.DeferCost,
+                    r.Stack, r.LowConfidence, staleQuotes));
+        return Plan(offers, balance, rerollCost, rerollsRemaining, config);
+    }
+
     public static RitualPagePlan Plan(
         IReadOnlyList<RitualRewardOffer> offers,
-        double tribute,
+        double? tribute,
         double? rerollCost,
         int? rerollsRemaining,
-        bool finalPage,
         RitualAdvisorConfig? config = null)
     {
         config ??= new RitualAdvisorConfig();
-        var reserveCfg = FiniteNonNegative(config.ReserveTribute, 1200);
+        var reserveCfg = FiniteNonNegative(config.ReserveTribute, 0);
         var minDensity = FiniteNonNegative(config.MinValuePerTributeEx, 0.005);
         var valuableMin = FiniteNonNegative(config.ValuableMinEx, 5);
-        var startTribute = FiniteNonNegative(tribute, 0);
-        var reserve = finalPage ? 0 : reserveCfg;
+        var startTribute = tribute is { } tv && double.IsFinite(tv) && tv >= 0 ? tv : (double?)null;
+        var reserve = reserveCfg;
         var reroll = rerollCost is { } rc && double.IsFinite(rc) && rc >= 0 ? rc : (double?)null;
         int? rerolls = rerollsRemaining is { } rr ? Math.Max(0, rr) : null;
         var inputs = offers ?? Array.Empty<RitualRewardOffer>();
@@ -135,26 +190,49 @@ public static class RitualAdvisor
             var value = o.ValueEx is { } v && double.IsFinite(v) && v >= 0 ? v : (double?)null;
             var cost = o.TributeCost is { } c && double.IsFinite(c) && c >= 0 ? c : (double?)null;
             var defer = o.DeferCost is { } d && double.IsFinite(d) && d >= 0 ? d : (double?)null;
-            states.Add(new OfferState(i, o.Slot, name, stack, value, cost, defer));
+            states.Add(new OfferState(i, o.Slot, name, stack, value, cost, defer, o.LowConfidence, o.StaleQuote));
         }
+
+        var balance = startTribute ?? 0;
+        bool Le(double a, double b) => a <= b + Epsilon;
+        bool Affordable(double cost) => cost <= 0 || Le(cost, balance);
+        bool FitsReserve(double cost) => cost <= 0 || Le(cost, balance - reserve);
 
         foreach (var s in states)
         {
+            if (startTribute is null)
+            {
+                s.Action = RitualRewardAction.Check;
+                s.Reason = "Tribute balance unknown";
+                continue;
+            }
+            if (s.StaleQuote)
+            {
+                s.Action = RitualRewardAction.Check;
+                s.Reason = "Stale market quote";
+                continue;
+            }
+            if (s.LowConfidence)
+            {
+                s.Action = RitualRewardAction.Check;
+                s.Reason = "Low-confidence market quote";
+                continue;
+            }
             if (!s.CostKnown && !s.ValueKnown)
             {
-                s.Action = RitualRewardAction.Pass;
-                s.Reason = "Tribute cost and market value not provided";
+                s.Action = RitualRewardAction.Check;
+                s.Reason = "Tribute cost and market value unknown";
                 continue;
             }
             if (!s.CostKnown)
             {
-                s.Action = RitualRewardAction.Pass;
-                s.Reason = "Tribute cost not provided";
+                s.Action = RitualRewardAction.Check;
+                s.Reason = "Tribute cost unknown";
                 continue;
             }
             if (!s.ValueKnown)
             {
-                s.Action = RitualRewardAction.Pass;
+                s.Action = RitualRewardAction.Check;
                 s.Reason = "Market value unknown";
                 continue;
             }
@@ -169,12 +247,7 @@ public static class RitualAdvisor
             s.Valuable = s.Value.Value >= valuableMin - Epsilon;
         }
 
-        var balance = startTribute;
-        bool Le(double a, double b) => a <= b + Epsilon;
-        bool Affordable(double cost) => cost <= 0 || Le(cost, balance);
-        bool FitsReserve(double cost) => cost <= 0 || Le(cost, balance - reserve);
-
-        // Phase 1: good-ratio rewards that fit the reserve, best value per tribute first.
+        // Phase 1: good-ratio rewards that fit the preferred reserve, best value per tribute first.
         var takeOrder = states
             .Where(s => s.Action is null && s.Good)
             .OrderByDescending(s => s.Density)
@@ -188,12 +261,13 @@ public static class RitualAdvisor
             s.Action = RitualRewardAction.Take;
             s.Reason = cost <= 0
                 ? "Free reward"
-                : $"Good value per tribute ({FormatNumber(s.Value!.Value / cost)} ex/tribute) and affordable while keeping the {FormatNumber(reserve)} reserve";
+                : $"Good value per tribute ({FormatNumber(s.Value!.Value / cost)} ex/tribute) and affordable"
+                  + (reserve > 0 ? $" while keeping the preferred {FormatNumber(reserve)} reserve" : "");
             balance -= cost;
         }
 
-        // Phase 2: defer valuable blocked rewards (paying the defer cost from the same balance),
-        // otherwise explain the pass. Processed in slot order for a deterministic single-budget plan.
+        // Phase 2: defer valuable blocked rewards (paying the defer cost from the same budget), otherwise
+        // explain the pass or ask for the defer fee. Processed in slot order for a deterministic plan.
         foreach (var s in states.Where(s => s.Action is null).OrderBy(s => s.Slot).ThenBy(s => s.Index))
         {
             var cost = s.Cost!.Value;
@@ -203,20 +277,35 @@ public static class RitualAdvisor
 
             if (s.Good)
             {
-                if (s.Valuable && !finalPage && s.Defer is { } deferCost && Le(deferCost, balance))
+                if (s.Valuable)
                 {
-                    s.Action = RitualRewardAction.Defer;
-                    s.Reason = affordableNow
-                        ? $"Valuable ({FormatNumber(value)} ex) but would break the {FormatNumber(reserve)} reserve; defer for {FormatNumber(deferCost)} tribute"
-                        : $"Valuable ({FormatNumber(value)} ex) but unaffordable ({FormatNumber(cost)} > {FormatNumber(balance)} tribute); defer for {FormatNumber(deferCost)} tribute";
-                    balance -= deferCost;
-                    continue;
+                    if (s.Defer is { } deferCost)
+                    {
+                        if (Le(deferCost, balance))
+                        {
+                            s.Action = RitualRewardAction.Defer;
+                            s.Reason = affordableNow
+                                ? $"Valuable ({FormatNumber(value)} ex) but would dip below the preferred {FormatNumber(reserve)} reserve; defer for {FormatNumber(deferCost)} tribute"
+                                : $"Valuable ({FormatNumber(value)} ex) but unaffordable ({FormatNumber(cost)} > {FormatNumber(balance)} tribute); defer for {FormatNumber(deferCost)} tribute";
+                            balance -= deferCost;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        s.Action = RitualRewardAction.Check;
+                        s.Reason = (affordableNow
+                                ? $"Valuable ({FormatNumber(value)} ex) but would dip below the preferred {FormatNumber(reserve)} reserve"
+                                : $"Valuable ({FormatNumber(value)} ex) but unaffordable ({FormatNumber(cost)} > {FormatNumber(balance)} tribute)")
+                            + $"; {CheckFeesHint}";
+                        continue;
+                    }
                 }
                 s.Action = RitualRewardAction.Pass;
                 if (!affordableNow)
-                    s.Reason = $"Unaffordable ({FormatNumber(cost)} > {FormatNumber(balance)} tribute){DeferFailure(s, finalPage)}";
+                    s.Reason = $"Unaffordable ({FormatNumber(cost)} > {FormatNumber(balance)} tribute){DeferFailure(s)}";
                 else if (!fitsReserveNow)
-                    s.Reason = $"Would break the {FormatNumber(reserve)} reserve{DeferFailure(s, finalPage)}";
+                    s.Reason = $"Would dip below the preferred {FormatNumber(reserve)} reserve{DeferFailure(s)}";
                 else
                     s.Reason = "Not selected within the single tribute budget";
                 continue;
@@ -230,103 +319,132 @@ public static class RitualAdvisor
                 s.Reason = lowReason;
                 continue;
             }
-            if (s.Valuable && !finalPage && s.Defer is { } deferCost2 && Le(deferCost2, balance))
+            if (s.Valuable)
             {
-                s.Action = RitualRewardAction.Defer;
-                s.Reason = affordableNow
-                    ? $"Valuable ({FormatNumber(value)} ex) but below minimum ratio and would break the {FormatNumber(reserve)} reserve; defer for {FormatNumber(deferCost2)} tribute"
-                    : $"Valuable ({FormatNumber(value)} ex) but unaffordable ({FormatNumber(cost)} tribute) and below minimum ratio; defer for {FormatNumber(deferCost2)} tribute";
-                balance -= deferCost2;
-                continue;
+                if (s.Defer is { } deferCost2)
+                {
+                    if (Le(deferCost2, balance))
+                    {
+                        s.Action = RitualRewardAction.Defer;
+                        s.Reason = affordableNow
+                            ? $"Valuable ({FormatNumber(value)} ex) but below minimum ratio and would dip below the preferred {FormatNumber(reserve)} reserve; defer for {FormatNumber(deferCost2)} tribute"
+                            : $"Valuable ({FormatNumber(value)} ex) but unaffordable ({FormatNumber(cost)} tribute) and below minimum ratio; defer for {FormatNumber(deferCost2)} tribute";
+                        balance -= deferCost2;
+                        continue;
+                    }
+                }
+                else
+                {
+                    s.Action = RitualRewardAction.Check;
+                    s.Reason = (affordableNow
+                            ? $"{lowReason} and would dip below the preferred {FormatNumber(reserve)} reserve"
+                            : $"{lowReason} and unaffordable")
+                        + $"; {CheckFeesHint}";
+                    continue;
+                }
             }
             s.Action = RitualRewardAction.Pass;
             s.Reason = affordableNow
-                ? $"{lowReason} and would break the {FormatNumber(reserve)} reserve{DeferFailure(s, finalPage)}"
-                : $"{lowReason} and unaffordable{DeferFailure(s, finalPage)}";
+                ? $"{lowReason} and would dip below the preferred {FormatNumber(reserve)} reserve{DeferFailure(s)}"
+                : $"{lowReason} and unaffordable{DeferFailure(s)}";
         }
 
-        var tributeAfter = Math.Max(0, balance);
-        if (tributeAfter < Epsilon) tributeAfter = 0;
+        double? tributeAfter = startTribute is null ? null : Math.Max(0, balance);
+        if (tributeAfter is { } ta && ta < Epsilon) tributeAfter = 0;
         var totalTaken = 0.0;
         foreach (var s in states)
         {
             if (s.Action == RitualRewardAction.Take && s.Value is { } v) totalTaken += v;
         }
 
+        var checkReasons = states.Where(s => s.Action == RitualRewardAction.Check).Select(s => s.Reason).ToList();
+        var anyCheck = checkReasons.Count > 0;
+        var feeCheck = checkReasons.Any(r => r.Contains(CheckFeesHint, StringComparison.OrdinalIgnoreCase));
+        var staleCheck = checkReasons.Any(r => r.Contains("Stale", StringComparison.OrdinalIgnoreCase));
+        var lowConfCheck = checkReasons.Any(r => r.Contains("Low-confidence", StringComparison.OrdinalIgnoreCase));
+
         string? warning = null;
-        if (!finalPage && tributeAfter < reserve - Epsilon)
-            warning = $"Future defer shortfall: {FormatNumber(tributeAfter)} tribute left, below the {FormatNumber(reserve)} reserve.";
+        if (tributeAfter is { } after && reserve > 0 && after < reserve - Epsilon)
+            warning = $"Below preferred reserve: {FormatNumber(after)} tribute planned remaining vs {FormatNumber(reserve)} preferred reserve.";
 
         var lowValue = reroll is > 0 && totalTaken < reroll.Value * minDensity - Epsilon;
-        var availableAfterReserve = Math.Max(0, tributeAfter - reserve);
-        var rerollAffordable = reroll is { } rcheck && Le(rcheck, availableAfterReserve) && Le(rcheck, tributeAfter);
-        var hasRerolls = rerolls is null || rerolls.Value > 0;
-        var needsPrice = states.Any(s => !s.CostKnown || !s.ValueKnown);
-        var needsFee = !finalPage && states.Any(s => s.Valuable && s.Action == RitualRewardAction.Pass &&
-            s.Defer is null && (!Affordable(s.Cost ?? 0) || !FitsReserve(s.Cost ?? 0)));
-        var pending = needsPrice || needsFee;
-        var recommendReroll = !pending && !finalPage && lowValue && rerollAffordable && hasRerolls;
-        double? tributeAfterReroll = recommendReroll ? Math.Max(0, tributeAfter - reroll!.Value) : null;
+        var availableAfterReserve = tributeAfter is { } afterR ? Math.Max(0, afterR - reserve) : 0;
+        var rerollAffordable = reroll is { } rcheck && tributeAfter is { } afterRr && Le(rcheck, availableAfterReserve) && Le(rcheck, afterRr);
+        // Unknown (null) and zero rerolls never enable a reroll recommendation; neither does unknown data.
+        var recommendReroll = !anyCheck && lowValue && rerollAffordable && rerolls is > 0;
+        double? tributeAfterReroll = recommendReroll && tributeAfter is { } afterRer && reroll is { } rrCost
+            ? Math.Max(0, afterRer - rrCost) : null;
 
         string banner;
         string reason;
-        if (pending)
+        if (anyCheck)
         {
-            banner = "Keep";
-            reason = needsFee ? "Open Defer in game to check fees before rerolling."
-                : "Check rewards with missing prices before rerolling.";
+            banner = "Check";
+            if (staleCheck) reason = "Stale market quote; check flagged rewards before rerolling.";
+            else if (feeCheck) reason = $"{CheckFeesHint} before rerolling.";
+            else if (lowConfCheck) reason = "Low-confidence market quote; check flagged rewards before rerolling.";
+            else if (checkReasons.Any(r => r.Contains("Tribute balance", StringComparison.OrdinalIgnoreCase)))
+                reason = "Tribute balance unknown; planning held for CHECK.";
+            else reason = "Check flagged rewards before rerolling.";
+            if (rerolls is null) reason += " Rerolls remaining unknown.";
+        }
+        else if (rerolls is null)
+        {
+            banner = "Check";
+            reason = "Rerolls remaining unknown; no reroll recommendation.";
+        }
+        else if (rerolls > 0 && reroll is null)
+        {
+            banner = "Check";
+            reason = "Reroll cost unknown; no confident reroll recommendation.";
         }
         else if (recommendReroll)
         {
             banner = "Reroll";
-            reason = $"Low page value ({FormatNumber(totalTaken)} ex) vs reroll cost {FormatNumber(reroll!.Value)} tribute; {FormatNumber(tributeAfterReroll!.Value)} tribute remains after reroll (reserve {FormatNumber(reserve)})."
-                + (rerolls is null ? " Rerolls remaining not provided." : "");
+            reason = $"Low page value ({FormatNumber(totalTaken)} ex) vs reroll cost {FormatNumber(reroll!.Value)} tribute; {FormatNumber(tributeAfterReroll ?? 0)} tribute remains after reroll (preferred reserve {FormatNumber(reserve)}).";
         }
         else
         {
             banner = "Keep";
-            if (lowValue && !hasRerolls)
+            if (lowValue && rerolls == 0)
                 reason = "Low page value, but no rerolls remaining.";
             else if (lowValue && reroll is { } rlow && !rerollAffordable)
-                reason = $"Low page value, but reroll ({FormatNumber(rlow)} tribute) is not affordable after actions/reserve ({FormatNumber(tributeAfter)} tribute, reserve {FormatNumber(reserve)}).";
+                reason = $"Low page value, but reroll ({FormatNumber(rlow)} tribute) is not affordable after actions/preferred reserve ({FormatNumber(tributeAfter ?? 0)} tribute, preferred reserve {FormatNumber(reserve)}).";
             else if (lowValue)
                 reason = "Low page value, but reroll is not available.";
             else if (reroll is { } rkeep)
                 reason = $"Taken value {FormatNumber(totalTaken)} ex meets the reroll benchmark ({FormatNumber(rkeep * minDensity)} ex for {FormatNumber(rkeep)} tribute at {FormatNumber(minDensity)} ex/tribute).";
             else
-                reason = "Reroll cost not provided; no reroll comparison.";
-            if (rerolls == 0) reason += " No rerolls remaining.";
+                reason = "No rerolls remaining.";
+            if (rerolls == 0 && !reason.Contains("No rerolls remaining", StringComparison.OrdinalIgnoreCase))
+                reason += " No rerolls remaining.";
         }
-
-        var leftover = Math.Max(0, tributeAfter - reserve);
-        if (leftover < Epsilon) leftover = 0;
-        var offerLeftover = !pending && !recommendReroll && leftover > 0;
 
         var decisions = new List<RitualRewardDecision>(states.Count);
         foreach (var s in states.OrderBy(s => s.Index))
         {
-            var affordable = s.CostKnown && (s.Cost!.Value <= 0 || Le(s.Cost.Value, startTribute));
-            var fitsReserve = s.CostKnown && (s.Cost!.Value <= 0 || Le(s.Cost.Value, startTribute - reserve));
+            var hasBalance = startTribute is not null;
+            var affordable = hasBalance && s.CostKnown && (s.Cost!.Value <= 0 || Le(s.Cost.Value, startTribute!.Value));
+            var fitsReserve = hasBalance && s.CostKnown && (s.Cost!.Value <= 0 || Le(s.Cost.Value, startTribute!.Value - reserve));
             double? valuePerTribute = s.ValueKnown && s.CostKnown && s.Cost!.Value > 0 && s.Value is { } v
                 ? v / s.Cost.Value
                 : null;
             decisions.Add(new RitualRewardDecision(
                 s.Slot, s.Name, s.Stack, s.Action ?? RitualRewardAction.Pass, s.Reason,
                 s.Value, s.Cost, s.Defer, valuePerTribute, affordable, fitsReserve, s.Valuable,
-                s.CostKnown && !finalPage && s.Defer.HasValue));
+                s.CostKnown && s.Defer.HasValue));
         }
 
         return new RitualPagePlan(
-            finalPage, startTribute, reserve, tributeAfter, totalTaken,
+            startTribute, reserve, tributeAfter, totalTaken,
             reroll, rerolls, rerollAffordable, lowValue, recommendReroll,
-            banner, reason, tributeAfterReroll, offerLeftover, leftover, warning, decisions);
+            banner, reason, tributeAfterReroll, warning, decisions);
     }
 
-    private static string DeferFailure(OfferState s, bool finalPage)
+    private static string DeferFailure(OfferState s)
     {
         if (!s.Valuable) return "";
-        if (finalPage) return "; final page cannot defer";
-        if (s.Defer is null) return "; defer cost not provided";
+        if (s.Defer is null) return $"; {CheckFeesHint}";
         return $"; defer cost {FormatNumber(s.Defer.Value)} is not affordable";
     }
 
@@ -338,10 +456,12 @@ public static class RitualAdvisor
 
     private sealed class OfferState
     {
-        public OfferState(int index, int slot, string name, int stack, double? value, double? cost, double? defer)
+        public OfferState(int index, int slot, string name, int stack, double? value, double? cost, double? defer,
+            bool lowConfidence, bool staleQuote)
         {
             Index = index; Slot = slot; Name = name; Stack = stack;
             Value = value; Cost = cost; Defer = defer;
+            LowConfidence = lowConfidence; StaleQuote = staleQuote;
         }
 
         public int Index { get; }
@@ -351,6 +471,8 @@ public static class RitualAdvisor
         public double? Value { get; }
         public double? Cost { get; }
         public double? Defer { get; }
+        public bool LowConfidence { get; }
+        public bool StaleQuote { get; }
         public bool ValueKnown => Value.HasValue;
         public bool CostKnown => Cost.HasValue;
         public double Density { get; set; }
