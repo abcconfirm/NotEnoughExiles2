@@ -148,6 +148,37 @@ The live core probe in Shoreline Hideout passed all six core checks; the optiona
 identified 17 backpack items, verified visible slot references and read stack counts, including a
 36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
 
+### Pricing cache and display follow-up (2026-12-20)
+
+`PriceBook` now default-refreshes successful poe.ninja data after 120 minutes instead of 30. A
+matching disk cache (`config/price_cache.json`, with the detected league alias stored alongside the
+resolved ID) stays fresh across restarts, while a matching detected league or override no longer
+forces a refetch. Cache writes use a temporary file plus replace. Refreshes are single-flight:
+repeated or concurrent ticks do not add requests, valid data remains visible while a background
+refresh runs, and a refresh for a previous league is discarded if the league changes mid-flight.
+Changing league clears mismatched in-memory prices instead of showing them as current. Failed
+passes keep the old data marked stale (`LastFetchUtc` / `IsStale`), abort on the first systemic
+network error rather than trying every feed, and back off retries for 15 minutes. Feed price math
+rejects non-finite or non-positive values.
+
+Display formatting is invariant and compact: `20ex`, `1.5ex`, `1div`, `1.5div`; invalid or
+non-positive values return an empty string and unknown items still resolve to no price. Price
+revision changes force hover, loot-tag, ritual, monolith and stash valuation refreshes so stale
+values do not linger after a swap or league change. `/api/prices` also reports `stale`,
+`refreshing` and `refreshIntervalMinutes`; the dashboard pricing status shows stale/refreshing
+state and compact Exalted suffixes. Offline regression fixtures live in
+`tests/MarketAndAtlas/PriceBookRegression.cs` (formatting, expiry, restart, concurrency, failures,
+league separation, stack totals).
+
+Pending live verification: run the overlay against the game, confirm `/api/prices` and the
+dashboard show the detected league and fresh cache immediately on restart without poe.ninja
+requests, confirm a two-hour expiry/background refresh updates prices without blanking labels, and
+verify compact `20ex`/`div` formatting in ground loot, hover, stash, Runeforge, Ritual and monolith
+displays across Windows locales. Also verify switching between SC/HC clears old prices and loads
+the correct league, and that blocking the network keeps stale prices flagged while retries back off.
+The sub-agent compiled the solution and `tests/MarketAndAtlas` only; no live game, API or test
+execution was performed.
+
 ## Community fork comparison
 
 The inspected download points to `chickyd3v/POE2Radar`. Its main-chain layout precedes 1.0,

@@ -34,9 +34,13 @@ game's map.
   **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
-  when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
-  **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
-  The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
+  when available; thin supply is flagged with `?`. Values use compact invariant units (`20ex`,
+  `1.5div`). The poe.ninja price cache is kept for two hours, reused across restarts for the same
+  league, and refreshed in the background without blanking valid prices; overlapping refreshes are
+  single-flight and failed retries back off. Switching leagues drops mismatched prices instead of
+  showing them as current, and unknown items stay unpriced. Filter by category and value floor.
+  Optional **Gear inspection** shows item level, socket count and explicit-mod count for hovered
+  gear. The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
   hints, and currency-relative colors. Traditional Chinese item names match English market entries.
   Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
   the visible open stash tab and backpack. Partial scans are indicated in the panel.
