@@ -298,6 +298,18 @@ internal static class RitualAdvisorTests
         // Summary formatting, layout and screen fit (no overlap with reward tiles).
         var summaryPlan = RitualAdvisor.Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 1000)], 3501, 1000, 2);
+        var roll = RitualAdvisor.Plan([new RitualRewardOffer(0, "Low Ratio", 1, 1000)], 1017, 1000, 1);
+        var rollLabel = RitualOverlayLayout.BuildSummary(roll, [], 1920, 1080);
+        Check(roll.RecommendReroll && rollLabel.Line1.Contains("Tribute 1017 -> 17 ") &&
+              rollLabel.Line1.Contains("cost 1000"), "Summary deducts the live reroll fee once");
+        Check(RitualOverlayLayout.BuildSummary(knownFee, [], 1920, 1080).Line1.Contains("1500 -> 900 "),
+            "Summary deducts both defer and reroll fees");
+        var review = RitualAdvisor.Plan([new RitualRewardOffer(0, "Unknown", null, 1000)], 1017, 1000, 1);
+        var reviewLabel = RitualOverlayLayout.BuildSummary(review, [], 1920, 1080);
+        Check(reviewLabel.Line1.Contains("If rerolled: 17") && reviewLabel.Line2.Contains("CHECK"),
+            "Conditional preview does not recommend rerolling unknown offers");
+        Check(!RitualOverlayLayout.BuildSummary(zeroRerollsLowPage, [], 1920, 1080).Line1.Contains("If rerolled"),
+            "No preview for exhausted rerolls");
         var summary = RitualOverlayLayout.BuildSummary(summaryPlan, mixedRewards, 1920, 1080);
         Check(summary.Line1.Contains("Tribute 3501 -> 2501", StringComparison.Ordinal) &&
               summary.Line1.Contains("Rerolls 2", StringComparison.Ordinal) &&

@@ -203,10 +203,19 @@ public static class RitualOverlayLayout
     {
         static string Number(double? value) => value is { } v && double.IsFinite(v)
             ? v.ToString("0.##", CultureInfo.InvariantCulture) : "?";
-        var before = plan.TributeBefore is null ? "?" : Number(plan.TributeBefore);
-        var after = plan.TributeAfterActions is null ? "?" : Number(plan.TributeAfterActions);
+        var before = Number(plan.TributeBefore);
+        var after = plan.TributeAfterReroll ?? plan.TributeAfterActions;
         var rerolls = plan.RerollsRemaining?.ToString(CultureInfo.InvariantCulture) ?? "?";
-        var line1 = $"Tribute {before} -> {after}  Rerolls {rerolls}";
+        var balance = after != null && after == plan.TributeBefore ? before : $"{before} -> {Number(after)}";
+        var line1 = $"Tribute {balance}  Rerolls {rerolls}";
+        if (plan.RerollsRemaining is > 0)
+        {
+            line1 += $" (cost {Number(plan.RerollCost)})";
+            // A CHECK or KEEP is not a planned reroll. Show its possible outcome separately.
+            if (!plan.RecommendReroll && plan.TributeAfterActions is { } left &&
+                plan.RerollCost is { } fee && left >= fee)
+                line1 += $"  If rerolled: {Number(left - fee)}";
+        }
         var recommendation = string.IsNullOrWhiteSpace(plan.Banner) ? "Check" : plan.Banner.Trim();
         var line2 = plan.Reason.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal)
             ? $"CHECK · {RitualAdvisor.CheckFeesHint}" : $"Recommendation: {recommendation.ToUpperInvariant()}";
