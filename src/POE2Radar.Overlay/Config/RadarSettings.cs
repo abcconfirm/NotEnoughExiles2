@@ -46,6 +46,18 @@ public sealed class RadarSettings
     {
         lock (_settingsGate) AutoRadar = edit(AutoRadar);
     }
+
+    private GuidanceSettings _guidance = new();
+    public GuidanceSettings Guidance
+    {
+        get => Volatile.Read(ref _guidance);
+        set => Volatile.Write(ref _guidance, value ?? new GuidanceSettings());
+    }
+
+    public void EditGuidance(Func<GuidanceSettings, GuidanceSettings> edit)
+    {
+        lock (_settingsGate) Guidance = edit(Guidance);
+    }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
@@ -276,6 +288,7 @@ public sealed class RadarSettings
             loaded.Expedition ??= new ExpeditionSettings();
             loaded.Grind ??= new GrindSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
+            loaded.Guidance ??= new GuidanceSettings();
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
             loaded.ItemHighlight.Sanitize();

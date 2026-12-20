@@ -236,7 +236,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<SelectedPath> SelectedPaths,
         IReadOnlyList<LegendEntry> Legend,
         IReadOnlyList<string> SelectedSnapshot,
-        CampaignMapMarkers? CampaignMarkers = null)
+        CampaignMapMarkers? CampaignMarkers = null,
+        GuidancePrompt? Guidance = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -291,6 +292,7 @@ public sealed class RadarApp : IDisposable
     private const string RitualRoute = "ritual-tour";
     private NavTarget[] _ritualStops = [];
     private RitualGrindPlanner.Tour? _ritualTour;
+    private readonly GuidedPlay _guidedPlay = new(); // world-thread guided prompts; display-only, no game reads
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
     // Background A* replanner (single reused PathPlanner on a worker thread) + one RouteTracker per
     // selected id. The tick thread does only CHEAP per-tick maintenance (cursor advance) and rebuilds
@@ -917,6 +919,7 @@ public sealed class RadarApp : IDisposable
     private void PublishEmptyWorld()
     {
         if (!ReferenceEquals(_world, WorldSnapshot.Empty)) _world = WorldSnapshot.Empty;
+        _guidedPlay.Reset();
         if (!ReferenceEquals(_atlasRender, AtlasRender.Closed))
         {
             _atlasRender = AtlasRender.Closed;
@@ -1711,6 +1714,7 @@ public sealed class RadarApp : IDisposable
                 _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
+            Guidance: worldFresh && realActive && !ar.Open ? snap.Guidance : null,
             MapOverlay: mapOverlay.Mode);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
@@ -1771,6 +1775,11 @@ public sealed class RadarApp : IDisposable
         _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
         _abyssMarkers.Update(_entities, areaInstance, areaHash, _settings.RememberAbyssMarkers);
         _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
+        // Guided prompts observe raw Ritual altar markers BEFORE display/objective filtering, including completed markers.
+        var guidanceSettings = _settings.Guidance;
+        var guidanceMarkers = guidanceSettings.Enabled
+            ? GuidedPlay.CollectMarkers(_entities)
+            : (IReadOnlyList<GuidedPlay.RitualMarker>)Array.Empty<GuidedPlay.RitualMarker>();
         // A confirmed or opened chest retires its terrain estimate even if the chest is filtered out.
         foreach (var entity in _entities)
             if (Poe2Live.IsSupplyChest(entity.Metadata)) _retiredSupplyEstimates.Add(entity.Grid);
@@ -1916,9 +1925,34 @@ public sealed class RadarApp : IDisposable
             inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
             runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded));
 
+        // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
+        var guidancePrompt = UpdateGuidance(areaHash, player, guidanceSettings, guidanceMarkers);
+
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
-            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot, campaignMarkers);
+            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot,
+            campaignMarkers, guidancePrompt);
+    }
+
+    /// <summary>World-thread Guided Play update. Uses only existing observations and display/focus gates.</summary>
+    private GuidancePrompt? UpdateGuidance(uint areaHash, NumVec2 player, GuidanceSettings settings,
+        IReadOnlyList<GuidedPlay.RitualMarker> markers)
+    {
+        var focused = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
+        var suppressed = GuidedPlay.IsSuppressed(focused, _atlasRender.Open, _gamePanels.Open,
+            ritualRewardsOpen: _ritualRender.Open || _ritualShop != null,
+            runeforgeOpen: _runeRender.Open, currencyExchangeOpen: _exchangeRender.Open);
+        if (!settings.Enabled || suppressed)
+            return _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
+                Array.Empty<NavTarget>(), null, null);
+
+        var selectedOrder = new List<string>(_selectedSnapshot);
+        var routeOrder = new List<string>();
+        if (_ritualTour != null) routeOrder.AddRange(_ritualTour.Order);
+        foreach (var id in selectedOrder)
+            if (!routeOrder.Contains(id)) routeOrder.Add(id);
+        return _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
+            _navTargets, routeOrder, selectedOrder);
     }
 
     /// <summary>
@@ -2839,6 +2873,7 @@ public sealed class RadarApp : IDisposable
         _ritualTour = null;
         _ritualStops = [];
         _replanner.DiscardPending();
+        _guidedPlay.Reset();
 
         if (count > 0)
             Console.WriteLine($"\nNav: restored {count} target(s) on zone change.");

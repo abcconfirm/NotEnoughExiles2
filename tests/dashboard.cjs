@@ -27,7 +27,7 @@ async function check(browser) {
   await page.goto('http://dashboard.test');
   await page.waitForSelector('.drrow');
   const tabs = await page.locator('.tab').all();
-  assert.equal(tabs.length, 19);
+  assert.equal(tabs.length, 20);
   for (const width of [1440, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     for (const tab of tabs) {
@@ -43,8 +43,13 @@ async function check(browser) {
         assert(await page.isChecked('#lootToggle'));
       }
       if (id === 'expedition') assert(await page.isVisible('#expStart'));
+      if (id === 'guidance') assert(await page.isVisible('[data-gd="enabled"]'));
     }
   }
+  await page.selectOption('#mobileNav', 'guidance');
+  const guidanceSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await page.check('[data-gd="enabled"]');
+  assert.equal((await guidanceSave).postDataJSON().guidance.enabled, true);
   await page.selectOption('#mobileNav', 'ritual');
   await page.click('.drcaret');
   const save = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');

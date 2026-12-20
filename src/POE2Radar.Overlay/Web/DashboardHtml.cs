@@ -869,6 +869,22 @@ internal static class DashboardHtml
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg">&#10003; saved to config</span></div>
       </section>
 
+      <section class="view" data-view="guidance" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3>Guided Play <span class="tag">&middot; opt-in &middot; display only</span></h3>
+            <div class="row"><div class="rl">Enabled<small>show short-lived next-step prompts in the upper center of the game overlay. Off by default; prompts never send input, click, change routes or automate actions.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="enabled" aria-label="Guided Play enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ritual completion prompt<small>once when a real Ritual altar changes from unfinished to completed at a previously observed location in this area instance. Reads the existing completed-altar signal, so it works with <b>Ritual Grind off</b> and with manual routes. When an existing route has a valid next target after filtering, adds <b>&middot; Follow the route to &hellip;</b> (next altar, named boss or another selected destination). With no verified route, stays factual: <b>Ritual complete</b>, or <b>Ritual complete &middot; Next altar marked</b> only when another real unfinished altar marker is known. Never changes your route selection or infers that all Rituals/rewards/map are complete.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="ritualCompletion" aria-label="Ritual completion prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ritual altar nearby cue<small>one-shot <b>Ritual altar nearby</b> cue when you approach a tracked, unfinished Ritual altar on your selected route <b>(requires an existing route to that altar)</b>. Hysteresis prevents repeats until you move away; it never claims the altar is ready or clickable.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="ritualApproach" aria-label="Ritual altar nearby cue"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl hint-row">Examples: <b>Ritual complete</b> &middot; <b>Ritual complete &middot; Follow the route to the next altar</b> &middot; <b>Ritual complete &middot; Next altar marked</b> &middot; <b>Ritual altar nearby</b>. One prompt shows at a time (completion takes priority), expires within a few seconds, and clears when PoE2 is inactive, the Atlas is open or any panel/shop is open. Settings live only here &mdash; there are no manual game-state inputs or actions.</div></div>
+            <div style="margin-top:12px"><span class="saved" id="savedMsgGuidance">&#10003; saved to config</span></div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="value" hidden>
         <div class="panel-grid">
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
@@ -989,6 +1005,7 @@ const pages=[
   ['Radar'],
   ['filters','Display rules','M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2M10 4v4M6 10v4m8 2v4'],
   ['campaign','Campaign','M4 20l5-8-3-5 5-4 8 3-5 5 5 7M3 20h3m11-2h4'],
+  ['guidance','Guidance','M9 18h6m-5 3h4M12 2a7 7 0 0 0-4 12c1 1 1 2 1 4h6c0-2 0-3 1-4a7 7 0 0 0-4-12z'],
   ['landmarks','Landmarks','M5 21V4l7-1 7 3v10l-7-3-7 1'],
   ['atlas','Atlas','M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17'],
   ['settings','Settings','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
@@ -1075,7 +1092,7 @@ function selectPage(id,title){
     renderDrules();
   }
   $('.view:not([hidden])').scrollTop=0;
-  if(id==='settings'||id==='value'||economyCard||terms) loadSettings();
+  if(id==='settings'||id==='value'||id==='guidance'||economyCard||terms) loadSettings();
   if(id==='value'||id==='exchange') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
@@ -1124,6 +1141,7 @@ async function loadSettings(){
     grindCfg = s.grind || {};
     if(activeTab==='value') loadModVocab().then(()=>renderWaystone());
     renderAutoRadar(s.autoRadar);
+    renderGuidance(s.guidance);
     renderGrindCfg();
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
   }catch(e){}
@@ -1146,6 +1164,19 @@ function renderAutoRadar(settings){
       autoRadarSave=autoRadarSave.then(()=>saveSetting('autoRadar',{[key]:value})).finally(()=>autoRadarPending--);
     };
   });
+}
+
+/* ── Guidance tab (nested object: POST the whole {guidance}) ── */
+function renderGuidance(settings){
+  if(!settings) return;
+  $$('[data-gd]').forEach(el=>{ el.checked=!!settings[el.dataset.gd]; });
+}
+function wireGuidance(){
+  $$('[data-gd]').forEach(el=>el.addEventListener('change',()=>{
+    const guidance={};
+    $$('[data-gd]').forEach(x=>{ if(x.type==='checkbox') guidance[x.dataset.gd]=x.checked; });
+    saveSetting('guidance',guidance);
+  }));
 }
 
 /* ── ground-item pricing (nested object: POST the whole {groundItems}) ── */
@@ -2671,7 +2702,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

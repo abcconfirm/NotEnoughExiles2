@@ -1,5 +1,6 @@
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Navigation;
 using NumVec2 = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay;
@@ -271,4 +272,5 @@ public sealed record RenderContext(
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
     StashValueSettings? StashValueConfig = null,
     // Panel-aware map bundle mode; null keeps the legacy Map.IsVisible -> Map / WorldPaths switch.
-    MapOverlayMode? MapOverlay = null);
+    MapOverlayMode? MapOverlay = null,
+    GuidancePrompt? Guidance = null);

@@ -3,6 +3,7 @@ using System.Numerics;
 using POE2Radar.Core.Game;
 using POE2Radar.Core.Pathfinding;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Navigation;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -68,6 +69,7 @@ public sealed class OverlayRenderer : IDisposable
     private ID2D1SolidColorBrush? _bPath;  // recolored per route via SetColor
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
+    private IDWriteTextFormat? _tfPrompt;
     private bool _ready;
     private int _resourceGeneration = -1;
 
@@ -101,6 +103,12 @@ public sealed class OverlayRenderer : IDisposable
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
         _tf ??= _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        if (_tfPrompt is null)
+        {
+            _tfPrompt = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 14f, "en-us");
+            _tfPrompt.TextAlignment = TextAlignment.Center;
+            _tfPrompt.ParagraphAlignment = ParagraphAlignment.Center;
+        }
         _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once per target (#5)
         _resourceGeneration = generation;
         _ready = true;
@@ -161,6 +169,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
                 DrawBattlefield(rt, ctx);
+                DrawGuidancePrompt(rt, ctx);            // short-lived next-step prompt (upper center, non-interactive)
             }
         }
         finally { rt.EndDraw(); }
@@ -1647,6 +1656,34 @@ public sealed class OverlayRenderer : IDisposable
             rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
     }
 
+    /// <summary>
+    /// Short-lived Guided Play prompt: high-contrast, non-interactive pill in the upper center.
+    /// Draws nothing while Atlas is open, inactive, out of game, or after the prompt expires.
+    /// </summary>
+    private void DrawGuidancePrompt(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (!ctx.Active || !ctx.InGame || ctx.AtlasOpen || ctx.Guidance is not { } guidance) return;
+        if (Environment.TickCount64 >= guidance.ExpiresAtMs || string.IsNullOrWhiteSpace(guidance.Text)) return;
+        float width = ctx.WindowWidth, height = ctx.WindowHeight;
+        if (width < 120f || height < 120f) return;
+
+        const float padX = 16f, boxH = 34f, margin = 12f;
+        float textW = guidance.Text.Length * 8.4f;
+        float boxW = Math.Clamp(textW + padX * 2f, 150f, width - margin * 2f);
+        float left = Math.Clamp((width - boxW) * 0.5f, margin, Math.Max(margin, width - margin - boxW));
+        float top = Math.Clamp(MathF.Round(height * 0.075f), 44f, Math.Max(44f, height - 180f));
+        var box = new Vortice.RawRectF(left, top, left + boxW, top + boxH);
+
+        _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.94f);
+        rt.FillRectangle(box, _bStyle);
+        _bStyle.Color = guidance.Kind == GuidancePromptKind.Completion
+            ? new Color4(1f, 0.82f, 0.29f, 1f)
+            : new Color4(0.36f, 0.95f, 0.92f, 1f);
+        rt.DrawRectangle(box, _bStyle, 1.8f);
+        rt.DrawText(guidance.Text, _tfPrompt!,
+            new Rect(left + margin, top, boxW - margin * 2f, boxH), _bText!, DrawTextOptions.Clip);
+    }
+
     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);
 
     private static NumVec2 Project(NumVec2 cell, NumVec2 player, NumVec2 center, float scale)
@@ -1662,5 +1699,6 @@ public sealed class OverlayRenderer : IDisposable
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
         _tf?.Dispose();
+        _tfPrompt?.Dispose();
     }
 }
