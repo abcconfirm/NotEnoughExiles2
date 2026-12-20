@@ -182,11 +182,11 @@ public sealed class RadarApp : IDisposable
 
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
-    private DateTime _nextInspectAt = DateTime.MinValue; // F10 hotkey debounce (render thread)
+    private bool _f6Down, _f10Down;
     private int _expHotkeyDown;
-    // F10 route workflow (manual, no memory-marker dependency): 1st F10 sets START tile, 2nd sets END tile
+    // Manual route workflow (manual, no memory-marker dependency): 1st F6/F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
-    // survive pan/zoom and the tiles going off-screen. Written by F10 (render thread), read by UpdateAtlas
+    // survive pan/zoom and the tiles going off-screen. Written by F6/F10 (render thread), read by UpdateAtlas
     // (world thread) — guarded by _atlasLock (nullable int-tuples aren't torn-read-safe).
     private (int X, int Y)? _atlasStartGrid;
     private (int X, int Y)? _atlasGoalGrid;
@@ -262,7 +262,7 @@ public sealed class RadarApp : IDisposable
     private nint _gameHwnd;
     private volatile bool _shutdown;
 
-    private DateTime _nextPathKeyAt = DateTime.MinValue;
+    private DateTime _nextClearAt = DateTime.MinValue;
     private DateTime _nextBrowserAt = DateTime.MinValue;
     private float _hpPct = 100f, _manaPct = 100f, _esPct = 100f;
     private string _charName = "";   // render thread (RadarState.CharName); area code comes from the snapshot
@@ -690,9 +690,9 @@ public sealed class RadarApp : IDisposable
                              () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
-        Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
+        Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "
                           + "F9=quit  F12=open dashboard");
-        Console.WriteLine("         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
+        Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
         _ = Task.Run(async () =>
@@ -1465,7 +1465,7 @@ public sealed class RadarApp : IDisposable
         if (inGame)
         {
             _areaInstanceForApi = areaInstance; // for /api/tiles (read by _liveApi on the HTTP thread)
-            _inGameStateForApi = inGameState;   // for /api/atlas + F10 route pick
+            _inGameStateForApi = inGameState;   // for /api/atlas + manual route pick
             _areaHash = _liveRender.AreaHash(areaInstance);
 
             if (_liveRender.TryPlayerPose(localPlayer, out var playerWorldPos, out var playerGrid))
@@ -1667,7 +1667,7 @@ public sealed class RadarApp : IDisposable
             AtlasShearY: (float)atlasProj[3],
             AtlasPersX: (float)atlasProj[6],
             AtlasPersY: (float)atlasProj[7],
-            // F10 route: START/END markers + the graph path between them (from the atlas render bundle).
+            // manual route: START/END markers + the graph path between them (from the atlas render bundle).
             AtlasStart: (ar.Open && _settings.AtlasShowRoute) ? atlasStart : null,
             AtlasEnd: (ar.Open && _settings.AtlasShowRoute) ? atlasEnd : null,
             AtlasRoute: (ar.Open && _settings.AtlasShowRoute) ? atlasRoute : null,
@@ -1852,7 +1852,7 @@ public sealed class RadarApp : IDisposable
         var itemLabels = BuildItemLabels();
         UpdateGrind(areaHash, areaCode, areaLevel);
 
-        // Atlas F10 route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
+        // Manual Atlas route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
         // panel's visible bit before any whole-tree scan), so this is safe each world tick. Publishes
         // its own _atlasRender bundle.
         UpdateAtlas(inGameState);
@@ -2541,50 +2541,36 @@ public sealed class RadarApp : IDisposable
             _ = StartExpeditionSearch();
         _expHotkeyDown = pressed ? expKey : 0;
 
-        // F6 adds the nearest not-yet-selected landmark to the path selection; F7 clears it.
-        // Both debounced.
-        if (DateTime.UtcNow >= _nextPathKeyAt)
-        {
-            if (Down(AddNearestVk))
-            {
-                AddNearestPathTarget();
-                _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
-            }
-            else if (Down(ClearPathsVk))
-            {
-                ClearPathTargets();
-                _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
-            }
-        }
-
-        // Atlas tile inspector: F10 = dump the tile under the cursor (map/content/biome/flags) as an
-        // on-atlas tooltip so you can see what to set as a web-UI filter.
-        if (Down(0x79) && DateTime.UtcNow >= _nextInspectAt) // F10
-        {
-            _nextInspectAt = DateTime.UtcNow.AddMilliseconds(250);
+        // A held key must never advance from START to END or reset the route.
+        bool f6 = Down(AddNearestVk), f10 = Down(0x79);
+        bool add = f6 && !_f6Down, inspect = f10 && !_f10Down;
+        _f6Down = f6;
+        _f10Down = f10;
+        if (inspect || (add && _inGameStateForApi != 0 && _atlas.IsAtlasOpen(_inGameStateForApi)))
             AtlasRoutePick();
+        else if (add)
+            AddNearestPathTarget();
+        else if (Down(ClearPathsVk) && DateTime.UtcNow >= _nextClearAt)
+        {
+            ClearPathTargets();
+            _nextClearAt = DateTime.UtcNow.AddMilliseconds(300);
         }
     }
 
-    /// <summary>F10: pick the atlas tile under the cursor and advance the route workflow (START → END → reset).
-    /// Inverts the same projection the renderer draws with (relPos = screen / scale) to map the cursor into
-    /// canvas space, then picks the tile whose box CONTAINS it (fallback: nearest centre). Stores the pick by
-    /// GRID coord so the route survives pan/zoom and tiles going off-screen. (No on-screen tile-details
-    /// tooltip — that interfered with the point-to-point selection; the pick is just echoed to the console.)</summary>
+    /// <summary>Pick the hovered Atlas tile by grid coordinate so the route survives pan and zoom.</summary>
     private void AtlasRoutePick()
     {
-        if (_inGameStateForApi == 0 || !GetCursorPos(out var pt)) { Console.WriteLine("\n[atlas route] not in game."); return; }
-        // Invert the shared projection: for screen = relPos × scale (offset/shear/persp = 0), relPos = screen/scale.
+        if (_inGameStateForApi == 0 || !OverlayNative.GetCursorPos(out var pt)) { Console.WriteLine("\n[atlas route] not in game."); return; }
+        var (x, y) = ScreenToClientPoint(pt);
         var proj = AtlasProjection();
-        double scaleX = Math.Abs(proj[0]) > 1e-6 ? proj[0] : 1, scaleY = Math.Abs(proj[4]) > 1e-6 ? proj[4] : 1;
-        double curX = pt.X / scaleX, curY = pt.Y / scaleY; // cursor in canvas/relPos units
+        double curX = (x - proj[2]) / proj[0], curY = (y - proj[5]) / proj[4];
 
         Poe2Atlas.AtlasNodeLive? bestIn = null, bestAny = null; double bdIn = 1e18, bdAny = 1e18;
         foreach (var n in _atlas.ReadNodes(_inGameStateForApi))
         {
             // Consider EVERY node (not just the local-Visible ones): the game leaves the visible bit OFF for
             // undiscovered / fog-of-war tiles even though it draws them at a valid relPos, so filtering it made
-            // F10 skip fogged tiles and snap to the nearest visible neighbour. Routing must reach those tiles.
+            // F6/F10 skip fogged tiles and snap to the nearest visible neighbour. Routing must reach those tiles.
             if (!float.IsFinite(n.X) || !float.IsFinite(n.Y)) continue;
             double dx = curX - n.X, dy = curY - n.Y, d = dx * dx + dy * dy;
             if (d < bdAny) { bdAny = d; bestAny = n; }     // nearest centre (fallback)
@@ -2609,9 +2595,9 @@ public sealed class RadarApp : IDisposable
         string stage;
         lock (_atlasLock)
         {
-            if (_atlasStartGrid is null) { _atlasStartGrid = b.Grid; _atlasGoalGrid = null; stage = $"START = {b.Grid} '{b.MapName}'  (F10 another tile to set END)"; }
-            else if (_atlasGoalGrid is null) { _atlasGoalGrid = b.Grid; stage = $"END = {b.Grid} '{b.MapName}'  (routing from {_atlasStartGrid}; F10 again to reset)"; }
-            else { _atlasStartGrid = null; _atlasGoalGrid = null; stage = "route RESET (F10 a tile to set a new START)"; }
+            if (_atlasStartGrid is null) { _atlasStartGrid = b.Grid; _atlasGoalGrid = null; stage = $"START = {b.Grid} '{b.MapName}'  (F6/F10 another tile to set END)"; }
+            else if (_atlasGoalGrid is null) { _atlasGoalGrid = b.Grid; stage = $"END = {b.Grid} '{b.MapName}'  (routing from {_atlasStartGrid}; F6/F10 again to reset)"; }
+            else { _atlasStartGrid = null; _atlasGoalGrid = null; stage = "route RESET (F6/F10 a tile to set a new START)"; }
         }
         Console.WriteLine($"\n[atlas route] {stage}");
     }
@@ -3471,7 +3457,7 @@ public sealed class RadarApp : IDisposable
         if (changed) _settings.Save();
     }
 
-    /// <summary>Read the live atlas nodes and rebuild the highlight marks + F10 route, publishing them as a
+    /// <summary>Read the live atlas nodes and rebuild the highlight marks + manual route, publishing them as a
     /// single immutable <see cref="AtlasRender"/> the render thread reads lock-free. Runs on the world thread.
     /// Cheap when the atlas is closed (ReadNodes returns empty via its visibility gate). Rides over transient
     /// empty reads so the route doesn't flicker; freezes the marks when the view is static (no arrow jitter).</summary>
@@ -3510,7 +3496,7 @@ public sealed class RadarApp : IDisposable
         var scales = nodes.Where(n => n.Scale > 0.01f).Select(n => n.Scale).OrderBy(s => s).ToList();
         if (scales.Count > 0) _atlasZoom = scales[scales.Count / 2];
 
-        // Snapshot the cross-thread inputs ONCE under the lock: the F10 START/END grids (written by the
+        // Snapshot the cross-thread inputs ONCE under the lock: the F6/F10 START/END grids (written by the
         // render thread) and the dashboard node selection (written by the API thread).
         (int X, int Y)? startGrid, goalGrid; HashSet<nint> sel;
         lock (_atlasLock) { startGrid = _atlasStartGrid; goalGrid = _atlasGoalGrid; sel = new HashSet<nint>(_atlasSel); }
@@ -3607,7 +3593,7 @@ public sealed class RadarApp : IDisposable
             var isNav = mNav != null;                     // Nav-to (route line)
             var isArrow = mArrow != null;                 // Arrow (off-screen pointer)
 
-            // #3 declutter: hide done maps (and optionally accessible-now ones). F10 route endpoints are
+            // #3 declutter: hide done maps (and optionally accessible-now ones). Manual route endpoints are
             // drawn separately (BuildAtlasRoute), so they survive. Completed maps are already nav-excluded.
             if (_settings.AtlasHideCompleted && n.Completed) continue;
             if (_settings.AtlasHideAccessible && n.Accessible && !n.Completed) continue;
@@ -3674,7 +3660,7 @@ public sealed class RadarApp : IDisposable
         _atlasRender = new AtlasRender(true, marks, start, end, route, currentPt, autoRoutes);   // publish atomically
     }
 
-    /// <summary>Resolve the F10 START/END grid coords to canvas-space (relPos) points for the markers, and —
+    /// <summary>Resolve the F6/F10 START/END grid coords to canvas-space (relPos) points for the markers, and —
     /// when both are set — A* through the connection graph for the route polyline. All keyed by grid coord,
     /// so the markers + route survive pan/zoom and tiles going off-screen (every canvas child is in
     /// <paramref name="nodes"/>, so its relPos is available even when off-screen). Returns (startPt, endPt,
@@ -3763,8 +3749,6 @@ public sealed class RadarApp : IDisposable
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 
-    [StructLayout(LayoutKind.Sequential)] private struct CursorPoint { public int X, Y; }
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out CursorPoint p);
 
     // Raise the system timer resolution to 1 ms so the render-loop frame pacer (Thread.Sleep) is accurate.
     // Without this, Windows' default ~15.6 ms timer granularity caps ANY Thread.Sleep-paced loop at ~64 fps —

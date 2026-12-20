@@ -197,9 +197,9 @@ Reading another process generally requires running the overlay **as Administrato
 To **exit**: right-click the **POE2Radar system-tray icon → Exit**, or press **F9** (or close the
 console window).
 
-Hotkeys: **F9** quits; **F12** opens the web dashboard; **F6** routes to the nearest landmark/POI
-and **F7** clears routes; **F10** (with the Atlas open) inspects the hovered tile and sets a route
-start/end. All other settings live in the dashboard (no calibration hotkeys, to avoid accidental
+With the Atlas open, hover a node and press **F6** or **F10** to set the start. Press again over another node to draw the shortest path. A third press resets it.
+Outside the Atlas, **F6** adds the nearest landmark/POI and **F7** clears landmark routes.
+**F9** quits and **F12** opens the dashboard. All other settings live in the dashboard (no calibration hotkeys, to avoid accidental
 presses). The overlay is strictly read-only and never sends input to the game.
 
 ## Architecture
