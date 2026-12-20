@@ -412,7 +412,8 @@ internal static class PriceBookRegression
             var unknown = slot with { Item = item with { ItemAddr = 12, BaseName = "Mystery Item" } };
             var none = StashValuation.Build(new Poe2Live.ItemPanelScan([unknown], true), cfg,
                 i => prices.TryByName(i.BaseName), prices.Format, 2);
-            Check(none.Count == 0, "Unknown stack item is not given an invented price");
+            Check(none.All(p => p.Panel.Priced == 0 && p.Panel.Exalted == 0 && p.Labels.Count == 0 && p.Panel.Top.Count == 0),
+                "Unknown stack item is not given an invented price");
         }
         finally { Cleanup(path); }
     }

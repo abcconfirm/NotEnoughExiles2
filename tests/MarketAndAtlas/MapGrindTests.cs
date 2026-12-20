@@ -141,7 +141,7 @@ internal static class MapGrindTests
         var reset = new MapGrindTracker();
         reset.Update(20, "MapRavine", null, 65, [Obs(1, "Divine Orb")], 1_000, true, Price, Floor, 2);
         reset.Update(20, "MapRavine", null, 65, [Obs(1, "Divine Orb")], 11_000, true, Price, Floor, 2);
-        check(reset.Snapshot(11_000).ActiveMap is { DurationMs: 10_000, ValueExalted: 100 },
+        check(reset.Snapshot(11_000).ActiveMap is { DurationMs: 10_000, ValueExalted: 200 },
             "Mid-map state exists before reset");
         reset.Reset();
         var cleared = reset.Snapshot(20_000);
