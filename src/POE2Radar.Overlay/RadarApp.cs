@@ -1037,7 +1037,8 @@ public sealed class RadarApp : IDisposable
         var advisorCfg = _settings.RitualAdvisor;
         var labelsEnabled = cfg.Enabled && _priceBook.IsLoaded;
         var advisorEnabled = advisorCfg.Enabled;
-        if (!labelsEnabled && !advisorEnabled)
+        // Validate closure before the price scan throttle. Never walk the reward tree for a HUD reminder.
+        if ((_gamePanels.Open & GamePanelKind.RitualRewards) == 0 || (!labelsEnabled && !advisorEnabled))
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
             _ritualShop = null;
@@ -1877,12 +1878,19 @@ public sealed class RadarApp : IDisposable
         // Rune-crafting reward prices — cheap when the panel is closed (the fingerprint walk bails at the
         // visible-gate step). Publishes its own _runeRender bundle.
         UpdateRuneforge(inGameState);
-        UpdateRitualRewards(inGameState, areaHash);
         UpdateBattlefield(inGameState, areaHash);
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
         // Book.Closed without resolving). Publishes its own _exchangeRender bundle.
         var exchangeObserved = UpdateCurrencyExchange(inGameState);
+
+        // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
+        _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
+            inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
+            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded,
+            exchangeReadThisTick: exchangeObserved.Read, exchangePanelThisTick: exchangeObserved.Panel));
+
+        UpdateRitualRewards(inGameState, areaHash);
 
         // Loot-tag value chips — throttled, invisible-subtree-pruned UI scan; matches tag text → price.
         // Publishes its own _lootTags bundle (render thread re-reads each tag's live rect).
@@ -1927,12 +1935,6 @@ public sealed class RadarApp : IDisposable
                 if (_ritualTour.Order.Contains(_selectedSnapshot[i])) _selectedSnapshot[i] = _ritualTour.Order[next++];
         }
         _legend = BuildLegend(_selectedSnapshot);
-
-        // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
-        _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
-            inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
-            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded,
-            exchangeReadThisTick: exchangeObserved.Read, exchangePanelThisTick: exchangeObserved.Panel));
 
         // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
         var guidancePrompt = UpdateGuidance(areaHash, player, guidanceSettings, guidanceMarkers);

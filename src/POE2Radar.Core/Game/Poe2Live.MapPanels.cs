@@ -35,7 +35,7 @@ public sealed partial class Poe2Live
             if (text.Length is 0 or > 80) continue;
             if (!potential && UiItemPanelClassifier.IsPotentialPanelLabel(text, includeInventory: true))
                 potential = true;
-            if (signatures.Count < 8 && IsRewardWindowSignature(text))
+            if (signatures.Count < 8 && IsRewardPanelAnchor(el, text))
                 signatures.Add(el);
         }
         return new(potential, signatures);
@@ -43,26 +43,38 @@ public sealed partial class Poe2Live
 
     /// <summary>Fast live check for a cached panel/signature element: self pointer, own visibility
     /// bit on the whole parent chain, and bounded depth (no tree walk).</summary>
-    public bool IsUiElementLive(nint element, int maxDepth = 32)
+    public bool IsUiElementLive(nint element, int maxDepth = 32, nint requiredRoot = 0)
     {
         if (element == 0 || Ptr(element + Poe2.UiElement.Self) != element) return false;
         var cur = element;
         for (var depth = 0; cur != 0 && depth < maxDepth; depth++)
         {
+            if (cur == requiredRoot) return true;
             if (!_reader.TryReadStruct<uint>(cur + Poe2.UiElement.Flags, out var flags) ||
                 (flags & (1u << Poe2.UiElement.FlagVisibleBit)) == 0) return false;
             var parent = Ptr(cur + Poe2.UiElement.Parent);
-            if (parent == cur) return true;
+            if (parent == cur) return requiredRoot == 0;
             cur = parent;
         }
-        return cur == 0;
+        return cur == 0 && requiredRoot == 0;
     }
 
-    /// <summary>Validate a cached Ritual/War Spoils/Provisions signature text element via the
-    /// existing adaptive signature matcher.</summary>
-    public bool IsRewardPanelSignatureLive(nint element)
+    // HUD reminders can outlive the shop. Only the Favours window owns the visible reward grid.
+    private bool IsRewardPanelAnchor(nint element, string text)
     {
-        if (!IsUiElementLive(element)) return false;
-        return IsRewardWindowSignature(ReadStdWString(element + Poe2.UiElement.Text).Trim());
+        if (!IsRewardWindowSignature(text)) return false;
+        if (IsWarRewardSignature(text)) return true;
+        var panel = Ptr(element + Poe2.UiElement.Parent);
+        if (panel == 0) return false;
+        var grid = Ptr(panel + Poe2.Ritual.RewardGrid);
+        return grid != 0 && grid != panel && Ptr(grid + Poe2.UiElement.Parent) == panel &&
+            IsUiElementLive(grid, requiredRoot: panel);
+    }
+
+    public bool IsRewardPanelSignatureLive(nint element, nint inGameState)
+    {
+        var root = Ptr(inGameState + Poe2.InGameState.UiRoot);
+        return root != 0 && IsUiElementLive(element, requiredRoot: root) &&
+            IsRewardPanelAnchor(element, ReadStdWString(element + Poe2.UiElement.Text).Trim());
     }
 }

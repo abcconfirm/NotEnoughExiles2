@@ -42,7 +42,7 @@ internal sealed class GamePanelMonitor
             _nextRuneforgeProbe = 0;
             _nextExchangeProbe = 0;
         }
-        var kind = items.OpenPanels(_live, areaInstance, winW, winH);
+        var kind = items.OpenPanels(_live, inGameState, areaInstance, winW, winH);
         var now = Environment.TickCount64;
 
         // Runeforge: reuse the read already done by UpdateRuneforge this tick when present;

@@ -118,7 +118,7 @@ internal sealed class ItemPanelScanner : IDisposable
 
     /// <summary>Validate the background scan's cached panel anchors against live UI visibility.
     /// A closed panel/ancestor fails immediately on the next world tick (no wait for the next scan).</summary>
-    public GamePanelKind OpenPanels(Poe2Live reader, nint area, float width, float height)
+    public GamePanelKind OpenPanels(Poe2Live reader, nint inGameState, nint area, float width, float height)
     {
         var frame = _frame;
         var now = Environment.TickCount64;
@@ -145,7 +145,7 @@ internal sealed class ItemPanelScanner : IDisposable
         {
             var liveSignature = false;
             foreach (var el in frame.RitualAnchors)
-                if (reader.IsRewardPanelSignatureLive(el))
+                if (reader.IsRewardPanelSignatureLive(el, inGameState))
                 {
                     kind |= GamePanelKind.RitualRewards;
                     liveSignature = true;

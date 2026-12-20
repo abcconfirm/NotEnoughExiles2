@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 
@@ -8,8 +9,44 @@ internal static class PanelMapRegression
         if (!pass) throw new InvalidOperationException(message);
     }
 
+    // The real reader reads only this test process's synthetic UI, with no background scan between transitions.
+    private static void RitualClose()
+    {
+        using var process = POE2Radar.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
+        var live = new Poe2Live(new POE2Radar.Core.MemoryReader(process), 0);
+        var buffer = GC.AllocateArray<byte>(0x5000, pinned: true);
+        var state = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);
+        var root = state + 0x1000;
+        var panel = state + 0x2000;
+        var title = state + 0x3000;
+        var grid = state + 0x4000;
+        Marshal.WriteIntPtr(state + Poe2.InGameState.UiRoot, root);
+        const int visible = 1 << Poe2.UiElement.FlagVisibleBit;
+        foreach (var element in new[] { panel, title, grid })
+        {
+            Marshal.WriteIntPtr(element + Poe2.UiElement.Self, element);
+            Marshal.WriteIntPtr(element + Poe2.UiElement.Parent, element == panel ? root : panel);
+            Marshal.WriteInt32(element + Poe2.UiElement.Flags, visible);
+        }
+        Marshal.Copy("Favours".ToCharArray(), 0, title + Poe2.UiElement.Text, 7);
+        Marshal.WriteInt32(title + Poe2.UiElement.Text + 0x10, 7);
+        bool Open() => live.IsRewardPanelSignatureLive(title, state);
+        Check(!Open(), "HUD title alone must not block the map");
+        Marshal.WriteIntPtr(panel + Poe2.Ritual.RewardGrid, grid);
+        Check(Open(), "Attached visible Favours grid blocks the map");
+        Marshal.WriteInt32(grid + Poe2.UiElement.Flags, 0);
+        Check(!Open(), "Hidden grid releases the map even while the title remains visible");
+        Marshal.WriteInt32(grid + Poe2.UiElement.Flags, visible);
+        Marshal.WriteIntPtr(panel + Poe2.UiElement.Parent, 0);
+        Check(!Open(), "Detached shop releases the map even with visible flags");
+        Marshal.WriteIntPtr(panel + Poe2.UiElement.Parent, root);
+        Check(Open(), "Reopened shop is recognized immediately");
+        GC.KeepAlive(buffer);
+    }
+
     public static void Run()
     {
+        RitualClose();
         // Normal Tab map (no panels) still draws the full map bundle; closed Tab keeps world paths.
         var normal = MapPanelPolicy.Decide(mapVisible: true, atlasOpen: false, GamePanelKind.None);
         Check(normal.Mode == MapOverlayMode.Map && normal.DrawMap && !normal.DrawWorldPaths &&
