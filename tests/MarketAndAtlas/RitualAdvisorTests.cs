@@ -252,10 +252,25 @@ internal static class RitualAdvisorTests
             Reward("Low Confidence", "art2", cost: 500, defer: 50, x: 100, y: 200),
             Reward("Valuable Defer", "art3", cost: 3000, defer: 100, x: 200, y: 200),
         };
+        var skipped = RitualAdvisor.PlanShop([
+            new(0, "Cheap unique", "Unique", false, 1, 149.99, 149.99, false, 1, 1),
+            new(1, "Cheap rare", "Rare", true, 1, 19.99, 19.99, false, 5000, null),
+            new(2, "Missing cost", "Normal", true, 1, 10, 10, false, null, null)
+        ], 1017, 1000, 1, staleQuotes: false);
+        Check(skipped.Rewards.All(r => r.Action == RitualRewardAction.Pass) &&
+              skipped.TotalTakenValueEx == 0 && skipped.TributeAfterActions == 1017 &&
+              skipped.RecommendReroll && skipped.TributeAfterReroll == 17,
+            "Below-floor rewards spend nothing and cannot block rerolls");
+        var threshold = RitualAdvisor.PlanShop([
+            new(0, "Unique", "Unique", true, 1, 150, 150, false, 100, null),
+            new(1, "Stack", "Normal", true, 2, 10, 20, false, 100, null)
+        ], 200, 1000, 1, staleQuotes: false);
+        Check(threshold.Rewards.All(r => r.Action == RitualRewardAction.Take) &&
+              threshold.TotalTakenValueEx == 170, "Both inclusive thresholds use stack totals");
         var mixedShop = new List<RitualShopReward>
         {
             new(0, "Unknown Price", "Normal", true, 1, null, null, false, 500, 50),
-            new(1, "Good Take", "Normal", true, 1, 10, 10, false, 500, 50),
+            new(1, "Good Take", "Normal", true, 2, 10, 20, false, 500, 50),
             new(2, "Low Confidence", "Normal", true, 1, 10, 10, true, 500, 50),
             new(3, "Valuable Defer", "Normal", true, 1, 20, 20, false, 3000, 100),
         };

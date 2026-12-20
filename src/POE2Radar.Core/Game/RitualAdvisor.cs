@@ -41,7 +41,8 @@ public readonly record struct RitualRewardOffer(
     double? DeferCost = null,
     int Stack = 1,
     bool LowConfidence = false,
-    bool StaleQuote = false);
+    bool StaleQuote = false,
+    double MinimumValueEx = 0);
 
 public sealed record RitualRewardDecision(
     int Slot,
@@ -160,7 +161,8 @@ public static class RitualAdvisor
         if (rewards != null)
             foreach (var r in rewards)
                 offers.Add(new RitualRewardOffer(r.Slot, r.Name, r.TotalValueEx, r.TributeCost, r.DeferCost,
-                    r.Stack, r.LowConfidence, staleQuotes));
+                    r.Stack, r.LowConfidence, staleQuotes,
+                    string.Equals(r.Rarity, nameof(Poe2Live.Rarity.Unique), StringComparison.OrdinalIgnoreCase) ? 150 : 20));
         return Plan(offers, balance, rerollCost, rerollsRemaining, config);
     }
 
@@ -216,6 +218,14 @@ public static class RitualAdvisor
             {
                 s.Action = RitualRewardAction.Check;
                 s.Reason = "Low-confidence market quote";
+                continue;
+            }
+            // Filter reliable stack totals before costs, deferrals and reroll decisions.
+            var minimum = inputs[s.Index].MinimumValueEx;
+            if (s.Value is { } total && total < minimum)
+            {
+                s.Action = RitualRewardAction.Pass;
+                s.Reason = $"Below {FormatNumber(minimum)} Ex minimum";
                 continue;
             }
             if (!s.CostKnown && !s.ValueKnown)

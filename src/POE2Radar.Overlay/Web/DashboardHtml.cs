@@ -638,7 +638,7 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.001" min="0" data-ra="minValuePerTributeEx"></div>
             <div class="row"><div class="rl">Valuable defer minimum (Ex)<small>defer unaffordable or preferred-reserve-blocked rewards at or above this value</small></div>
               <input class="numin" type="number" step="1" min="0" data-ra="valuableMinEx"></div>
-            <div class="row"><div class="rl hint-row">This tab only stores preferences. The overlay reads the open Favours page and computes advice locally; no game input is sent. Missing prices, costs, quotes or rerolls show CHECK, and missing defer fees hint &ldquo;Open Defer to check fees&rdquo;.</div></div>
+            <div class="row"><div class="rl hint-row">The advisor skips uniques below 150 Ex and other rewards below 20 Ex per stack. It uses reliable prices only and never sends game input. Missing prices, costs, quotes or rerolls show CHECK, and missing defer fees hint &ldquo;Open Defer to check fees&rdquo;.</div></div>
           </div>
           </div>
           <div class="card" id="ruleCard" style="grid-column:1/-1">
