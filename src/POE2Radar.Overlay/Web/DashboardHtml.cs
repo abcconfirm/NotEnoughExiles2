@@ -446,13 +446,17 @@ internal static class DashboardHtml
       <div id="grindCard">
         <div class="sect">Map grind</div>
         <div class="grindctl">
-          <label class="sw" title="Track map runs (experimental, off by default)"><input type="checkbox" id="grindToggle" aria-label="Map grind tracker"><span class="track"></span><span class="knob"></span></label>
+          <label class="sw" title="Track map visits (experimental, off by default)"><input type="checkbox" id="grindToggle" aria-label="Map grind tracker"><span class="track"></span><span class="knob"></span></label>
           <button class="chip" id="grindReset" type="button">New session</button>
+        </div>
+        <div class="grindctl">
+          <span class="grindnote" style="margin-top:0">Show in-game HUD<small>small bottom-left; hidden over panels and Atlas</small></span>
+          <label class="sw" title="Show in-game map grind HUD"><input type="checkbox" id="grindHudToggle" aria-label="Show in-game map grind HUD"><span class="track"></span><span class="knob"></span></label>
         </div>
         <div id="grindSummary" class="grindsum"></div>
         <div id="grindMaps" class="znotes grindlist" hidden></div>
         <div id="grindTop" class="znotes grindlist" hidden></div>
-        <div class="grindnote">Counts loot seen on the ground in real maps &mdash; not stash delta or sold items. Excludes towns, hideouts and campaign. Off by default until live-validated.</div>
+        <div class="grindnote">Priced ground loot seen in maps &mdash; priced ground-item entities observed on the ground, not stash delta or sold items. Leaving a map marks it left; returning resumes the same map; there is no completion signal. Excludes towns, hideouts and campaign. Off by default until live-validated.</div>
       </div>
 
       <div style="height:24px"></div>
@@ -2406,7 +2410,10 @@ function fmtDur(ms){
   const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
   return h ? h+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0') : m+':'+String(sec).padStart(2,'0');
 }
-function renderGrindCfg(){ const t=$('#grindToggle'); if(t && grindCfg) t.checked=!!grindCfg.enabled; }
+function renderGrindCfg(){
+  const t=$('#grindToggle'); if(t && grindCfg) t.checked=!!grindCfg.enabled;
+  const h=$('#grindHudToggle'); if(h && grindCfg) h.checked=grindCfg.showHud!==false;
+}
 function renderGrind(){
   const sum=$('#grindSummary'), mapsEl=$('#grindMaps'), topEl=$('#grindTop');
   if(!sum || !mapsEl || !topEl) return;
@@ -2419,12 +2426,12 @@ function renderGrind(){
   const val=(ex,color)=>'<span style="color:'+esc(color||'var(--ink)')+'">'+esc(ex||'')+'</span>';
   const mapLabel=m=>m?esc(m.name)+' <span style="opacity:.65">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+val(m.value,m.color)+'</span>':'—';
   let s='';
-  s+=kv('Completed', esc(String(g.completedMaps||0)));
+  s+=kv('Maps visited', esc(String(g.visitedMaps||0)));
   if(g.active) s+=kv('Current map', esc(g.active.name)+' <span style="color:'+esc(g.active.color||'var(--accent)')+'">'+esc(fmtDur(g.active.durationMs))+'</span>');
   s+=kv('Map time', esc(fmtDur(g.mapMs)));
   s+=kv('Town / hideout', esc(fmtDur(g.townHideoutMs)));
   s+=kv('Overall', esc(fmtDur(g.overallMs)));
-  s+=kv('Total loot', val(g.totalLoot||'—', g.totalLootColor));
+  s+=kv(g.totalLabel||'Priced ground loot seen', val(g.totalLoot||'—', g.totalLootColor));
   s+=kv('Ex/h map', esc(g.exPerHourMapText||'—'));
   s+=kv('Ex/h overall', esc(g.exPerHourOverallText||'—'));
   s+=kv('Last map', mapLabel(g.lastMap));
@@ -2435,9 +2442,10 @@ function renderGrind(){
   mapsEl.hidden=rows.length===0;
   mapsEl.innerHTML=rows.map(m=>{
     const drops=(m.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
+    const state=m.active?(m.resumed?'active · resumed':'active'):(m.resumed?'resumed':'left');
+    const stateTag=m.active?' · <span style="color:var(--accent)">'+esc(state)+'</span>':' · '+esc(state);
     return '<div class="grindrow"><div class="gn"><span>'+esc(m.name)+'</span>'+val(m.value,m.color)+'</div>'
-      +'<div class="gm">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+esc(fmtDur(m.durationMs))+' · '+esc(String(m.items||0))+' items'
-      +(m.active?' · <span style="color:var(--accent)">in progress</span>':'')+'</div>'+drops+'</div>';
+      +'<div class="gm">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+esc(fmtDur(m.durationMs))+' · '+esc(String(m.items||0))+' priced items'+stateTag+'</div>'+drops+'</div>';
   }).join('');
 
   const top=(g.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
@@ -2447,6 +2455,8 @@ function renderGrind(){
 function wireGrind(){
   const t=$('#grindToggle');
   if(t) t.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.enabled=t.checked; saveSetting('grind',grindCfg); });
+  const h=$('#grindHudToggle');
+  if(h) h.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.showHud=h.checked; saveSetting('grind',grindCfg); });
   const r=$('#grindReset');
   if(r) r.addEventListener('click',async()=>{
     try{ await fetch('/api/grind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset'})}); }catch(e){}
