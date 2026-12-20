@@ -166,8 +166,7 @@ public sealed class RadarApp : IDisposable
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private volatile WaystoneHoverInfo? _hoverWaystone;           // latest hovered waystone/tablet for dashboard
-    private DateTime _nextHoverScanUtc = DateTime.MinValue;
-    private const int HoverScanThrottleMs = 500;                 // ~2×/s (pruned visible-tree walk; skipped over world/map)
+    private DateTime _lastHoverScanUtc = DateTime.MinValue;
     private int _lastHoverX = int.MinValue, _lastHoverY = int.MinValue;
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
 
@@ -1207,11 +1206,17 @@ public sealed class RadarApp : IDisposable
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
 
+    public const int HoverActiveRefreshMs = 150;   // moving cursor or an item chip is visible
+    public const int HoverIdleRefreshMs = 400;     // bounded stationary refresh (catches panel/item swaps)
+    public static int HoverRefreshMs(bool showingChip, bool cursorMoved) =>
+        showingChip || cursorMoved ? HoverActiveRefreshMs : HoverIdleRefreshMs;
+
     /// <summary>Hover price: resolve the item under the cursor in any item UI (inventory/stash/vendor),
     /// price it (uniques by art — works on unidentified ones — everything else by base name), and publish a
     /// <see cref="HoverPriceSpec"/> the render thread anchors beside the game tooltip. Ignores the ground
-    /// value floors/toggles (hovering is explicit intent). Stacks carry per-unit + total. Throttled + gated
-    /// to PoE2 foreground; publishes null when nothing priceable is hovered. World thread.</summary>
+    /// value floors/toggles (hovering is explicit intent). Stacks carry per-unit + total. Cheap gates run
+    /// every world tick so stale cards hide promptly; the pruned UI-tree scan is bounded (~150 ms active,
+    /// ~400 ms stationary refresh) — never per render frame. World thread.</summary>
     private void UpdateHoverPrice(nint inGameState)
     {
         var cfg = _settings.HoverPrice;
@@ -1226,20 +1231,23 @@ public sealed class RadarApp : IDisposable
             if (_hoverWaystone != null) _hoverWaystone = null;
             return;
         }
-        var now = DateTime.UtcNow;
-        if (now < _nextHoverScanUtc) return;
-        // Adaptive: fast while an item chip is showing (to notice cursor moves), slow otherwise.
-        _nextHoverScanUtc = now.AddMilliseconds(_hoverPrice != null || _hoverWaystone != null ? 300 : 1500);
-        if (_mapVisible) { _hoverPrice = null; _hoverWaystone = null; return; }
 
-        // Cursor in overlay-client pixels (same space as TryUiElementRect); only while PoE2 is foreground.
-        if (GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; _hoverWaystone = null; return; }
-        // Cheap world-hover gate: when the cursor is over a world entity (monster/ground item/etc.)
-        // it cannot be inside an item panel, so skip the expensive visible-UI-tree walk entirely.
-        if (_live.MouseOverEntity(inGameState) != 0) { _hoverPrice = null; _hoverWaystone = null; return; }
-        // Stationary cursor over the same non-item spot: back off the UI-tree scan heavily.
-        if (_hoverPrice == null && _hoverWaystone == null && pt.X == _lastHoverX && pt.Y == _lastHoverY)
-        { _nextHoverScanUtc = now.AddMilliseconds(3000); return; }
+        // Cheap gates every world tick: map open, PoE2 unfocused, cursor unavailable, or cursor over a world
+        // entity (never inside an item panel) all clear the chip immediately without any UI-tree walk.
+        if (_mapVisible || GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt) ||
+            _live.MouseOverEntity(inGameState) != 0)
+        {
+            if (_hoverPrice != null) _hoverPrice = null;
+            if (_hoverWaystone != null) _hoverWaystone = null;
+            _lastHoverX = _lastHoverY = int.MinValue;
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var showing = _hoverPrice != null || _hoverWaystone != null;
+        var moved = pt.X != _lastHoverX || pt.Y != _lastHoverY;
+        if (now < _lastHoverScanUtc.AddMilliseconds(HoverRefreshMs(showing, moved))) return;
+        _lastHoverScanUtc = now;
         _lastHoverX = pt.X; _lastHoverY = pt.Y;
         var (cx, cy) = ScreenToClientPoint(pt);
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
@@ -1250,8 +1258,8 @@ public sealed class RadarApp : IDisposable
         var pr = !priceEnabled ? null : isUnique ? _priceBook.TryByArt(h.Art, h.Name)
                           : (h.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
         var details = new List<string>(3);
-        var scoreRare = rareCfg.Enabled && (h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare);
         var isWaystoneCandidate = wayEnabled && WaystoneTabletAnalyzer.Identify(h.Name).Kind != WaystoneTabletAnalyzer.UnknownKind;
+        var scoreRare = !isWaystoneCandidate && rareCfg.Enabled && (h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare);
         var needInspection = cfg.ShowItemInspection || scoreRare || isWaystoneCandidate;
         Poe2Live.ItemInspection? inspection = needInspection && h.Stack <= 1 ? _live.InspectItem(h.Item, h.Identified) : null;
         if (inspection is { } insp)
@@ -1279,7 +1287,7 @@ public sealed class RadarApp : IDisposable
                             _hoverWaystone = null;
                             return;
                         }
-                        if (pr != null || !isWaystoneCandidate) details.Add($"Fit {verdict.Score:F1}");
+                        details.Add($"Fit {verdict.Score:F1}");
                     }
                 }
                 else if (rareCfg.UnidTopBases && insp.ItemLevel >= rareCfg.UnidMinItemLevel &&
@@ -1300,16 +1308,13 @@ public sealed class RadarApp : IDisposable
             baseEstimate = _priceBook.Format(est.Exalted) + (est.LowConfidence(_settings.GroundItems.MinQuantity) ? " ?" : "");
         string? cardTitle = null;
         string[]? cardLines = null;
-        var cardColor = 0u;
         if (wayAnalysis is { } wa)
         {
-            var card = WaystoneAnalyzer.BuildHoverCard(wa, baseEstimate);
+            var profileName = WaystoneAnalyzer.Match(wa, wayCfg)?.Profile.Name;
+            var card = WaystoneAnalyzer.BuildHoverCard(wa, baseEstimate, profileName);
             cardTitle = card.Title;
             cardLines = card.Lines;
-            cardColor = wa.KeepHint == "Avoid" ? 0xFFFF6666u
-                : wa.KeepHint == "Keep candidate" ? 0xFF66E066u
-                : wa.KeepHint == "Use with caution" ? 0xFFE6C84Du : 0xFF8FE3FFu;
-            _hoverWaystone = new WaystoneHoverInfo(wa, baseEstimate);
+            _hoverWaystone = new WaystoneHoverInfo(wa, baseEstimate, profileName);
         }
         else _hoverWaystone = null;
 
@@ -1323,7 +1328,7 @@ public sealed class RadarApp : IDisposable
             var title = wayAnalysis is { } wa2 && !string.IsNullOrWhiteSpace(wa2.BaseName) ? wa2.BaseName : h.Name ?? "Item";
             var subText = details.Count > 0 ? string.Join(" · ", details) : "";
             _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH, title, subText,
-                false, CardTitle: cardTitle, CardLines: cardLines, CardColor: cardColor));
+                false, CardTitle: cardTitle, CardLines: cardLines));
             return;
         }
 
@@ -1339,7 +1344,7 @@ public sealed class RadarApp : IDisposable
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, ValueTierColor(p.Exalted * stack, thin),
-            cardTitle, cardLines, cardColor));
+            CardTitle: cardTitle, CardLines: cardLines));
     }
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
@@ -1845,7 +1850,7 @@ public sealed class RadarApp : IDisposable
             _appliedPriceRevision = priceRevision;
             _nextLootScanUtc = DateTime.MinValue;
             _nextRitualScanUtc = DateTime.MinValue;
-            _nextHoverScanUtc = DateTime.MinValue;
+            _lastHoverScanUtc = DateTime.MinValue;
             _lastHoverX = _lastHoverY = int.MinValue;
             _nextMonolithRead = 0;
         }

@@ -1,4 +1,5 @@
 using POE2Radar.Core.Game;
+using POE2Radar.Overlay;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Items;
 
@@ -30,7 +31,7 @@ internal static class WaystoneTabletFixtures
             "Unknown tablet type keeps its displayed type");
         check(WaystoneTabletAnalyzer.Identify("Chaos Orb").Kind == WaystoneTabletAnalyzer.UnknownKind, "Non-tablet is unknown");
 
-        // Waystone card: translation, flags, raw fallback, score/hint, unknown fields.
+        // Waystone card: factual translated lines, no raw technical IDs, no score/keep/avoid verdicts.
         var waystone = WaystoneTabletAnalyzer.Analyze(
             "Metadata/Items/Map/TestWaystone", "Waystone (Tier 15)", true, 80,
             [
@@ -41,77 +42,108 @@ internal static class WaystoneTabletFixtures
             ]);
         check(waystone.Kind == WaystoneTabletAnalyzer.WaystoneKind && waystone.Tier == 15 && waystone.AreaLevel == null &&
             waystone.ItemLevel == 80 && waystone.Uses == null && waystone.TabletType == null, "Waystone header fields");
-        check(waystone.Mods.Count == 4 && waystone.Mods[0].Lines.Any(l => l.Contains("Monster Damage")),
-            "Waystone mods translate with rolls");
-        check(waystone.Mods.Any(m => m.Id == "MysteryWaystoneMod" && m.IsFallback && m.IsUnknown &&
-            m.RawText == "MysteryWaystoneMod [7]" && m.Lines.Any(l => l.Contains("MysteryWaystoneMod") && l.Contains("7"))),
-            "Unknown mod keeps raw id+values fallback");
-        check(waystone.DangerFlags.Contains("MonsterDamage") && waystone.DangerFlags.Contains("PlayerPenalty") &&
-            waystone.RewardFlags.Contains("ExtraContent") && waystone.DangerMods == 2 && waystone.RewardMods == 1 &&
-            waystone.UnknownMods == 1, "Waystone danger/reward flags");
-        check(waystone.Score == -4 && waystone.KeepHint == "Avoid", "Waystone score/hint");
-        check(waystone.SearchText.StartsWith("\"Waystone (Tier 15)\"", StringComparison.Ordinal) &&
-            waystone.SearchText.Contains("\"30% increased Monster Damage\"") &&
-            !waystone.SearchText.Contains("MysteryWaystoneMod"), "Waystone search text skips raw fallback");
+        check(waystone.Mods.Count == 4 && waystone.Mods[0].Lines.Any(l => l.Contains("Monster Damage")) &&
+            waystone.Mods[1].Lines.Any(l => l.Contains("Strongbox")) &&
+            waystone.Mods[2].Lines.Any(l => l.Contains("Recovery Rate")),
+            "Waystone mods translate to factual lines with rolls");
+        var mystery = waystone.Mods[3];
+        check(mystery.Id == "MysteryWaystoneMod" && mystery.IsUnknown && mystery.IsIncomplete &&
+            mystery.Lines.Count == 0 && mystery.RawText == "MysteryWaystoneMod [7]",
+            "Unknown mod keeps raw diagnostics only, no fabricated translation");
+        check(waystone.ModsReadable && !waystone.ModsComplete && waystone.UnknownMods == 1,
+            "Unknown mod makes the item's mods incomplete");
+        var waystoneCard = WaystoneAnalyzer.BuildHoverCard(waystone, "2 ex");
+        check(waystoneCard.Title == "Waystone · Tier 15 · ilvl 80", "Waystone card title has available factual fields");
+        check(waystoneCard.Lines.Any(l => l.Contains("Monster Damage")) &&
+            waystoneCard.Lines.Any(l => l.Contains("Recovery Rate")) &&
+            waystoneCard.Lines.Contains("Unrecognized mod"),
+            "Waystone card lists translated lines and marks unrecognized mods");
+        check(!waystoneCard.Lines.Any(l => l.Contains("MysteryWaystoneMod") || l.Contains("map_") || l.Contains("Score") ||
+            l.Contains("Avoid") || l.Contains("Keep") || l.Contains("Danger") || l.Contains("Reward") ||
+            l.Contains("Area level") || l.StartsWith("Base:", StringComparison.Ordinal) || l.Contains("?")),
+            "Waystone card hides raw IDs, verdicts, unavailable fields and redundant lines");
+        check(waystoneCard.Lines.Any(l => l.StartsWith("Base estimate: 2 ex", StringComparison.Ordinal) &&
+            l.Contains("base item only")), "Optional base-item estimate remains labelled");
+        var profiledWaystoneCard = WaystoneAnalyzer.BuildHoverCard(waystone, null, "My Profile");
+        check(profiledWaystoneCard.Lines[0] == "Profile: My Profile", "Card states explicit user profile match");
 
         // Positive/negative roll direction and tablet uses.
         var tablet = WaystoneTabletAnalyzer.Analyze(
             "Metadata/Items/Tablet/TestBreach", "Breach Tablet", true, 82,
             [
                 new WaystoneInputMod("Implicit", "TowerAddBreachToMapsImplicit", [3]),
-                new WaystoneInputMod("Explicit", "TowerDroppedItemQuantityIncrease1", [12]),
                 new WaystoneInputMod("Explicit", "TowerBreachRareMonsterIncrease", [1]),
             ]);
         check(tablet.Kind == WaystoneTabletAnalyzer.TabletKind && tablet.TabletType == "Breach" && tablet.Uses == 3 &&
-            tablet.Tier == null && tablet.AreaLevel == null, "Tablet type and implicit uses");
-        check(tablet.Mods[0].Lines.Any(l => l.Contains("Breach") && l.Contains("3 uses remaining")),
-            "Tablet implicit translation includes uses");
-        check(tablet.Mods[1].IsFallback && !tablet.Mods[1].IsUnknown && tablet.RewardFlags.Contains("ItemQuantity"),
-            "Known untranslated stat keeps fallback line and flag");
-        check(tablet.RewardFlags.Contains("Breach") && tablet.DangerFlags.Contains("RareMonsters") &&
-            tablet.Score == 3 && tablet.KeepHint == "Use with caution", "Tablet reward+danger score");
-        check(tablet.SearchText.Contains("\"Breach Tablet\"") && tablet.SearchText.Contains("Breach") &&
-            !tablet.SearchText.Contains('\n'), "Tablet search text is single-line");
+            tablet.Tier == null && tablet.AreaLevel == null && tablet.ModsComplete,
+            "Tablet type, implicit uses and complete translated mods");
+        check(tablet.Mods[0].Lines.Any(l => l.Contains("Breach")) &&
+            tablet.Mods[0].Lines.Any(l => l.Contains("3 uses remaining")),
+            "Tablet implicit translation includes description and uses line");
+        var tabletCard = WaystoneAnalyzer.BuildHoverCard(tablet, null);
+        check(tabletCard.Title == "Tablet · Breach · 3 uses · ilvl 82", "Tablet title includes type/uses/ilvl");
+        check(tabletCard.Lines.Any(l => l.Contains("Breach")) &&
+            !tabletCard.Lines.Any(l => WaystoneTabletAnalyzer.IsUseCountLine(l)) &&
+            !tabletCard.Lines.Any(l => l.Contains("Area level") || l.Contains("Score") || l.Contains("Danger")),
+            "Tablet card hides unavailable/redundant lines and keeps factual mods");
 
-        var lifeDanger = WaystoneTabletAnalyzer.Classify("MapMonsterLifeIncrease1", [20]);
-        var lifeReward = WaystoneTabletAnalyzer.Classify("MapMonsterLifeIncrease1", [-20]);
-        check(lifeDanger.IsDanger && lifeDanger.DangerFlag == "MonsterLife" && lifeReward.IsReward &&
-            lifeReward.RewardFlag == "MonsterVulnerability", "Roll sign reverses monster-life flag");
-        var bosses = WaystoneTabletAnalyzer.Classify("TowerAddMapBossesToMapsImplicit", [2]);
-        check(bosses.IsReward && bosses.IsDanger && bosses.RewardFlag == "TabletMechanic" && bosses.DangerFlag == "EmpoweredBoss",
-            "Tablet implicit can carry reward and danger flags");
-        check(WaystoneTabletAnalyzer.Classify("FutureWaystoneMod", [1]).Unknown, "Unmatched mod flags stay unknown");
+        // Unavailable uses/area level/ilvl stay hidden (no unknown/placeholder lines).
+        var noUses = WaystoneTabletAnalyzer.Analyze("meta", "Breach Tablet", true, null,
+            [new WaystoneInputMod("Explicit", "TowerBreachRareMonsterIncrease", [1])]);
+        check(noUses.Uses == null && noUses.ItemLevel == null, "Unavailable tablet fields stay null");
+        var noUsesCard = WaystoneAnalyzer.BuildHoverCard(noUses, null);
+        check(noUsesCard.Title == "Tablet · Breach" &&
+            !noUsesCard.Lines.Any(l => l.Contains("uses", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("Area level") || l.Contains("ilvl") || l.Contains("unknown") || l.Contains('?')),
+            "Unavailable uses/area level/ilvl are hidden from the card");
 
-        // Only the verified "use(s) remaining" implicit description supplies Uses; arbitrary TowerAdd* ids do not.
-        var nonUseTablet = WaystoneTabletAnalyzer.Analyze("meta", "Breach Tablet", true, 82,
-        [
-            new WaystoneInputMod("Implicit", "TowerAdditionalStrongboxChance", [50]),
-            new WaystoneInputMod("Implicit", "TowerAddFutureMechanic", [4]),
-            new WaystoneInputMod("Explicit", "TowerAddExplicitTrap", [3]),
-        ]);
-        check(nonUseTablet.Uses == null && nonUseTablet.RewardFlags.Contains("ExtraContent") &&
-            nonUseTablet.Mods.Any(m => m.Id == "TowerAddFutureMechanic" && m.IsFallback &&
-                m.RawText == "TowerAddFutureMechanic [4]"),
-            "Only verified implicit use-count signal sets Uses, not arbitrary TowerAdd* mods");
-        var validAndExtraImplicit = WaystoneTabletAnalyzer.Analyze("meta", "Breach Tablet", true, 82,
-        [
-            new WaystoneInputMod("Implicit", "TowerAddBreachToMapsImplicit", [2]),
-            new WaystoneInputMod("Implicit", "TowerAdditionalStrongboxChance", [99]),
-        ]);
-        check(validAndExtraImplicit.Uses == 2, "Verified implicit uses remain intact beside other TowerAdd* implicits");
+        // Untranslated mods and missing roll values are never filled in or shown raw.
+        var untranslated = WaystoneTabletAnalyzer.Analyze("meta", "Breach Tablet", true, 82,
+            [new WaystoneInputMod("Explicit", "TowerDroppedItemQuantityIncrease1", [12])]);
+        check(untranslated.Mods.Count == 1 && untranslated.Mods[0].IsUnknown && untranslated.Mods[0].IsIncomplete &&
+            untranslated.Mods[0].Lines.Count == 0 && !untranslated.ModsComplete,
+            "Untranslated mod is marked incomplete and has no display lines");
+        var untranslatedCard = WaystoneAnalyzer.BuildHoverCard(untranslated, null);
+        check(untranslatedCard.Lines.Contains("Unrecognized mod") &&
+            !untranslatedCard.Lines.Any(l => l.Contains("TowerDroppedItemQuantityIncrease1") || l.Contains("map_item_drop")),
+            "Card hides raw technical IDs for untranslated mods");
+        var missingValues = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
+            [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [])]);
+        check(missingValues.Mods.Count == 1 && missingValues.Mods[0].IsUnknown && missingValues.Mods[0].IsIncomplete &&
+            missingValues.Mods[0].Lines.Count == 0 && !missingValues.ModsComplete,
+            "Missing roll values are not fabricated as zero");
+        check(!WaystoneAnalyzer.BuildHoverCard(missingValues, null).Lines.Any(l => l.Contains("0%")),
+            "Missing roll values do not display guessed zeroes");
 
-        // Unknown fields remain unknown; no invented tier/ilvl/type/uses.
+        // Unidentified/missing/partial mod reads stay explicitly unavailable.
+        var unidentified = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", false, 80,
+            [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30])]);
+        check(!unidentified.ModsReadable && !unidentified.ModsComplete && unidentified.Mods.Count == 0 &&
+            unidentified.Uses == null, "Unidentified item exposes no mods or uses");
+        check(WaystoneAnalyzer.BuildHoverCard(unidentified, null).Lines.Any(l => l.Contains("Unidentified")),
+            "Unidentified card states mods not read");
+        var missingMods = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80, null);
+        check(!missingMods.ModsReadable && !missingMods.ModsComplete &&
+            WaystoneAnalyzer.BuildHoverCard(missingMods, null).Lines.Contains("Mods not read"),
+            "Missing mods read fails closed and card says mods not read");
+        var partialMods = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
+            [
+                new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
+                new WaystoneInputMod("Explicit", "", [0]),
+            ]);
+        check(partialMods.ModsReadable && !partialMods.ModsComplete && partialMods.UnknownMods == 1 &&
+            partialMods.Mods[1].IsUnknown && partialMods.Mods[1].IsIncomplete,
+            "Blank/partial mod entry makes mods incomplete");
+        check(WaystoneAnalyzer.BuildHoverCard(partialMods, null).Lines.Contains("Unrecognized mod"),
+            "Partial mods remain visible as unrecognized without raw IDs");
+
+        // Unknown item stays unknown, no invented fields.
         var unknownItem = WaystoneTabletAnalyzer.Analyze("Metadata/Items/Other/Thing", "Mystery Item", true, null, null);
         check(unknownItem.Kind == WaystoneTabletAnalyzer.UnknownKind && unknownItem.Tier == null &&
             unknownItem.AreaLevel == null && unknownItem.TabletType == null && unknownItem.Uses == null &&
-            unknownItem.ItemLevel == null && unknownItem.KeepHint == "No mods read", "Unknown item remains unknown");
-        var unknownWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 16)", true, null,
-            [new WaystoneInputMod("Explicit", "FutureWaystoneMod", [9])]);
-        check(unknownWaystone.Tier == 16 && unknownWaystone.ItemLevel == null && unknownWaystone.UnknownMods == 1 &&
-            unknownWaystone.Score == 0 && unknownWaystone.KeepHint == "Unrated (unknown mods)",
-            "Unknown mod does not invent flags or score");
+            unknownItem.ItemLevel == null && !unknownItem.ModsComplete, "Unknown item remains unknown");
 
-        // Profile matching: tier/type/uses, AND/OR clauses, NOT avoidance, unknown fail-closed, panel scope.
+        // Profile matching: factual filters, AND/OR clauses, thresholds, avoidance, unknown fail-closed, panel scope.
         var settings = new WaystoneAnalyzerSettings
         {
             Enabled = true,
@@ -138,6 +170,11 @@ internal static class WaystoneTabletFixtures
             new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
             new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
         ]);
+        var lowRollWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
+        [
+            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [10]),
+            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
+        ]);
         var avoidedWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
         [
             new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
@@ -146,21 +183,25 @@ internal static class WaystoneTabletFixtures
         ]);
         var lowTier = goodWaystone with { Tier = 13 };
         var unknownTier = goodWaystone with { Tier = null };
+        check(goodWaystone.ModsComplete && goodWaystone.UnknownMods == 0, "Known translated fixture mods are complete");
         check(WaystoneAnalyzer.Match(goodWaystone, settings, UiItemPanelKind.Stash)?.Profile.Id == "keep-waystone",
-            "Profile required AND group matches");
+            "Profile required AND group matches verified rolls");
+        check(WaystoneAnalyzer.Match(lowRollWaystone, settings, UiItemPanelKind.Stash) == null,
+            "Required threshold rejects low roll");
         check(WaystoneAnalyzer.Match(avoidedWaystone, settings, UiItemPanelKind.Stash) == null,
             "Avoided NOT clause rejects");
         check(WaystoneAnalyzer.Match(lowTier, settings, UiItemPanelKind.Stash) == null &&
             WaystoneAnalyzer.Match(unknownTier, settings, UiItemPanelKind.Stash) == null,
             "Min tier rejects low and unknown tier");
-        var tabletLowUses = tablet with { Uses = 1 };
-        var tabletUnknownUses = tablet with { Uses = null };
-        var ritualTablet = tablet with { TabletType = "Ritual" };
+
         var avoidedTablet = tablet with
         {
             Mods = [.. tablet.Mods, new WaystoneAnalyzedMod("Implicit", "TowerAddDeliriumToMapsImplicit",
-                [2], ["Adds a Mirror of Delirium to a Map\n2 uses remaining"], [], false, true, false, false, "raw")],
+                [2], ["Adds a Mirror of Delirium to a Map"], false, false, "raw")],
         };
+        var tabletLowUses = tablet with { Uses = 1 };
+        var tabletUnknownUses = tablet with { Uses = null };
+        var ritualTablet = tablet with { TabletType = "Ritual" };
         check(WaystoneAnalyzer.Match(tablet, settings, UiItemPanelKind.Npc)?.Profile.Id == "breach-tablet",
             "Tablet type/uses/clauses match");
         check(WaystoneAnalyzer.Match(tabletLowUses, settings, UiItemPanelKind.Npc) == null &&
@@ -179,6 +220,27 @@ internal static class WaystoneTabletFixtures
         };
         check(WaystoneAnalyzer.Match(missingRequired, settings, UiItemPanelKind.Npc) == null,
             "Required group fails when a term is absent");
+
+        // Factual kind/tier filters still work without mod clauses, even when mods are unavailable.
+        var factualSettings = new WaystoneAnalyzerSettings
+        {
+            Enabled = true,
+            Profiles =
+            {
+                new WaystoneProfile
+                {
+                    Id = "tier10-waystone", Name = "Tier 10+ Waystone", Badge = "T10+", Enabled = true, Kind = "Waystone",
+                    MinTier = 10,
+                },
+            },
+        };
+        factualSettings.Sanitize();
+        var belowFactual = goodWaystone with { Tier = 9 };
+        check(WaystoneAnalyzer.Match(unidentified, factualSettings, UiItemPanelKind.Stash)?.Profile.Id == "tier10-waystone" &&
+            WaystoneAnalyzer.Match(belowFactual, factualSettings, UiItemPanelKind.Stash) == null,
+            "Factual kind/tier filters stay active without mod clauses");
+
+        // Negative-only profile matches complete readable mods and fails closed on missing/partial/unknown mods.
         var avoidOnly = new WaystoneAnalyzerSettings
         {
             Enabled = true,
@@ -193,9 +255,40 @@ internal static class WaystoneTabletFixtures
         };
         avoidOnly.Sanitize();
         check(WaystoneAnalyzer.Match(goodWaystone, avoidOnly, UiItemPanelKind.Stash)?.Profile.Id == "avoid-recovery",
-            "Avoid-only profile matches when the avoided clause is absent");
+            "Negative-only profile matches when the avoided clause is absent from complete mods");
         check(WaystoneAnalyzer.Match(avoidedWaystone, avoidOnly, UiItemPanelKind.Stash) == null,
-            "Avoid-only profile rejects a matching avoided clause");
+            "Negative-only profile rejects a matching avoided clause");
+        foreach (var (label, incomplete) in new[]
+        {
+            ("unidentified", unidentified),
+            ("missing", missingMods),
+            ("partial", partialMods),
+            ("unknown mod", waystone),
+            ("untranslated", untranslated),
+            ("missing values", missingValues),
+        })
+        {
+            check(WaystoneAnalyzer.Match(incomplete, avoidOnly, UiItemPanelKind.Stash) == null,
+                $"Negative-only profile fails closed for {label} mods");
+        }
+        check(WaystoneAnalyzer.Match(waystone, settings, UiItemPanelKind.Stash) == null,
+            "Required/avoided profile does not label an item with unidentified mods");
+        var avoidThreshold = new WaystoneAnalyzerSettings
+        {
+            Enabled = true,
+            Profiles =
+            {
+                new WaystoneProfile
+                {
+                    Id = "avoid-high-damage", Name = "Avoid high damage", Enabled = true, Kind = "Waystone",
+                    AvoidedModClauses = { "Monster Damage>=20" },
+                },
+            },
+        };
+        avoidThreshold.Sanitize();
+        check(WaystoneAnalyzer.Match(goodWaystone, avoidThreshold, UiItemPanelKind.Stash) == null &&
+            WaystoneAnalyzer.Match(lowRollWaystone, avoidThreshold, UiItemPanelKind.Stash)?.Profile.Id == "avoid-high-damage",
+            "Avoided threshold rejects high verified roll and allows low roll");
 
         // Settings defaults/sanitize and ItemDetails adapter compatibility.
         var defaults = new WaystoneAnalyzerSettings();
@@ -220,6 +313,16 @@ internal static class WaystoneTabletFixtures
             ItemLevel: 72);
         var adapted = WaystoneAnalyzer.Analyze(details);
         check(adapted.Kind == WaystoneTabletAnalyzer.WaystoneKind && adapted.Tier == 10 && adapted.ItemLevel == 72 &&
-            adapted.Mods.Count == 1 && adapted.Mods[0].Kind == "Explicit", "ItemDetails adapter preserves kind/ilvl");
+            adapted.Mods.Count == 1 && adapted.Mods[0].Kind == "Explicit" && adapted.ModsComplete,
+            "ItemDetails adapter preserves kind/ilvl and complete mods");
+
+        // Hover timing policy: fast initial/active refresh, bounded stationary refresh (never 1.5s/3s stalls).
+        var movedMs = RadarApp.HoverRefreshMs(showingChip: false, cursorMoved: true);
+        var showingMs = RadarApp.HoverRefreshMs(showingChip: true, cursorMoved: false);
+        var idleMs = RadarApp.HoverRefreshMs(showingChip: false, cursorMoved: false);
+        check(movedMs == RadarApp.HoverActiveRefreshMs && showingMs == RadarApp.HoverActiveRefreshMs &&
+            movedMs < 500 && showingMs < 500 && idleMs == RadarApp.HoverIdleRefreshMs &&
+            idleMs > 0 && idleMs <= 600 && movedMs < idleMs,
+            "Hover refresh is fast while moving/showing and bounded while stationary");
     }
 }
