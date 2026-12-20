@@ -3314,10 +3314,11 @@ static int RunRitualShop(ProcessHandle process, MemoryReader reader)
     float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
     if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
 
-    var rewards = live.ReadRitualRewards(igs, winW, winH);
+    var rewards = live.ReadRitualRewards(igs, winW, winH, out var tribute);
+    if (tribute != null) Console.WriteLine($"Balance={tribute.Balance} Reroll={tribute.RerollCost} Left={tribute.RerollsRemaining}");
     Console.WriteLine($"window {winW}x{winH} — ReadRitualRewards returned {rewards.Count} reward(s):\n");
     foreach (var r in rewards)
-        Console.WriteLine($"  {r.Rarity,-7} {(r.Identified ? "ID  " : "unID")} art={r.Art,-22} name=\"{r.Name}\"  rect=({r.X:0},{r.Y:0} {r.W:0}x{r.H:0})");
+        Console.WriteLine($"  {r.Rarity,-7} {(r.Identified ? "ID  " : "unID")} art={r.Art,-22} name=\"{r.Name}\"  purchase={r.TributeCost} defer={r.DeferCost} rect=({r.X:0},{r.Y:0} {r.W:0}x{r.H:0})");
     if (rewards.Count == 0) Console.WriteLine("(none — is the tribute shop open? signature text not found, or grid walk failed)");
     return 0;
 }

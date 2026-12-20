@@ -1064,9 +1064,7 @@ public sealed class ApiServer : IDisposable
         catch (JsonException) { return false; }
     }
 
-    /// <summary>Build the pure advisor result for POST /api/ritual/advice. The live reward grid (names,
-    /// stacks, PriceBook values) comes from the published snapshot; all costs/balance/reroll/page state are
-    /// manual inputs. A pageKey that no longer matches the live shop page is rejected as stale.</summary>
+    /// <summary>Prefer live costs. Accept fallback values only for missing fields on the current page.</summary>
     private object RitualAdvice(RadarState s, string body)
     {
         if (!_settings.RitualAdvisor.Enabled)
@@ -1099,10 +1097,12 @@ public sealed class ApiServer : IDisposable
                     return null;
                 return Math.Max(0, i);
             }
-            var tribute = Number(root, "tribute") ?? 0;
-            var rerollCost = Number(root, "rerollCost");
-            var rerollsRemaining = Count(root, "rerollsRemaining");
-            var finalPage = root.TryGetProperty("finalPage", out var fp) && fp.ValueKind == JsonValueKind.True;
+            var tribute = snapshot.Balance ?? Number(root, "tribute");
+            if (tribute is null) return new { ok = false, stale = false, error = "Waiting for tribute balance" };
+            var rerollCost = snapshot.RerollCost ?? Number(root, "rerollCost");
+            var rerollsRemaining = snapshot.RerollsRemaining ?? Count(root, "rerollsRemaining");
+            var finalPage = rerollsRemaining == 0 || (rerollsRemaining is null &&
+                root.TryGetProperty("finalPage", out var fp) && fp.ValueKind == JsonValueKind.True);
 
             var manualBySlot = new Dictionary<int, (double? Cost, double? Defer, double? Value)>();
             if (root.TryGetProperty("rewards", out var arr) && arr.ValueKind == JsonValueKind.Array)
@@ -1121,11 +1121,11 @@ public sealed class ApiServer : IDisposable
             {
                 manualBySlot.TryGetValue(r.Slot, out var manual);
                 offers.Add(new RitualRewardOffer(r.Slot, r.Name, manual.Value ?? r.TotalValueEx,
-                    manual.Cost, manual.Defer, r.Stack));
+                    r.TributeCost ?? manual.Cost, r.DeferCost ?? manual.Defer, r.Stack));
             }
             var cfg = new RitualAdvisorConfig(_settings.RitualAdvisor.ReserveTribute,
                 _settings.RitualAdvisor.MinValuePerTributeEx, _settings.RitualAdvisor.ValuableMinEx);
-            var plan = RitualAdvisor.Plan(offers, tribute, rerollCost, rerollsRemaining, finalPage, cfg);
+            var plan = RitualAdvisor.Plan(offers, tribute.Value, rerollCost, rerollsRemaining, finalPage, cfg);
             return new { ok = true, stale = false, pageKey = snapshot.PageKey, plan };
         }
     }

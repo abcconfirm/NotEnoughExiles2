@@ -392,6 +392,7 @@ public sealed partial class Poe2Live
         {
             _renderAddr.Clear(); _lifeAddr.Clear(); _lifeRetryAt.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear(); _shrineAddr.Clear();
             _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
+            _ritualPrices.Clear();
             _entCacheKey = areaInstance;
         }
 
@@ -1400,15 +1401,21 @@ public sealed partial class Poe2Live
     /// <summary>One offered reward in the Ritual or Conquerors reward shop: the reward item's identity (for pricing —
     /// uniques key off <see cref="Art"/>, everything else off the base-type <see cref="Name"/>) and its tile's
     /// SCREEN rect (already scaled). Value lookup + drawing happen overlay-side.</summary>
-    public readonly record struct RitualReward(Rarity Rarity, string? Art, string? Name, bool Identified, float X, float Y, float W, float H, int Stack = 1);
+    public readonly record struct RitualReward(Rarity Rarity, string? Art, string? Name, bool Identified, float X, float Y, float W, float H, int Stack = 1,
+        int? TributeCost = null, int? DeferCost = null);
 
     /// <summary>Read Ritual, War Spoils and War Provisions offered rewards (full item entities) so the overlay can
     /// price each. The reward tiles are item-slot UiElements carrying their item Entity at
     /// <see cref="Poe2.Ritual.TileSlotItem"/>; ALL are present with no hover. Returns empty
     /// when the shop is closed — gated on a shop-signature text element, so it's cheap when not shopping.
     /// World thread (resolves item components via the per-area cache). See the ritual-rewards RE notes.</summary>
-    public List<RitualReward> ReadRitualRewards(nint inGameState, float winW, float winH)
+    public List<RitualReward> ReadRitualRewards(nint inGameState, float winW, float winH) =>
+        ReadRitualRewards(inGameState, winW, winH, out _, readCosts: false);
+
+    public List<RitualReward> ReadRitualRewards(nint inGameState, float winW, float winH,
+        out RitualTribute? tribute, bool readCosts = true)
     {
+        tribute = null;
         var result = new List<RitualReward>();
         var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
         if (uiRoot == 0) return result;
@@ -1445,8 +1452,17 @@ public sealed partial class Poe2Live
             }
             if (grid != 0) break;
         }
-        // An exact War Spoils/Provisions title also permits a single reward, but only after the
-        // multi-item search has failed. Preserve the stronger Ritual grid signature.
+        // A single remaining Favour is safe only when the panel itself references the grid.
+        if (grid == 0 && readCosts)
+            foreach (var (signature, war) in signatures)
+            {
+                if (war) continue;
+                var parent = Ptr(signature + Poe2.UiElement.Parent);
+                if (parent == 0 || parent == uiRoot) continue;
+                var single = FindRewardGrid(parent, minimumItems: 1);
+                if (single != 0 && Ptr(parent + Poe2.Ritual.RewardGrid) == single) { grid = single; break; }
+            }
+        // War Spoils/Provisions also permits a single reward.
         if (grid == 0)
             foreach (var (signature, war) in signatures)
             {
@@ -1459,8 +1475,15 @@ public sealed partial class Poe2Live
                 }
                 if (grid != 0) break;
             }
-        if (grid == 0 || !ChildSpan(grid, out var gf, out var gn)) return result;
+        if (grid == 0 || !ChildSpan(grid, out var gf, out var gn) || gn is < 1 or > 128) return result;
 
+        var panel = Ptr(grid + Poe2.UiElement.Parent);
+        if (readCosts && panel != 0 && Ptr(panel + Poe2.Ritual.RewardGrid) == grid &&
+            signatures.Any(s => !s.War && Ptr(s.Element + Poe2.UiElement.Parent) == panel))
+            tribute = ReadRitualTribute(panel);
+
+        var prices = tribute != null ? new Dictionary<(nint, int), RitualCosts>() : null;
+        var samePage = tribute != null && _ritualPage == (panel, tribute.RerollsRemaining, tribute.Balance);
         // 3) Read each tile's validated item entity → identity, and its live screen rect.
         for (long i = 0; i < gn; i++)
         {
@@ -1473,7 +1496,26 @@ public sealed partial class Poe2Live
             var stackComponent = ResolveComponent(item, "Stack");
             if (stackComponent != 0 && _reader.TryReadStruct<int>(stackComponent + Poe2.StackComponent.Count, out var count) && count is > 1 and <= 1000000)
                 stack = count;
-            result.Add(new RitualReward(rarity, art, name, identified, x, y, w, h, stack));
+            RitualCosts costs = default;
+            if (prices != null && TryReadRitualOffer(tile, item, out var offer))
+            {
+                var key = (item, offer.Original);
+                costs = offer.Merge(samePage ? _ritualPrices.GetValueOrDefault(key) : default);
+                prices[key] = costs;
+            }
+            result.Add(new RitualReward(rarity, art, name, identified, x, y, w, h, stack, costs.Purchase, costs.Defer));
+        }
+        if (tribute != null && prices != null)
+        {
+            // Do not publish a mixture of two pages during a reroll or a mode switch.
+            if (Ptr(panel + Poe2.Ritual.RewardGrid) != grid || !ChildSpan(grid, out var first, out var countNow) ||
+                first != gf || countNow != gn || ReadRitualTribute(panel) != tribute)
+            {
+                tribute = null;
+                return [];
+            }
+            _ritualPage = (panel, tribute.RerollsRemaining, tribute.Balance);
+            _ritualPrices = prices;
         }
         return result;
     }

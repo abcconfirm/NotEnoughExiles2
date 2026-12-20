@@ -89,16 +89,18 @@ game's map.
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
   saved settings are respected. Unresolved anchors produce no recipe predictions.
-- **Ritual Reward Advisor** (experimental, off by default) — the Ritual tab reads the open tribute
-  shop's reward grid and PriceBook values, then combines them with manual browser inputs for
-  tribute balance, per-reward tribute/defer costs, reroll cost, rerolls remaining and final page
-  (these values are not yet read from memory). It shows Take / Defer / Pass per reward with
-  affordability, value per tribute and reasons, plans against a single budget, keeps a configurable
-  reserve (default 1200 tribute) for future deferrals unless final page / no defer risk, shows a
-  Keep vs Reroll banner with post-reroll tribute, warns about future defer shortfalls, and suggests
-  offering leftover tribute to the King for an Audience when no reroll is useful or affordable.
-  Manual inputs clear on shop page changes and stale page requests are rejected. Read-only; you
-  still perform all actions in game.
+- **Ritual Reward Advisor** (experimental, off by default) — the Ritual tab reads the open Favours
+  panel's reward grid, PriceBook values, Tribute balance, reroll cost, rerolls remaining and each
+  reward's purchase cost automatically (live-validated offsets). Open Defer mode in game once per
+  page to also read each reward's displayed defer fee; purchase prices and defer fees are kept
+  apart while the panel switches modes. It shows Take / Defer / Pass per reward with affordability,
+  value per tribute and reasons, plans against a single budget, keeps a configurable reserve
+  (default 1200 tribute) for future deferrals, shows a Keep vs Reroll banner with post-reroll
+  tribute (held while a valuable blocked reward's defer fee is still unknown), warns about future
+  defer shortfalls, and suggests offering leftover tribute to the King for an Audience when no
+  reroll is useful or affordable. Zero rerolls remaining is treated as the final page. Manual
+  fallback inputs remain for any value the live read misses and clear on shop page changes; stale
+  page requests are rejected. Read-only; you still perform all actions in game.
 - **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
@@ -130,7 +132,8 @@ game's map.
   `/api/waystone`.
   `POST /api/grind` with `{"action":"reset"}` clears the current grind session (loopback-gated).
   `POST /api/ritual/advice` is a loopback-gated pure Ritual advisor calculation from the live shop
-  snapshot plus manual page inputs; it performs no game action and rejects stale page keys.
+  snapshot (balance, reroll data, per-reward purchase/defer costs) plus optional manual fallback
+  values for missing fields; it performs no game action and rejects stale page keys.
 
 ## Panel-aware map overlay
 

@@ -230,9 +230,7 @@ public sealed class RadarSettings
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
 
-    // ── Ritual Reward Advisor: experimental, off by default. The live shop grid + PriceBook values are
-    //    read-only data; tribute balance, per-reward costs, reroll inputs and final page are manual in the
-    //    dashboard. The pure advisor uses these documented thresholds. ──
+    // Opt-in advisor reads the open Favours page and plans against one tribute balance.
     public RitualAdvisorSettings RitualAdvisor { get; set; } = new();
 
     // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──

@@ -603,6 +603,17 @@ public static class Poe2
     public static class Ritual
     {
         public const int TileSlotItem = 0x4E0; // ✓ Steam 27491293: visible inventory slots resolve actual hovered items
+        // ✓ Steam 2026-12-20 Favours panel. The tooltip is bound directly, outside Children.
+        public const int BalanceLabel = 0x310;
+        public const int RerollTooltip = 0x360;
+        public const int RerollsLabel = 0x368;
+        public const int RewardGrid = 0x3B8;
+        public const int Balance = 0x40C;
+        public const int TileOffer = 0x6C8;
+        public const int DisplayedCost = 0;
+        public const int CostCopy = 4;
+        public const int OriginalCost = 6;
+        public const int DeferMode = 9;
         public const int AlternateTileSlotItem = 0x4F8; // previous layout; validate RenderItem before use
     }
 

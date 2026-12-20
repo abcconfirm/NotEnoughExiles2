@@ -1062,8 +1062,9 @@ public sealed class RadarApp : IDisposable
         }
         var now = DateTime.UtcNow;
         if (now < _nextRitualScanUtc) return;
-        _nextRitualScanUtc = now.AddMilliseconds(3000);
-        var rewards = _live.ReadRitualRewards(inGameState, _window.Width, _window.Height);
+        _nextRitualScanUtc = now.AddMilliseconds(advisorEnabled && _ritualShop != null ? 450 : 3000);
+        var rewards = _live.ReadRitualRewards(inGameState, _window.Width, _window.Height, out var tribute, advisorEnabled);
+        if (tribute != null) _nextRitualScanUtc = now.AddMilliseconds(450);
         if (rewards.Count == 0)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
@@ -1071,7 +1072,7 @@ public sealed class RadarApp : IDisposable
             return;
         }
         var labels = labelsEnabled ? new List<RitualLabel>(rewards.Count) : null;
-        var shopRewards = advisorEnabled ? new List<RitualShopReward>(rewards.Count) : null;
+        var shopRewards = tribute != null ? new List<RitualShopReward>(rewards.Count) : null;
         for (var i = 0; i < rewards.Count; i++)
         {
             var r = rewards[i];
@@ -1104,18 +1105,19 @@ public sealed class RadarApp : IDisposable
                 shopRewards.Add(new RitualShopReward(i, name, r.Rarity.ToString(), r.Identified, stack,
                     price?.Exalted,
                     price is { } totalPrice ? RitualAdvisor.StackTotal(totalPrice.Exalted, stack) : null,
-                    thin));
+                    thin, r.TributeCost, r.DeferCost));
             }
         }
         _ritualRender = labels is { Count: > 0 } ? new RitualRender(true, labels) : RitualRender.Closed;
-        _ritualShop = shopRewards is { Count: > 0 }
-            ? new RitualShopSnapshot(RitualPageKey(areaHash, rewards), shopRewards)
+        _ritualShop = tribute != null && shopRewards is { Count: > 0 }
+            ? new RitualShopSnapshot(RitualPageKey(areaHash, rewards, tribute), shopRewards,
+                tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining)
             : null;
     }
 
     /// <summary>Stable fingerprint for the open Ritual shop page (area + ordered reward grid). Changes when
     /// rewards appear/disappear or are rerolled so manual browser inputs from an old page are rejected.</summary>
-    private static string RitualPageKey(uint areaHash, List<Poe2Live.RitualReward> rewards)
+    private static string RitualPageKey(uint areaHash, List<Poe2Live.RitualReward> rewards, RitualTribute tribute)
     {
         ulong h = 14695981039346656037UL;
         void Mix(string? s)
@@ -1129,8 +1131,10 @@ public sealed class RadarApp : IDisposable
             h ^= 0x1F; h *= 1099511628211UL;
         }
         Mix(areaHash.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Mix($"{tribute.Balance}/{tribute.RerollCost}/{tribute.RerollsRemaining}");
         foreach (var r in rewards)
         {
+            Mix($"{r.TributeCost}/{r.DeferCost}");
             Mix(r.Name);
             Mix(r.Art);
             Mix(r.Stack.ToString(System.Globalization.CultureInfo.InvariantCulture));

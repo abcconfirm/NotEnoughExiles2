@@ -184,5 +184,69 @@ internal static class RitualAdvisorTests
         Check(Decision(noReserve, 0).Action == RitualRewardAction.Take &&
               Near(noReserve.TributeAfterActions, 500),
             "Configured zero reserve allows spending the otherwise reserved tribute");
+
+        // Missing defer fees on a valuable blocked reward hold reroll/King advice until they are read.
+        var pendingFee = RitualAdvisor.Plan(
+            [
+                new RitualRewardOffer(0, "Valuable Blocked", 20, 4000, null),
+                new RitualRewardOffer(1, "Low", 0.1, 100),
+            ],
+            1500, 500, 2, false);
+        Check(Decision(pendingFee, 0).Action == RitualRewardAction.Pass &&
+              Decision(pendingFee, 0).Reason.Contains("defer cost not provided", StringComparison.OrdinalIgnoreCase) &&
+              !pendingFee.RecommendReroll && !pendingFee.OfferLeftoverToKing && pendingFee.Banner == "Keep" &&
+              pendingFee.Reason.Contains("Defer", StringComparison.OrdinalIgnoreCase),
+            "Unknown defer fee holds reroll and leftover advice on a valuable blocked reward");
+        var knownFee = RitualAdvisor.Plan(
+            [
+                new RitualRewardOffer(0, "Valuable Blocked", 20, 4000, 100),
+                new RitualRewardOffer(1, "Low", 0.1, 100),
+            ],
+            1500, 500, 2, false);
+        Check(Decision(knownFee, 0).Action == RitualRewardAction.Defer &&
+              Near(knownFee.TributeAfterActions, 1400) && knownFee.Banner == "Keep" &&
+              knownFee.OfferLeftoverToKing && Near(knownFee.LeftoverForKing, 200) &&
+              !knownFee.Reason.Contains("Open Defer", StringComparison.OrdinalIgnoreCase),
+            "Known defer fee defers the valuable reward and releases the page advice");
+
+        // Live-read text/offer decoding and fee merging (fixtures mirror captured live values).
+        Check(RitualTribute.ParseAmount("3.501 Tribute") == 3501 &&
+              RitualTribute.ParseAmount("1,000 Tribute") == 1000 &&
+              RitualTribute.ParseAmount("1 000 Tribute") == 1000 &&
+              RitualTribute.ParseAmount("3501 Tribute") == 3501 &&
+              RitualTribute.ParseAmount("Reroll Cost: 1,000 Tribute", reroll: true) == 1000 &&
+              RitualTribute.ParseAmount("Reroll\nCost: 1,000 Tribute", reroll: true) == 1000,
+            "Tribute labels parse locale separators for balance and reroll cost");
+        Check(RitualTribute.ParseAmount("1,000") is null &&
+              RitualTribute.ParseAmount("Reroll Cost: 1,000 Tribute") is null &&
+              RitualTribute.ParseAmount("Tribute") is null &&
+              RitualTribute.ParseAmount("Reroll Cost: Tribute", reroll: true) is null &&
+              RitualTribute.ParseAmount("999999999999 Tribute") is null,
+            "Non-amount and out-of-range tribute text returns null");
+
+        static byte[] OfferBytes(int cost, int copy, int original, byte mode)
+        {
+            var b = new byte[10];
+            BitConverter.GetBytes(cost).CopyTo(b, 0);
+            BitConverter.GetBytes((ushort)copy).CopyTo(b, 4);
+            BitConverter.GetBytes((ushort)original).CopyTo(b, 6);
+            b[9] = mode;
+            return b;
+        }
+        var buyOk = RitualOffer.TryDecode(OfferBytes(1800, 1800, 1800, 0), out var buy);
+        var feeOk = RitualOffer.TryDecode(OfferBytes(90, 90, 1800, 1), out var fee);
+        Check(buyOk && buy == new RitualOffer(1800, 1800, false) &&
+              feeOk && fee == new RitualOffer(90, 1800, true),
+            "Offer bytes decode purchase and defer prices");
+        Check(!RitualOffer.TryDecode(OfferBytes(1800, 1800, 1800, 2), out _) &&
+              !RitualOffer.TryDecode(OfferBytes(0, 0, 1800, 0), out _) &&
+              !RitualOffer.TryDecode(OfferBytes(1800, 1800, 0, 0), out _) &&
+              !RitualOffer.TryDecode(OfferBytes(1800, 1799, 1800, 0), out _) &&
+              !RitualOffer.TryDecode(new byte[9], out _),
+            "Invalid offer layouts and modes are rejected");
+        var merged = fee.Merge(buy.Merge(default));
+        Check(merged.Purchase == 1800 && merged.Defer == 90 &&
+              buy.Merge(merged) == merged && fee.Merge(merged) == merged,
+            "Mode switches keep purchase price and defer fee separately for the same reward");
     }
 }

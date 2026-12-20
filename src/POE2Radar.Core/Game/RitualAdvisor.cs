@@ -81,16 +81,19 @@ public sealed record RitualShopReward(
     int Stack,
     double? UnitValueEx,
     double? TotalValueEx,
-    bool LowConfidence);
+    bool LowConfidence,
+    int? TributeCost = null,
+    int? DeferCost = null);
 
 /// <summary>Live shop snapshot published in <c>RadarState</c>. <see cref="PageKey"/> changes when the
 /// reward grid changes, so manual browser inputs for an old page can be rejected.</summary>
-public sealed record RitualShopSnapshot(string PageKey, IReadOnlyList<RitualShopReward> Rewards);
+public sealed record RitualShopSnapshot(string PageKey, IReadOnlyList<RitualShopReward> Rewards,
+    int? Balance, int? RerollCost, int? RerollsRemaining);
 
 /// <summary>
 /// Pure Ritual Reward Advisor. Plans against ONE tribute budget: Take good value-per-tribute rewards that
 /// are affordable while keeping the configured reserve, Defer valuable rewards that are unaffordable or
-/// reserve-breaking (paying the manual defer cost from the same balance), otherwise Pass. Unknown costs
+/// reserve-breaking (paying the defer cost from the same balance), otherwise Pass. Unknown costs
 /// are never assumed. On the final page (no defer risk) the reserve is ignored and deferral is unavailable.
 /// The page banner keeps or recommends a reroll when the taken value is below the reroll benchmark
 /// (<c>RerollCost × MinValuePerTributeEx</c>) and the reroll still fits after actions and reserve; it warns
@@ -189,7 +192,7 @@ public static class RitualAdvisor
             balance -= cost;
         }
 
-        // Phase 2: defer valuable blocked rewards (paying the manual defer cost from the same balance),
+        // Phase 2: defer valuable blocked rewards (paying the defer cost from the same balance),
         // otherwise explain the pass. Processed in slot order for a deterministic single-budget plan.
         foreach (var s in states.Where(s => s.Action is null).OrderBy(s => s.Slot).ThenBy(s => s.Index))
         {
@@ -258,12 +261,22 @@ public static class RitualAdvisor
         var availableAfterReserve = Math.Max(0, tributeAfter - reserve);
         var rerollAffordable = reroll is { } rcheck && Le(rcheck, availableAfterReserve) && Le(rcheck, tributeAfter);
         var hasRerolls = rerolls is null || rerolls.Value > 0;
-        var recommendReroll = lowValue && rerollAffordable && hasRerolls;
+        var needsPrice = states.Any(s => !s.CostKnown || !s.ValueKnown);
+        var needsFee = !finalPage && states.Any(s => s.Valuable && s.Action == RitualRewardAction.Pass &&
+            s.Defer is null && (!Affordable(s.Cost ?? 0) || !FitsReserve(s.Cost ?? 0)));
+        var pending = needsPrice || needsFee;
+        var recommendReroll = !pending && !finalPage && lowValue && rerollAffordable && hasRerolls;
         double? tributeAfterReroll = recommendReroll ? Math.Max(0, tributeAfter - reroll!.Value) : null;
 
         string banner;
         string reason;
-        if (recommendReroll)
+        if (pending)
+        {
+            banner = "Keep";
+            reason = needsFee ? "Open Defer in game to check fees before rerolling."
+                : "Check rewards with missing prices before rerolling.";
+        }
+        else if (recommendReroll)
         {
             banner = "Reroll";
             reason = $"Low page value ({FormatNumber(totalTaken)} ex) vs reroll cost {FormatNumber(reroll!.Value)} tribute; {FormatNumber(tributeAfterReroll!.Value)} tribute remains after reroll (reserve {FormatNumber(reserve)})."
@@ -287,7 +300,7 @@ public static class RitualAdvisor
 
         var leftover = Math.Max(0, tributeAfter - reserve);
         if (leftover < Epsilon) leftover = 0;
-        var offerLeftover = !recommendReroll && leftover > 0;
+        var offerLeftover = !pending && !recommendReroll && leftover > 0;
 
         var decisions = new List<RitualRewardDecision>(states.Count);
         foreach (var s in states.OrderBy(s => s.Index))
