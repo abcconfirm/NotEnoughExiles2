@@ -49,11 +49,11 @@ game's map.
   the detected explosive count and placement geometry. Select the remnant hazards your build must
   avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
   F5 calculates a route during an eligible encounter (configurable in the Expedition tab).
-- **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
+- **Battlefield advisor** — enable in the Battlefield tab for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.
 - **Monster threat detection** — flags dangerous rare/magic monster mods and auras. Combine
-  multiple mod terms with `+` (all required) and commas (any alternative). The Rules tab also has
+  multiple mod terms with `+` (all required) and commas (any alternative). The Display rules tab also has
   a visual AND/OR builder with searchable English names.
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
@@ -65,10 +65,11 @@ game's map.
 - **Customizable icons & display rules** — per-rule icon shape/color/size/opacity, editable live in
   the dashboard; drop your own `*.svg` into the `icons/` folder next to the exe to add or override
   any icon. Normal and magic chest icons have optional individual styles.
-- **Web dashboard** (`http://localhost:7777`, or **F12** in-game) — a local control panel: a
-  searchable list of every entity/landmark you can click to navigate to, plus settings tabs (radar
-  display + icon styling, monster HP bars, atlas tracking, loot-value pricing/league, monster-mod
-  rules). Served same-origin only; setting/navigation writes are loopback-gated.
+- **Web dashboard** (`http://localhost:7777`, or **F12** in-game) — search and edit the
+  ordered list in **Display rules**. Each mechanic tab shows rules matching its terms and any
+  dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
+  **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
+  stats. Served same-origin only. Setting and navigation writes are loopback-gated.
   Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
 
 ## Download (no build required)

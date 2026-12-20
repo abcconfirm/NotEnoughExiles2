@@ -1,0 +1,64 @@
+﻿// Run from the repository root with Node, playwright-core and Microsoft Edge installed.
+// All network requests are intercepted. No game or overlay process is needed.
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { chromium } = require('playwright-core');
+
+async function check(browser) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  const html = readFileSync('src/POE2Radar.Overlay/Web/DashboardHtml.cs', 'utf8')
+    .split('"""')[1].replaceAll('__APPNAME__', 'POE2Radar');
+  const rules = ['Waypoint', 'Abyss Crack', 'Ritual', 'Breach'].map(name => ({
+    name, enabled: true, categories: ['Object'], match: [name], shape: 'Star', color: '#61d8bc', opacity: 1, size: 6
+  }));
+  const responses = {
+    '/api/display-rules': { rules },
+    '/api/icons': [],
+    '/api/settings': { groundItems: { categories: ['Abyss'] }, autoRadar: {} }
+  };
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
+    return route.fulfill({ json: responses[path] || {} });
+  });
+  await page.goto('http://dashboard.test');
+  await page.waitForSelector('.drrow');
+  const tabs = await page.locator('.tab').all();
+  assert.equal(tabs.length, 19);
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const tab of tabs) {
+      const id = await tab.getAttribute('data-tab');
+      if (width <= 800) await page.selectOption('#mobileNav', id);
+      else await tab.click();
+      assert.equal(await page.locator('.view:visible').count(), 1);
+      assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), id);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), id);
+      assert(await page.locator('.view:visible').evaluate(v => v.scrollWidth <= v.clientWidth + 1), id);
+      if (id === 'abyss') {
+        assert.equal(await page.locator('.drrow:visible').count(), 1);
+        assert(await page.isChecked('#lootToggle'));
+      }
+      if (id === 'expedition') assert(await page.isVisible('#expStart'));
+    }
+  }
+  await page.selectOption('#mobileNav', 'ritual');
+  await page.click('.drcaret');
+  const save = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');
+  await page.click('.dr-en');
+  const posted = (await save).postDataJSON().rules;
+  assert.deepEqual(posted.map(r => r.name), rules.map(r => r.name));
+  assert.deepEqual(posted.map(r => r.enabled), [true, true, false, true]);
+  await page.selectOption('#mobileNav', 'filters');
+  await page.fill('#ruleSearch', 'breach');
+  assert.equal(await page.locator('.drnm').innerText(), 'Breach');
+  assert.deepEqual(errors, []);
+}
+
+chromium.launch({ channel: 'msedge' }).then(async browser => {
+  try { await check(browser); }
+  finally { await browser.close(); }
+});
