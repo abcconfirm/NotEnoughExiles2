@@ -335,36 +335,19 @@ public sealed class PriceBook
 
             double? exPerDivine = null;
             double? exPerChaos = null;
+            void CheckFeed(string type, FeedResult feed)
+            {
+                if (feed.Status == FeedStatus.Malformed) malformed.Add(type);
+                else if (feed.Rows == 0 && priorCategories.Contains(type)) missing.Add(type);
+                if (feed.Status != FeedStatus.Ok) return;
+                exPerDivine ??= ValidRate(feed.Core, "divine");
+                exPerChaos ??= ValidRate(feed.Core, "chaos");
+            }
+
             foreach (var type in ExchangeTypes)
-            {
-                var feed = await FetchExchangeAsync(lg, type, byArt, byName).ConfigureAwait(false);
-                if (feed.Status == FeedStatus.Malformed) malformed.Add(type);
-                else
-                {
-                    if (priorCategories.Contains(type) && (feed.Status == FeedStatus.Unavailable || feed.Rows == 0))
-                        missing.Add(type);
-                    if (feed.Status == FeedStatus.Ok)
-                    {
-                        exPerDivine ??= ValidRate(feed.Core, "divine");
-                        exPerChaos ??= ValidRate(feed.Core, "chaos");
-                    }
-                }
-            }
+                CheckFeed(type, await FetchExchangeAsync(lg, type, byArt, byName).ConfigureAwait(false));
             foreach (var type in UniqueTypes)
-            {
-                var feed = await FetchUniquesAsync(lg, type, byArt, byName).ConfigureAwait(false);
-                if (feed.Status == FeedStatus.Malformed) malformed.Add(type);
-                else
-                {
-                    if (priorCategories.Contains(type) && (feed.Status == FeedStatus.Unavailable || feed.Rows == 0))
-                        missing.Add(type);
-                    if (feed.Status == FeedStatus.Ok)
-                    {
-                        exPerDivine ??= ValidRate(feed.Core, "divine");
-                        exPerChaos ??= ValidRate(feed.Core, "chaos");
-                    }
-                }
-            }
+                CheckFeed(type, await FetchUniquesAsync(lg, type, byArt, byName).ConfigureAwait(false));
 
             if (byArt.Count == 0 && byName.Count == 0) { Fail(generation, "fetch returned no rows"); return; }
 
@@ -372,7 +355,7 @@ public sealed class PriceBook
             {
                 var reason = malformed.Count > 0 ? $"malformed {string.Join(", ", malformed)}" :
                     missing.Count > 0 ? $"missing/empty {string.Join(", ", missing)}" : "missing conversion rates";
-                Fail(generation, $"degraded refresh rejected ({reason}); keeping previous prices, retry in {Math.Max(0, RetryIntervalMinutes)}m");
+                Fail(generation, $"degraded refresh rejected ({reason}); {(priorCategories.Count > 0 ? "keeping previous prices" : "no prices available")}, retry in {Math.Max(0, RetryIntervalMinutes)}m");
                 return;
             }
 

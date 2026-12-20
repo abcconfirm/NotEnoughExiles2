@@ -407,6 +407,7 @@ internal static class PriceBookRegression
                   book.Revision == revision, "Degraded new-league fetch publishes nothing and preserves revision");
             Check(book.Status.Contains("degraded", StringComparison.OrdinalIgnoreCase),
                 "Degraded new-league fetch reports rejection");
+            Check(book.Status.Contains("no prices available"), "New league failure cannot claim retained prices");
             Check(server.Count == 25, "New league degraded fetch is one league lookup plus one feed pass");
             now = now.AddMinutes(5);
             for (var i = 0; i < 20; i++) book.RefreshIfDue();
