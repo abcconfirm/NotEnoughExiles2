@@ -10,7 +10,71 @@ no hooking, no packet manipulation, no input sending, no memory writes. Read-onl
 access (`OpenProcess` + `ReadProcessMemory`) is the only allowed game access. This rule is
 non-negotiable and overrides everything else.
 
-## Non-negotiable rules
+## Required workflow for every development agent
+
+**One agent, one Git worktree, one branch per task.** This applies even when working
+alone, including documentation changes. Keep the primary checkout available to the
+user. Use your own worktree from the first edit or build through verification and push.
+Read-only inspection can happen in any checkout.
+
+### Start in an isolated checkout
+
+1. Check `git worktree list`, `git status --short --branch` and `git remote -v`.
+   If the runner already assigned you a dedicated worktree and branch for this task,
+   verify them and use them. A branch in a shared directory provides no file isolation.
+2. Otherwise create a sibling worktree from fresh `origin/main`. Use the requested base
+   instead when the task depends on another branch or commit. This PowerShell example
+   runs from the primary repository root. Replace `map-fix` with a short task name.
+
+   ```powershell
+   $id = "map-fix-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+   $tree = Join-Path (Split-Path -Parent (Get-Location).Path) "POE2Radar-$id"
+   git fetch origin main
+   if ($LASTEXITCODE -ne 0) { throw "Fetch failed" }
+   git worktree add --no-track -b "agent/$id" $tree origin/main
+   if ($LASTEXITCODE -ne 0) { throw "Worktree creation failed" }
+   Set-Location -LiteralPath $tree -ErrorAction Stop
+   git rev-parse --show-toplevel
+   git status --short --branch
+   ```
+
+3. Set the working directory explicitly for every new shell, editor, patch and build
+   tool. Shell location may reset between calls. If isolation fails, resolve it before
+   editing. Never switch branches, stash, reset or clean another checkout.
+4. Give each delegated agent a separate worktree using the runner's worktree isolation.
+   Agree on file ownership and the integration owner. Exchange commits through Git.
+
+### Keep builds and processes separate
+
+- Restore, build, test, publish and launch only from your worktree. Keep `bin/`,
+  `obj/`, publish folders, logs and generated files local to it. Never copy over a
+  shared executable. For code changes run `dotnet build POE2Radar.slnx -c Release`
+  and relevant targeted checks. For documentation alone review the diff and run
+  `git diff --cached --check`.
+- Track the PID and executable path of each process you start. Before rebuilding,
+  stop only your own instances after checking both. Never kill by image name or
+  delete another agent's outputs to clear a lock.
+- Worktrees still share the desktop and ports 7777 and 7778. Coordinate live overlay
+  and DevTree runs. If busy, continue offline checks and report any untested behavior.
+  Never assume a response from an existing server verifies your build.
+
+### Finish and push to GitHub
+
+1. Review the diff, stage only task files, check `git diff --cached --check` and
+   commit. Fetch the latest base and check for overlapping changes. Resolve conflicts
+   in your worktree and rerun affected checks after integration.
+2. Unless the user requests local-only work or a review hold, push the verified
+   task branch to the linked GitHub repository with `git push -u origin HEAD`.
+   Confirm `git ls-remote origin "refs/heads/$(git branch --show-current)"` matches
+   `git rev-parse HEAD`. Never force-push. Only the designated integration owner
+   updates `main` when requested. Never push release tags without explicit approval.
+3. Report branch, commit, checks and push status. If blocked, keep the worktree and
+   report its path and the failure. After a verified push and completed handoff,
+   stop your processes, check for uncommitted or valuable generated files, then
+   remove only your own clean, manually created worktree from outside it with
+   `git worktree remove <path>`. Leave runner-managed cleanup to the runner.
+
+## Project rules
 
 **PoE2, not PoE1.** Offsets are PoE2-specific and drift with patches. Validated values live in
 `Game/Poe2Offsets.cs` (marked `✓` when confirmed live); re-discover via the `POE2Radar.Research` probes.
