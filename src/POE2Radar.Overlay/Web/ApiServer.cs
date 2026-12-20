@@ -193,24 +193,19 @@ public sealed class ApiServer : IDisposable
                         bestEx = m.BestEx, bestName = m.BestName, color = m.Color,
                         rewards = m.Rewards.Select(r => new { name = r.Name, count = r.Count, ex = r.Ex, size = r.Size, runes = r.Runes }),
                     }),
-                    // Currency-exchange live order book (when the exchange panel is open) for the dashboard
-                    // depth card + autonomous verification. Ratio = Get/Give; cum = running stock total.
+                    // Neutral currency-exchange live order book (when the exchange panel is open) for the
+                    // dashboard depth card. Ratio = Get/Give; cum = running stock total. Reverse wanted rows
+                    // are reference only and never executable; no direction/profit/spread estimate is exposed.
                     currencyExchange = new
                     {
                         open = s.ExchangeOpen,
                         summary = s.ExchangeSummary,
                         haveQty = s.ExchangeHaveQty,
                         fillNote = s.ExchangeFillNote,
-                        offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended, give = r.Give, get = r.Get, favorable = r.Favorable, spreadPct = r.SpreadPct }),
-                        wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended, give = r.Give, get = r.Get, favorable = r.Favorable, spreadPct = r.SpreadPct }),
-                        arbitrage = s.ExchangeAnalysis is { } a ? new
+                        offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, top = r.Top, give = r.Give, get = r.Get }),
+                        wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, top = r.Top, give = r.Give, get = r.Get }),
+                        guide = s.ExchangeAnalysis is { } a ? new
                         {
-                            enabled = a.ArbitrageEnabled,
-                            pair = a.PairText,
-                            have = a.HaveName,
-                            want = a.WantName,
-                            side = "offered",
-                            wantedExecutable = false,
                             bestRate = a.BestRate,
                             bestRateText = a.BestRateText,
                             bestStock = a.BestStock,
@@ -218,12 +213,7 @@ public sealed class ApiServer : IDisposable
                             wantedBestRate = a.WantedBestRate,
                             wantedBestRateText = a.WantedBestRate > 0 ? ExchangeArbitrage.FormatRate(a.WantedBestRate) : "—",
                             wantedDepth = a.WantedDepth,
-                            referenceStatus = a.Reference.Status.ToString().ToLowerInvariant(),
-                            referenceRate = a.Reference.Valid ? a.Reference.Rate : (double?)null,
-                            referenceRateText = a.ReferenceRateText,
-                            referenceHaveEx = a.Reference.Valid ? a.Reference.HaveEx : (double?)null,
-                            referenceWantEx = a.Reference.Valid ? a.Reference.WantEx : (double?)null,
-                            referenceFetchedUtc = a.Reference.FetchedUtc,
+                            wantedExecutable = false,
                             fill = new
                             {
                                 have = a.Fill.HaveQty,
@@ -235,16 +225,19 @@ public sealed class ApiServer : IDisposable
                                 status = a.Fill.Status.ToString().ToLowerInvariant(),
                                 text = a.FillText,
                             },
-                            bestSpreadPct = a.BestSpreadPct,
-                            bestSpreadText = a.BestSpreadText,
-                            fillSpreadPct = a.FillSpreadPct,
-                            fillSpreadText = a.FillSpreadText,
-                            gainEx = a.GainEx,
-                            gainText = a.GainText,
-                            bestRowGood = a.BestRowGood,
-                            good = a.Good,
                             flags = a.Flags,
                             caveat = a.Caveat,
+                            history = a.History.Select(h => new
+                            {
+                                atUtc = h.AtUtc,
+                                haveQty = h.HaveQty,
+                                fillStatus = h.FillStatus.ToString().ToLowerInvariant(),
+                                fillText = h.FillText,
+                                bestRateText = h.BestRateText,
+                                depth = h.OfferedDepth,
+                                wantedBestRateText = h.WantedBestRateText,
+                                wantedDepth = h.WantedDepth,
+                            }),
                         } : null,
                     },
                     // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint
@@ -1040,6 +1033,7 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<CurrencyExchangeSettings>(el.GetRawText(), Json);
             if (parsed == null) return false;
             parsed.MaxRows = Math.Clamp(parsed.MaxRows, 1, 64);
+            // Legacy cross-rate fields stay loadable for existing config compatibility (no live direction use).
             parsed.MinSpreadPct = double.IsFinite(parsed.MinSpreadPct) ? Math.Clamp(parsed.MinSpreadPct, 0, 100) : 4.0;
             c = parsed;
             return true;

@@ -444,40 +444,50 @@ The live core probe in Shoreline Hideout passed all six core checks; the optiona
 identified 17 backpack items, verified visible slot references and read stack counts, including a
 36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
 
-### Currency exchange cross-rate helper (experimental; pending manual check)
+### Currency exchange guide (neutral; pending manual check)
 
-The existing exchange reader evidence is in the tables above: Steam 27464856 exposed offered
-stock at `+0x490` with five priced rows and an empty wanted vector at `+0x478`; Steam 27491293
-showed offered rows and one wanted row (1:5000, count 11). The reader currently identifies the
-panel structurally and exposes `HaveQty` from child 8, but there is no repo-validated offset for
-the pair's currency names. The new helper therefore keeps that reader unchanged in the default
-mode and, only when the experimental toggle is enabled, performs a bounded text walk of the
-already-resolved panel subtree using validated `UiElement` fields. It accepts a pair only when
-exactly two PriceBook `Currency` names resolve from that text; pair direction is inferred
-experimentally by matching the displayed best offered rate to the Exalted-pivot cross-rate only
-when one orientation clearly wins (not near 1:1) and its rate is within 2x of the displayed best
-offered rate. Ambiguous direction, mismatched quote identity/category, and missing or stale
-reference data yield no reference, spread, gain or favorable marker.
+Recorded exchange evidence is the structural reader in `Poe2CurrencyExchange` and the tables
+above: offered stock `+0x490` (Get = want amount, Give = have amount, ListedCount = want units),
+optional reverse wanted stock `+0x478`, ratio label `+0x4A8` validated as panel child 14 and the
+actual "I Have" quantity read as panel child 8. There is **no repo-validated ordered currency-name
+field**. The earlier panel-subtree text walk (`ReadPanelTexts`) and rate-proximity direction
+inference (`ResolvePair` guessing) were therefore removed rather than kept guessing: no subtree
+scan runs, and no directional recommendation, ▲ row marker, spread, profit/gain or fee/gold
+assumption is derived live. Legacy `CurrencyExchangeSettings.ArbitrageEnabled` / `MinSpreadPct`
+properties remain loadable/sanitized for existing config compatibility but do not drive live
+direction, spreads or markers.
 
-Settings are off by default (`CurrencyExchangeSettings.ArbitrageEnabled = false`, default
-`MinSpreadPct = 4`) and reuse the shared `GroundItemSettings.League` PriceBook. Reference prices
-are read through the shared PriceBook; a fetch is stale at one PriceBook refresh interval
-(120 minutes / two hours by default, matching `PriceBook.IsStale`). Wanted-side rows are
-normalized for comparison only and are never used by the offered fill simulation or overlay row
-annotation. The pure logic and synthetic fixtures live in
-`src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` and
-`tests/MarketAndAtlas/ExchangeArbitrageTests.cs`
-(depth, insufficient stock, reverse/one-row/empty markets, inverted/missing/stale reference,
-two-hour freshness alignment, mismatched/ambiguous pair inference, threshold filtering, gain
-rounding/formatting, and a temp-file PriceBook league fixture). Only offline compilation was
-performed for this change; no live game, probe, API, UI or test execution was performed.
+The overlay card is a compact neutral guide: actual offered ladder tiers (rate want:have,
+marginal-stock bars, cumulative stock), a whole-lot fill for the actual in-game quantity, and the
+separate reverse wanted reference in the subtitle. Wanted rows are normalized separately and are
+never executable or used by fill math. `MaxRows` caps displayed rows only; fill and depth use the
+untrimmed ladder (up to 64 tiers). The dashboard Exchange tab shows enabled/max-rows settings, the
+same neutral live ladder/fill/depth, a separate reverse-only section and a bounded (8-entry) recent
+session-observation history (UTC timestamps, updated in place for duplicate fills and cleared
+when the exchange closes); it has no manual pair or quantity input.
 
-Pending manual checks: open the exchange on a known pair and compare the dashboard pair labels,
-reference rate, spread and gain with the in-game Market Ratio and poe.ninja prices; confirm the
-panel subtitle/name text format in the supported client language(s); verify that wanted rows
-stay reverse-only; confirm whether `Exalted Orb`/`Divine Orb`/`Chaos Orb` are present in the
-shared cache for the active league; and validate overlay ▲ annotations after enabling the
-helper. Also verify fee/gold assumptions (not modeled) against the live exchange UI.
+Pure helpers in `src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` keep explicit ordered
+reference resolution guarded for future confirmed structural names: only an explicitly supplied
+Have→Want order resolves, swapped orders invert only when supplied swapped, and legacy
+`ResolvePair` fails closed (`Missing`) for unordered names/observed-rate proximity. Reference
+quotes are usable only when fresh within one PriceBook refresh interval (120 minutes by default,
+matching `PriceBook.IsStale`), matching Currency identity/category, finite/positive, and not
+flagged low-confidence (`PriceResult.LowConfidence`); unknown/stale/mismatched/low-confidence
+quotes produce no favorable signal or spread. Any guarded gross spread is explicitly not net
+profit and excludes market fees/gold costs; no fee or gold constants are modeled. The live path
+supplies a disabled reference, so no directional/gain output is exposed there. Synthetic fixtures
+in `tests/MarketAndAtlas/ExchangeArbitrageTests.cs` cover whole-lot/partial/insufficient fill,
+inverted quotes, swapped pairs, reciprocal/near-1:1 quotes, ambiguous/duplicate/mismatched names,
+stale/unknown/low-confidence quotes, row limits vs fill/depth, two-hour freshness alignment,
+history bounding, settings defaults/compatibility and a temp-file PriceBook league fixture. Only
+offline build/test execution was performed for this change; no live game, probe, API or UI
+verification was performed.
+
+Pending manual checks: confirm the compact neutral card and dashboard Exchange tab layout on
+live open/close and narrow widths; verify that the offered ladder matches the in-game Market
+Ratio and that fill/depth use the entered in-game quantity; verify wanted rows stay reverse-only;
+and confirm the actual panel-name text format only if a future change records confirmed ordered
+fields before re-enabling any directional comparison.
 
 ### Pricing cache and display follow-up (2026-12-20)
 

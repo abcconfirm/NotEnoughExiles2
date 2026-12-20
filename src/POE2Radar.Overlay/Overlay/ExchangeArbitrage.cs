@@ -5,9 +5,9 @@ namespace POE2Radar.Overlay;
 
 public enum ExchangeFillStatus { Empty, NoWholeLot, Partial, InsufficientStock, Filled }
 
-public enum ExchangeReferenceStatus { Disabled, Missing, Stale, Ok }
+public enum ExchangeReferenceStatus { Disabled, Missing, Stale, LowConfidence, Ok }
 
-/// <summary>Whole-lot simulation of spending the panel's "I Have" quantity down the offered ladder.
+/// <summary>Whole-lot simulation of spending the panel's actual "I Have" quantity down the offered ladder.
 /// Stock is in WANT units (same convention as Poe2CurrencyExchange / ExchangeGuide.Fill).</summary>
 public readonly record struct ExchangeFill(
     int HaveQty, long SpentHave, long LeftHave, long ReceivedWant,
@@ -16,10 +16,11 @@ public readonly record struct ExchangeFill(
     public bool HasFill => SpentHave > 0 && ReceivedWant > 0;
 }
 
-public readonly record struct ExchangeMarketQuote(string Name, double Exalted, string Category);
+public readonly record struct ExchangeMarketQuote(string Name, double Exalted, string Category, bool LowConfidence = false);
 
-/// <summary>Reference rate from the shared PriceBook: WANT units per 1 HAVE unit. Ok is fresh and usable;
-/// Missing/Stale/Disabled are never valid and must not produce gains or favorable markers.</summary>
+/// <summary>Explicitly ordered reference rate from the shared PriceBook: WANT units per 1 HAVE unit.
+/// Only call with a structurally confirmed Have→Want order; no name/rate-proximity guessing exists.
+/// Stale/Missing/Disabled/LowConfidence are never valid and produce no spreads or favorable signals.</summary>
 public sealed record ExchangeReference(
     string HaveName, string WantName, double HaveEx, double WantEx,
     double Rate, ExchangeReferenceStatus Status, DateTime FetchedUtc)
@@ -33,6 +34,7 @@ public sealed record ExchangeReference(
     public static readonly ExchangeReference Missing = new("", "", 0, 0, 0, ExchangeReferenceStatus.Missing, DateTime.MinValue);
 }
 
+/// <summary>Gross percentage spread vs an explicit reference (not net profit; fees/gold are not modeled).</summary>
 public readonly record struct ExchangeRowVerdict(double? SpreadPct, bool Favorable);
 
 public sealed record ExchangeAnalysis(
@@ -49,19 +51,18 @@ public sealed record ExchangeAnalysis(
     ExchangeFill Fill,
     double? BestSpreadPct,
     double? FillSpreadPct,
-    double? GainEx,
     bool BestRowGood,
     bool Good,
     string Flags)
 {
-    public const string CaveatText = "Indicative only — excludes market fees and gold costs; stale pricing may be wrong.";
+    public const string CaveatText = "Neutral live ladder and whole-lot fill — reverse side is reference only. Gross spread (if any) excludes market fees and gold costs and is not net profit.";
+    public IReadOnlyList<ExchangeHistoryEntry> History { get; init; } = Array.Empty<ExchangeHistoryEntry>();
     public string Caveat => CaveatText;
     public string BestRateText => ExchangeArbitrage.FormatRate(BestRate);
     public string ReferenceRateText => Reference.Valid ? ExchangeArbitrage.FormatRate(Reference.Rate) : "—";
     public string FillAvgRateText => ExchangeArbitrage.FormatRate(Fill.HasFill ? Fill.EffectiveRate : 0);
     public string BestSpreadText => ExchangeArbitrage.FormatPct(BestSpreadPct);
     public string FillSpreadText => ExchangeArbitrage.FormatPct(FillSpreadPct);
-    public string GainText => ExchangeArbitrage.FormatEx(GainEx);
     public string FillText => ExchangeArbitrage.FormatFill(Fill);
 }
 
@@ -119,12 +120,14 @@ public static class ExchangeArbitrage
         return nowUtc - fetchedUtc >= maxAge;
     }
 
-    private static bool UsableQuote(ExchangeMarketQuote quote, string requestedName) =>
+    private static bool QuoteMatchesRequest(ExchangeMarketQuote quote, string requestedName) =>
         !string.IsNullOrWhiteSpace(quote.Name) &&
         string.Equals(quote.Name.Trim(), requestedName, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(quote.Category, "Currency", StringComparison.OrdinalIgnoreCase) &&
         double.IsFinite(quote.Exalted) && quote.Exalted > 0;
 
+    /// <summary>Resolve an explicit Have→Want cross-rate from a confirmed ordered pair. There is no fallback
+    /// orientation guessing: swapped pairs invert only when the caller supplies the swapped order.</summary>
     public static ExchangeReference ResolveReference(
         string? haveName, string? wantName,
         Func<string, ExchangeMarketQuote?> lookup,
@@ -137,119 +140,29 @@ public static class ExchangeArbitrage
             return new ExchangeReference(have, want, 0, 0, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
         var hq = lookup(have); var wq = lookup(want);
         if (hq is not { } h || wq is not { } w ||
-            !UsableQuote(h, have) || !UsableQuote(w, want))
+            !QuoteMatchesRequest(h, have) || !QuoteMatchesRequest(w, want))
             return new ExchangeReference(have, want, 0, 0, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
         var hName = h.Name.Trim();
         var wName = w.Name.Trim();
         var rate = h.Exalted / w.Exalted;
         if (!double.IsFinite(rate) || rate <= 0)
             return new ExchangeReference(hName, wName, h.Exalted, w.Exalted, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
-        var stale = IsStale(fetchedUtc, nowUtc, maxAge);
-        return new ExchangeReference(hName, wName, h.Exalted, w.Exalted, rate,
-            stale ? ExchangeReferenceStatus.Stale : ExchangeReferenceStatus.Ok, fetchedUtc);
+        var status = IsStale(fetchedUtc, nowUtc, maxAge)
+            ? ExchangeReferenceStatus.Stale
+            : h.LowConfidence || w.LowConfidence
+                ? ExchangeReferenceStatus.LowConfidence
+                : ExchangeReferenceStatus.Ok;
+        return new ExchangeReference(hName, wName, h.Exalted, w.Exalted, rate, status, fetchedUtc);
     }
 
-    /// <summary>Experimental pair-direction inference: try both Have→Want orders for the two Currency
-    /// names found in the panel text, and keep one only when the displayed best offered rate clearly
-    /// singles out that direction (not near 1:1) and its cross-rate is plausibly close (within 2x).
-    /// Stale/missing/mismatched quotes or an ambiguous/unavailable observed rate produce no valid
-    /// reference, so no gain or favorable marker is emitted.</summary>
+    /// <summary>Legacy signature kept fail-closed: unordered panel text names and the observed best rate are
+    /// not structural direction evidence, so no reference is inferred from rate proximity.</summary>
     public static ExchangeReference ResolvePair(
         IReadOnlyList<string>? names,
         Func<string, ExchangeMarketQuote?> lookup,
         DateTime fetchedUtc, DateTime nowUtc, TimeSpan maxAge,
         double observedBestRate)
-    {
-        if (names is not { Count: 2 }) return ExchangeReference.Missing;
-        var a = names[0]?.Trim() ?? "";
-        var b = names[1]?.Trim() ?? "";
-        var ab = ResolveReference(a, b, lookup, fetchedUtc, nowUtc, maxAge);
-        var ba = ResolveReference(b, a, lookup, fetchedUtc, nowUtc, maxAge);
-        if (!ab.Valid && !ba.Valid)
-            return ab.Status == ExchangeReferenceStatus.Stale ? ab :
-                ba.Status == ExchangeReferenceStatus.Stale ? ba : ExchangeReference.Missing;
-        if (!ab.Valid) return ba;
-        if (!ba.Valid) return ab;
-        if (!double.IsFinite(observedBestRate) || observedBestRate <= 0)
-            return ExchangeReference.Missing;
-
-        var logObserved = Math.Log(observedBestRate);
-        var forwardDistance = Math.Abs(Math.Log(ab.Rate) - logObserved);
-        var reverseDistance = Math.Abs(Math.Log(ba.Rate) - logObserved);
-        if (!double.IsFinite(forwardDistance) || !double.IsFinite(reverseDistance))
-            return ExchangeReference.Missing;
-        // Reciprocal cross-rates are equally near a 1:1 displayed rate; require a clear factor-of-two
-        // preference before choosing a direction so ambiguous inference cannot invent a favorable spread.
-        if (Math.Abs(forwardDistance - reverseDistance) < DirectionGap)
-            return ExchangeReference.Missing;
-        var chosen = forwardDistance < reverseDistance ? ab : ba;
-        // Reject a near match picked from unrelated panel text or mismatched quotes.
-        if (Math.Min(forwardDistance, reverseDistance) > MaxDirectionMismatch)
-            return ExchangeReference.Missing;
-        return chosen;
-    }
-
-    private static readonly double DirectionGap = Math.Log(2.0);
-    private static readonly double MaxDirectionMismatch = Math.Log(2.0);
-
-    /// <summary>Find a PriceBook currency name inside a panel text line (exact, after/before a colon,
-    /// or a whitespace-token suffix such as "Divine Orb" inside "I Want: Divine Orb").</summary>
-    public static string? MatchCurrencyName(string? text, Func<string, ExchangeMarketQuote?> lookup)
-    {
-        if (string.IsNullOrWhiteSpace(text) || lookup is null) return null;
-        var lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        foreach (var raw in lines)
-        {
-            var line = raw.Trim();
-            if (line.Length == 0) continue;
-            var q = TryQuote(line, lookup);
-            if (q is { } exact) return exact.Name;
-            var sep = line.LastIndexOfAny([':', '：']);
-            if (sep >= 0)
-            {
-                q = TryQuote(line[(sep + 1)..].Trim(), lookup);
-                if (q is { } after) return after.Name;
-                q = TryQuote(line[..sep].Trim(), lookup);
-                if (q is { } before) return before.Name;
-            }
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            for (var i = 1; i < parts.Length; i++)
-            {
-                var suffix = string.Join(" ", parts, i, parts.Length - i);
-                if (suffix.Length > 80) continue;
-                q = TryQuote(suffix, lookup);
-                if (q is { } suffixHit) return suffixHit.Name;
-            }
-        }
-        return null;
-    }
-
-    public static List<string> FindCurrencyNames(IEnumerable<string>? texts, Func<string, ExchangeMarketQuote?> lookup)
-    {
-        var found = new List<string>();
-        if (texts is null || lookup is null) return found;
-        foreach (var text in texts)
-        {
-            var name = MatchCurrencyName(text, lookup);
-            if (string.IsNullOrWhiteSpace(name)) continue;
-            if (!found.Exists(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                found.Add(name);
-                if (found.Count >= 8) break;
-            }
-        }
-        return found;
-    }
-
-    private static ExchangeMarketQuote? TryQuote(string candidate, Func<string, ExchangeMarketQuote?> lookup)
-    {
-        if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > 80) return null;
-        var q = lookup(candidate);
-        if (q is { } v && !string.IsNullOrWhiteSpace(v.Name) &&
-            double.IsFinite(v.Exalted) && v.Exalted > 0)
-            return v;
-        return null;
-    }
+        => ExchangeReference.Missing;
 
     public static ExchangeRowVerdict EvaluateRow(ExchangeRow row, ExchangeReference? reference, double minSpreadPct)
     {
@@ -288,7 +201,7 @@ public static class ExchangeArbitrage
         var wantedBest = wanted.Count > 0 && double.IsFinite(wanted[0].Ratio) && wanted[0].Ratio > 0
             ? wanted[0].Ratio : 0;
 
-        double? bestSpread = null, fillSpread = null, gain = null;
+        double? bestSpread = null, fillSpread = null;
         bool bestGood = false, good = false;
         if (arbitrageEnabled && reference.Valid)
         {
@@ -306,10 +219,7 @@ public static class ExchangeArbitrage
                     fillSpread = spread;
                     good = spread >= min;
                 }
-                var g = fill.ReceivedWant * reference.WantEx - fill.SpentHave * reference.HaveEx;
-                if (double.IsFinite(g)) gain = g;
             }
-            else gain = 0;
         }
 
         var pair = !string.IsNullOrWhiteSpace(pairText)
@@ -317,30 +227,25 @@ public static class ExchangeArbitrage
             : !string.IsNullOrWhiteSpace(haveName) && !string.IsNullOrWhiteSpace(wantName)
                 ? $"{haveName} → {wantName}"
                 : "I Have → I Want";
-        var flags = BuildFlags(arbitrageEnabled, reference, fill, bestSpread, fillSpread, bestGood, good, min);
+        var flags = BuildFlags(arbitrageEnabled, reference, fill, bestSpread, fillSpread);
         return new ExchangeAnalysis(arbitrageEnabled, haveName ?? "", wantName ?? "", pair,
             bestRate, bestStock, offeredDepth, wantedBest, wantedDepth, reference, fill,
-            bestSpread, fillSpread, gain, bestGood, good, flags);
+            bestSpread, fillSpread, bestGood, good, flags);
     }
 
     private static string BuildFlags(bool enabled, ExchangeReference reference, ExchangeFill fill,
-        double? bestSpread, double? fillSpread, bool bestGood, bool good, double min)
+        double? bestSpread, double? fillSpread)
     {
-        if (!enabled) return "helper off";
         var parts = new List<string>();
-        if (reference.Status is ExchangeReferenceStatus.Missing or ExchangeReferenceStatus.Disabled or ExchangeReferenceStatus.Stale)
-            parts.Add(reference.Status == ExchangeReferenceStatus.Stale ? "stale pricing" : "no reference");
-        if (reference.Valid)
+        if (enabled)
         {
-            if (good) parts.Add("GOOD");
-            else if (bestGood) parts.Add("best row favorable");
-            if (!good && fill.HasFill && fillSpread is { } fs)
+            if (reference.Status == ExchangeReferenceStatus.Stale) parts.Add("stale pricing");
+            else if (reference.Status == ExchangeReferenceStatus.LowConfidence) parts.Add("low-confidence pricing");
+            else if (reference.Status == ExchangeReferenceStatus.Missing) parts.Add("no reference");
+            if (reference.Valid)
             {
-                if (!bestGood) parts.Add(fs < 0 ? "below market" : $"below {min.ToString("0.#", Inv)}% spread");
-            }
-            else if (!fill.HasFill && bestSpread is { } bs && !bestGood)
-            {
-                parts.Add(bs < 0 ? "below market" : $"below {min.ToString("0.#", Inv)}% spread");
+                if (fill.HasFill && fillSpread is { } fs) parts.Add($"gross spread {FormatPct(fs)}");
+                else if (bestSpread is { } bs) parts.Add($"gross best row {FormatPct(bs)}");
             }
         }
         switch (fill.Status)
@@ -371,13 +276,5 @@ public static class ExchangeArbitrage
         var r = Math.Round(v, 1, MidpointRounding.AwayFromZero);
         if (r == 0) return "0%";
         return r.ToString("+0.0;-0.0", Inv) + "%";
-    }
-
-    public static string FormatEx(double? ex)
-    {
-        if (ex is not { } v || !double.IsFinite(v)) return "—";
-        var r = Math.Round(v, 2, MidpointRounding.AwayFromZero);
-        if (r == 0) return "0 ex";
-        return r.ToString("+0.##;-0.##", Inv) + " ex";
     }
 }

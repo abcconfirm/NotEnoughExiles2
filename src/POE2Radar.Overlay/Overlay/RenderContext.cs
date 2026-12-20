@@ -88,13 +88,11 @@ public readonly record struct HoverPriceLabel(float X, float Y, float W, float H
 
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
-/// is the running cumulative listed count down the ladder; <see cref="Recommended"/> marks the best (first)
-/// row of its side (drawn highlighted). Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
+/// is the running cumulative listed count down the ladder; <see cref="Top"/> marks the first (best-rate)
+/// offered row for highlighting. Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
 // One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in the listed currency (want on the available side), and the
-// tier order's raw integer Give/Get amounts (for "clean lot" whole-number listing suggestions).
-// Optional cross-rate helper annotation (Favorable=false when the helper is off or no valid reference).
-public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0,
-    bool Favorable = false, double? SpreadPct = null);
+// tier order's raw integer Give/Get amounts. Top is a visual best-rate marker only, not a trade-direction recommendation.
+public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Top, long Give = 0, long Get = 0);
 
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
@@ -251,14 +249,14 @@ public sealed record RenderContext(
     // When true the monolith panel is shrunk to just its clickable title bar (toggled by clicking the header).
     bool MonolithPanelCollapsed = false,
     // ── Currency Exchange (Kalguur market) order-book depth panel (screen-space, top-right). Only populated
-    //    when the exchange panel is open; Offered/Wanted are the aggregated ladders, Summary the one-line
-    //    best-ratio/spread header. Mirrors the RuneLabels/Monoliths render-input pattern. ──
+    //    when the exchange panel is open; Offered/Wanted are the aggregated ladders, Summary the neutral
+    //    best-offered/reverse-reference header. Mirrors the RuneLabels/Monoliths render-input pattern. ──
     bool ExchangeOpen = false,
     IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
     IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
     string? ExchangeSummary = null,
-    int ExchangeHaveQty = 0,           // the "I Have" quantity the user is selling (0 = blank/unknown)
-    string? ExchangeFillNote = null,   // the recommended-sale-ratio headline for that quantity
+    int ExchangeHaveQty = 0,           // actual in-game "I Have" quantity (0 = blank/unknown)
+    string? ExchangeFillNote = null,   // whole-lot fill headline for that in-game quantity
     float ExchangePanelX = 0f,         // exchange-window screen rect top-left (pin anchor; 0 = default corner)
     float ExchangePanelY = 0f,
     bool ExchangeCollapsed = false,
