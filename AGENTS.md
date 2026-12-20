@@ -10,6 +10,15 @@ no hooking, no packet manipulation, no input sending, no memory writes. Read-onl
 access (`OpenProcess` + `ReadProcessMemory`) is the only allowed game access. This rule is
 non-negotiable and overrides everything else.
 
+## Every new chat starts with Ponytail
+
+At the start of every project chat, read and apply the bundled
+[Ponytail skill](.agents/skills/ponytail/SKILL.md) in **full** mode by default.
+Use the smallest complete change, verify it and keep replies concise. Honor mode
+changes or opt-outs for the session. Project safety and delivery rules still apply.
+The [upstream skill](https://github.com/dietrichgebert/ponytail/tree/c01848810e995f356b91dfcf5d1d24fa8c5dda67)
+and its MIT license are tracked here so every worktree can load them offline.
+
 ## Required workflow for every development agent
 
 **One agent, one Git worktree, one branch per task.** This applies even when working
@@ -42,7 +51,8 @@ Read-only inspection can happen in any checkout.
    tool. Shell location may reset between calls. If isolation fails, resolve it before
    editing. Never switch branches, stash, reset or clean another checkout.
 4. Give each delegated agent a separate worktree using the runner's worktree isolation.
-   Agree on file ownership and the integration owner. Exchange commits through Git.
+   Agree on file ownership. For a split task, the parent integrates the delegated
+   branches and publishes the complete task once all parts pass together.
 
 ### Keep builds and processes separate
 
@@ -58,17 +68,30 @@ Read-only inspection can happen in any checkout.
   and DevTree runs. If busy, continue offline checks and report any untested behavior.
   Never assume a response from an existing server verifies your build.
 
-### Finish and push to GitHub
+### Automatically merge completed tasks into GitHub main
 
-1. Review the diff, stage only task files, check `git diff --cached --check` and
-   commit. Fetch the latest base and check for overlapping changes. Resolve conflicts
-   in your worktree and rerun affected checks after integration.
-2. Unless the user requests local-only work or a review hold, push the verified
-   task branch to the linked GitHub repository with `git push -u origin HEAD`.
-   Confirm `git ls-remote origin "refs/heads/$(git branch --show-current)"` matches
-   `git rev-parse HEAD`. Never force-push. Only the designated integration owner
-   updates `main` when requested. Never push release tags without explicit approval.
-3. Report branch, commit, checks and push status. If blocked, keep the worktree and
+Every independent agent owns integration of its finished task. **Push and merge
+automatically without waiting for another prompt.** Honor explicit local-only,
+review, branch-only or alternate-target instructions. Delegated parts stop after
+the verified task branch push and hand their commit to the parent.
+
+1. Review the diff, stage only task files, run `git diff --cached --check` and commit.
+   Run `git fetch origin main` and `git merge --no-edit origin/main` in your own
+   task worktree. Resolve overlaps without discarding concurrent work. Review
+   `git diff origin/main...HEAD`, run `git diff --check origin/main...HEAD` and
+   verify the integrated result with the applicable checks above.
+2. Push with `git push -u origin HEAD`. Confirm the SHA from
+   `git ls-remote origin "refs/heads/$(git branch --show-current)"` matches
+   `git rev-parse HEAD`.
+3. Fast-forward GitHub main with `git push origin HEAD:refs/heads/main` from the
+   task worktree. If another agent advanced main, repeat the fetch, merge, checks
+   and both pushes. Never force-push or bypass branch protection. If a PR is
+   required, use the repository's PR and auto-merge workflow.
+4. Run `git fetch origin main` and confirm `git merge-base --is-ancestor HEAD origin/main`
+   exits 0 (for a squash or rebase PR verify the merged PR and resulting commit).
+   Never publish failed checks or unresolved conflicts to main. Leave the primary
+   checkout untouched. Never push release tags without explicit approval.
+5. Report branch, commit, checks and merge status. If blocked, keep the worktree and
    report its path and the failure. After a verified push and completed handoff,
    stop your processes, check for uncommitted or valuable generated files, then
    remove only your own clean, manually created worktree from outside it with
