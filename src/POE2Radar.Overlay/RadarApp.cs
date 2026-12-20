@@ -4,6 +4,7 @@ using NumVec2 = System.Numerics.Vector2;
 using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Grind;
 using POE2Radar.Overlay.Items;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
@@ -54,6 +55,7 @@ public sealed class RadarApp : IDisposable
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
+    private readonly MapGrindTracker _grind = new();
     private int _landmarkGen;
     private int _displayRulesGen;
     private int _landmarkStoreGen;
@@ -671,7 +673,7 @@ public sealed class RadarApp : IDisposable
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues);
+                             () => _itemPanels.CurrentValues, GrindJson, ResetGrind);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -703,6 +705,57 @@ public sealed class RadarApp : IDisposable
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
     };
+
+    /// <summary>Compact live map/session grind snapshot for GET /api/grind and the Session aside.</summary>
+    private object GrindJson()
+    {
+        var snap = _grind.Snapshot(Environment.TickCount64);
+        string Format(double ex, bool thin) => _priceBook.Format(ex) + (thin ? " ?" : "");
+        string Color(double ex, bool thin)
+        {
+            var color = ValueTierColor(ex, thin, 0);
+            if (color == 0)
+                color = thin ? 0xFF9A9488u
+                    : ex > 0 && ex >= _settings.GroundItems.HighlightMinEx ? 0xFFFFCC33u : 0xFFEBEBEBu;
+            return $"#{color & 0xFFFFFF:X6}";
+        }
+        object Drop(GrindDropSummary d) => new
+        {
+            name = d.Name, stack = d.Stack, ex = Math.Round(d.Exalted, 2),
+            value = Format(d.Exalted, d.Thin), color = Color(d.Exalted, d.Thin), thin = d.Thin,
+        };
+        object? Map(GrindMapRow? m) => m is null ? null : new
+        {
+            hash = m.Hash, name = m.Name, code = m.Code, level = m.Level,
+            durationMs = m.DurationMs, items = m.ItemCount, ex = Math.Round(m.ValueExalted, 2),
+            value = Format(m.ValueExalted, false), color = Color(m.ValueExalted, false),
+            active = m.Active, completed = m.Completed,
+            topDrops = m.TopDrops.Select(Drop).ToArray(),
+        };
+        return new
+        {
+            enabled = _settings.Grind.Enabled,
+            overallMs = snap.OverallMs,
+            mapMs = snap.MapMs,
+            townHideoutMs = snap.TownHideoutMs,
+            otherMs = snap.OtherMs,
+            completedMaps = snap.CompletedMaps,
+            totalLootEx = Math.Round(snap.TotalLootExalted, 2),
+            totalLoot = Format(snap.TotalLootExalted, false),
+            totalLootColor = Color(snap.TotalLootExalted, false),
+            exPerHourMap = Math.Round(snap.ExPerHourMap, 2),
+            exPerHourMapText = _priceBook.Format(snap.ExPerHourMap) + "/h",
+            exPerHourOverall = Math.Round(snap.ExPerHourOverall, 2),
+            exPerHourOverallText = _priceBook.Format(snap.ExPerHourOverall) + "/h",
+            active = Map(snap.ActiveMap),
+            maps = snap.Maps.Select(m => Map(m)!).ToArray(),
+            lastMap = Map(snap.LastMap),
+            bestMap = Map(snap.BestMap),
+            topDrops = snap.TopDrops.Select(Drop).ToArray(),
+        };
+    }
+
+    private void ResetGrind() => _grind.Reset();
 
     private object VersionJson()
     {
@@ -827,6 +880,7 @@ public sealed class RadarApp : IDisposable
         _nextBattlefieldRead = 0;
         ResetExpedition();
         _abyssMarkers.Reset();
+        _grind.Pause(Environment.TickCount64);
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
     }
 
@@ -1578,6 +1632,7 @@ public sealed class RadarApp : IDisposable
         // Resolve + price unique ground drops (art basename → name + ex value) for the loot overlay.
         _priceBook.RefreshIfDue();
         var itemLabels = BuildItemLabels();
+        UpdateGrind(areaHash, areaCode, areaLevel);
 
         // Atlas F10 route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
         // panel's visible bit before any whole-tree scan), so this is safe each world tick. Publishes
@@ -2191,29 +2246,33 @@ public sealed class RadarApp : IDisposable
     /// "SoulCores", …) to the user-facing ground-item GROUP key (<see cref="GroundItemSettings.Categories"/>).
     /// The unique sub-types collapse to "Uniques"; the rest pass through. (Earlier this switched on poe2scout's
     /// lowercase names and so returned "Other" for every poe.ninja type — the bug that hid all non-uniques.)</summary>
-    private static string CategoryGroup(string category)
+    private static string CategoryGroup(string category) => MapGrindTracker.CategoryGroup(category);
+
+    /// <summary>World tick: feed the map/session grind tracker the same ground item identities and
+    /// price resolution used by the ground-loot overlay. Off by default; pause keeps idle gaps out.</summary>
+    private void UpdateGrind(uint areaHash, string areaCode, int areaLevel)
     {
-        if (category.StartsWith("Unique", StringComparison.OrdinalIgnoreCase)) return "Uniques";
-        return category switch
+        var enabled = _settings.Grind.Enabled;
+        List<GroundItemObservation>? observations = null;
+        if (enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map)
         {
-            "PrecursorTablets" => "Tablets",
-            "Currency"   => "Currency",
-            "Forgemarks" => "Forgemarks",
-            "Runes"      => "Runes",
-            "SoulCores"  => "SoulCores",
-            "Essences"   => "Essences",
-            "Fragments"  => "Fragments",
-            "UncutGems"  => "UncutGems",
-            "Delirium"   => "Delirium",
-            "Breach"     => "Breach",
-            "Ritual"     => "Ritual",
-            "Abyss"      => "Abyss",
-            "Expedition" => "Expedition",
-            "Verisium"   => "Verisium",
-            "Idols"      => "Idols",
-            "LineageSupportGems" => "Gems",
-            _ => "Other",
-        };
+            observations = new List<GroundItemObservation>();
+            foreach (var e in _entities)
+            {
+                if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
+                observations.Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
+                    e.Rarity, _live.GroundItemStack(e.Address)));
+            }
+        }
+        _grind.Update(areaHash, areaCode, null, areaLevel, observations, Environment.TickCount64, enabled,
+            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity);
+    }
+
+    private Pricing.PriceResult? ResolveGrindPrice(GroundItemObservation item)
+    {
+        if (item.Rarity == Poe2Live.Rarity.Unique)
+            return item.Art is { Length: > 0 } art ? _priceBook.TryByArt(art, item.Name) : null;
+        return item.Name is { Length: > 0 } name ? _priceBook.TryByName(name) : null;
     }
 
     /// <summary>The Exalted value FLOOR for a group, from its threshold bucket (Uniques / Currency / Other).</summary>

@@ -1,5 +1,39 @@
 # PoE2 1.0 launch recovery
 
+## Map / Session grind tracker (offline, off by default)
+
+The optional Session-aside tracker is experimental and defaults to off (`RadarSettings.Grind.Enabled`);
+no live game validation was performed for this feature. It reuses existing readers and data:
+
+- Area classification uses `ZoneGuide.Shared` and the committed `world_areas.json` evidence. Of 440
+  codes, 148 start with `Map` (155 `Map*` minus 7 `MapHideout*_Claimable` hideouts); 88 hideout
+  codes/names and 10 town codes (`Town` flag plus `*_town`, `CurrentTown`, `G_login`) classify as
+  town/hideout. Only real `Map*` codes create map rows; towns/hideouts accumulate separately, and
+  campaign, logbook and town-named event zones (`G*`, `ExpeditionLogBook_*`, `Delirium_*`) are neither.
+- Time and loot are in-memory per area hash, using the existing `AreaInstance.InstanceSequence`-based
+  `areaHash` (a revisit can change it without changing the layout, per the December 17 area-identity
+  note). Re-entering the same hash resumes the same row without double counting drops or completion;
+  leaving a map finalizes it even with zero priced drops, and a new hash is a new run.
+- Ground loot is observed from world entities by entity id and priced with the same resolution as the
+  ground-value overlay (`TryByArt` for uniques, `TryByName` otherwise, `PriceBook.Format` and value
+  floors from `GroundItems.UniqueMinEx` / `CurrencyMinEx` / `OtherMinEx`). Entries are re-priced on
+  later ticks so late price loads, price/stack/floor changes update the same entry. Stack counts use
+  the existing validated `StackComponent.Count` on the inner WorldItem entity (`Poe2Live.GroundItemStack`).
+- `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
+  under the tracker lock. The Session aside toggle persists `grind.enabled` through `/api/settings`.
+- Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and cover
+  duplicate entity ids, unpriced items, changing price/stack/floor, zone changes, repeated town and
+  hideout visits, same-hash re-entry, zero-drop finalization, reset mid-map, disabled-gap pausing and
+  concurrent snapshots/resets. Builds via `dotnet build POE2Radar.slnx -c Release` and
+  `dotnet build tests/MarketAndAtlas -c Release`.
+
+Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
+ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
+are reflected, that portal/revisit hash behavior matches the in-memory design, that town/hideout and
+campaign zones create no map rows, and that the Session aside renders/updates correctly at narrow
+widths including the reset button. Exact `world_areas` town/hideout coverage for every live area code
+and the ground-item stack read still need a live sample before removing the experimental default-off.
+
 ## Steam build 27491293, December 18
 
 Read-only validation on `PathOfExileSteam.exe`, SHA-256

@@ -85,6 +85,18 @@ internal static class DashboardHtml
   /* ── zone leveling notes ── */
   .znotes{margin-top:12px; padding:11px 13px; border:1px solid var(--line-soft); border-left:2px solid var(--deep); border-radius:6px; background:var(--panel); white-space:pre-wrap; font-size:11px; line-height:1.5; color:var(--ink-dim); max-height:240px; overflow:auto}
   .znotes .zt{font-family:inherit; font-size:11px; letter-spacing:.1em; color:var(--bright); margin-bottom:6px; white-space:normal}
+  .grindctl{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px}
+  .grindctl .chip{padding:5px 9px; font-size:11px}
+  .grindsum .kv{font-size:11px; padding:3px 0}
+  .grindsum .kv span:last-child{text-align:right}
+  .grindlist{margin-top:8px; padding:8px 9px; font-size:11px; max-height:220px}
+  .grindrow{padding:5px 0; border-bottom:1px solid var(--line-soft)}
+  .grindrow:last-child{border-bottom:0; padding-bottom:0}
+  .grindrow .gn{display:flex; justify-content:space-between; gap:6px; color:var(--ink)}
+  .grindrow .gm{color:var(--ink-faint); font-size:10px; margin-top:1px}
+  .grindrow .gd{display:flex; justify-content:space-between; gap:8px; font-size:10px; color:var(--ink-dim); margin-top:2px}
+  .grindempty{color:var(--ink-faint); font-style:italic; font-size:11px}
+  .grindnote{font-size:10px; margin-top:8px; color:var(--ink-faint)}
 
   /* ── atlas tab ── */
   .arow{display:grid; grid-template-columns:minmax(200px,2fr) minmax(120px,1.4fr) 120px; gap:10px; align-items:center;
@@ -429,6 +441,18 @@ internal static class DashboardHtml
       <div id="monoCard" hidden>
         <div class="sect">Monolith Rewards</div>
         <div id="monoList" class="znotes" style="display:block"></div>
+      </div>
+
+      <div id="grindCard">
+        <div class="sect">Map grind</div>
+        <div class="grindctl">
+          <label class="sw" title="Track map runs (experimental, off by default)"><input type="checkbox" id="grindToggle" aria-label="Map grind tracker"><span class="track"></span><span class="knob"></span></label>
+          <button class="chip" id="grindReset" type="button">New session</button>
+        </div>
+        <div id="grindSummary" class="grindsum"></div>
+        <div id="grindMaps" class="znotes grindlist" hidden></div>
+        <div id="grindTop" class="znotes grindlist" hidden></div>
+        <div class="grindnote">Counts loot seen on the ground in real maps &mdash; not stash delta or sold items. Excludes towns, hideouts and campaign. Off by default until live-validated.</div>
       </div>
 
       <div style="height:24px"></div>
@@ -904,7 +928,7 @@ internal static class DashboardHtml
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-let state=null, zone=null;
+let state=null, zone=null, grind=null, grindCfg=null;
 let activeTab='filters';
 let atlasData=null, atlasView='region', atlasSel=new Set(), atlasHl=null, atlasNav=null, atlasArrow=null, atlasHlSelOnly=false, atlasGroup='all';
 
@@ -1021,6 +1045,7 @@ async function tick(){
     state = await getJSON('/state');
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
+    try{ grind = await getJSON('/api/grind'); renderGrind(); }catch(e){}
     renderState();
     if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
     if(activeTab==='expedition') pollExpedition(false);
@@ -1046,7 +1071,9 @@ async function loadSettings(){
     ce = s.currencyExchange || {};
     ih = s.itemHighlight || null;
     rare = s.rareScoring || null;
+    grindCfg = s.grind || {};
     renderAutoRadar(s.autoRadar);
+    renderGrindCfg();
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
   }catch(e){}
 }
@@ -1972,6 +1999,60 @@ $$('#atlasViewCatalog,#atlasViewRegion,#atlasViewNodes').forEach(b=>b?.addEventL
   renderAtlas();
 }));
 
+/* ── map/session grind tracker (Session aside, GET /api/grind) ── */
+function fmtDur(ms){
+  const s=Math.max(0, Math.floor((ms||0)/1000));
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  return h ? h+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0') : m+':'+String(sec).padStart(2,'0');
+}
+function renderGrindCfg(){ const t=$('#grindToggle'); if(t && grindCfg) t.checked=!!grindCfg.enabled; }
+function renderGrind(){
+  const sum=$('#grindSummary'), mapsEl=$('#grindMaps'), topEl=$('#grindTop');
+  if(!sum || !mapsEl || !topEl) return;
+  const g=grind;
+  if(!g || typeof g.overallMs!=='number'){
+    sum.innerHTML=''; mapsEl.hidden=true; topEl.hidden=true;
+    return;
+  }
+  const kv=(l,v)=>'<div class="kv"><span>'+esc(l)+'</span><span>'+v+'</span></div>';
+  const val=(ex,color)=>'<span style="color:'+esc(color||'var(--ink)')+'">'+esc(ex||'')+'</span>';
+  const mapLabel=m=>m?esc(m.name)+' <span style="opacity:.65">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+val(m.value,m.color)+'</span>':'—';
+  let s='';
+  s+=kv('Completed', esc(String(g.completedMaps||0)));
+  if(g.active) s+=kv('Current map', esc(g.active.name)+' <span style="color:'+esc(g.active.color||'var(--accent)')+'">'+esc(fmtDur(g.active.durationMs))+'</span>');
+  s+=kv('Map time', esc(fmtDur(g.mapMs)));
+  s+=kv('Town / hideout', esc(fmtDur(g.townHideoutMs)));
+  s+=kv('Overall', esc(fmtDur(g.overallMs)));
+  s+=kv('Total loot', val(g.totalLoot||'—', g.totalLootColor));
+  s+=kv('Ex/h map', esc(g.exPerHourMapText||'—'));
+  s+=kv('Ex/h overall', esc(g.exPerHourOverallText||'—'));
+  s+=kv('Last map', mapLabel(g.lastMap));
+  s+=kv('Best map', mapLabel(g.bestMap));
+  sum.innerHTML=s;
+
+  const rows=(g.maps||[]).slice().reverse();
+  mapsEl.hidden=rows.length===0;
+  mapsEl.innerHTML=rows.map(m=>{
+    const drops=(m.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
+    return '<div class="grindrow"><div class="gn"><span>'+esc(m.name)+'</span>'+val(m.value,m.color)+'</div>'
+      +'<div class="gm">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+esc(fmtDur(m.durationMs))+' · '+esc(String(m.items||0))+' items'
+      +(m.active?' · <span style="color:var(--accent)">in progress</span>':'')+'</div>'+drops+'</div>';
+  }).join('');
+
+  const top=(g.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
+  topEl.hidden=!top;
+  topEl.innerHTML=top ? '<div class="gm" style="color:var(--ink-dim);margin-bottom:3px">Top session drops</div>'+top : '';
+}
+function wireGrind(){
+  const t=$('#grindToggle');
+  if(t) t.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.enabled=t.checked; saveSetting('grind',grindCfg); });
+  const r=$('#grindReset');
+  if(r) r.addEventListener('click',async()=>{
+    try{ await fetch('/api/grind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset'})}); }catch(e){}
+    try{ grind=await getJSON('/api/grind'); renderGrind(); }catch(e){}
+  });
+}
+
 /* ── left rail ── */
 function renderState(){
   const s=state; if(!s) return;
@@ -2188,7 +2269,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition(); wireGrind();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

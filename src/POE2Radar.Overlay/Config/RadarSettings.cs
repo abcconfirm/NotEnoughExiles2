@@ -206,6 +206,8 @@ public sealed class RadarSettings
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
     public GroundItemSettings GroundItems { get; set; } = new();
+    // ── Map/session grind tracker (Session aside + GET /api/grind). Experimental, off by default. ──
+    public GrindSettings Grind { get; set; } = new();
     public bool GroundForgemarksSeeded { get; set; }
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
@@ -261,6 +263,7 @@ public sealed class RadarSettings
                 loaded.Save();
             }
             loaded.Expedition ??= new ExpeditionSettings();
+            loaded.Grind ??= new GrindSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
@@ -630,6 +633,12 @@ public sealed record AutoRadarSettings
     // Draw-only ritual grinding route: auto-select ritual altars + map bosses in fastest visit order,
     // retiring each altar once completed. Never sends input or interacts with the game.
     public bool RitualGrind { get; init; }
+}
+
+/// <summary>Map/session grind tracker. Experimental until validated live, so off by default.</summary>
+public sealed class GrindSettings
+{
+    public bool Enabled { get; set; }
 }
 
 public sealed class GroundItemSettings

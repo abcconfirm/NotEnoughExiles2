@@ -40,6 +40,14 @@ game's map.
   hints, and currency-relative colors. Traditional Chinese item names match English market entries.
   Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
   the visible open stash tab and backpack. Partial scans are indicated in the panel.
+- **Map / Session grind tracker** — optional **Session** aside tracker (experimental, off by default)
+  records endgame `Map*` runs in memory by area hash: live timer, map rows with name/code/level/
+  duration/priced item count/value/top drops, completed maps, map vs overall vs town/hideout time,
+  total loot, Ex/h in-map and overall, last and best map, and top session drops. Loot is what was
+  seen on the ground (distinct ground entity ids priced by the existing ground-value pipeline and
+  configured value floors) — not stash delta or sold items. Towns, hideouts and campaign zones are
+  excluded from map rows; revisiting the same map hash does not double-count drops or completions.
+  **New session** resets the tracker from the dashboard.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
@@ -70,7 +78,8 @@ game's map.
   dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
-  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`, `/api/grind`. `POST /api/grind`
+  with `{"action":"reset"}` clears the current grind session (loopback-gated).
 
 ## Download (no build required)
 

@@ -33,6 +33,8 @@ namespace POE2Radar.Overlay.Web;
 ///   GET  /api/watched             — user highlight rules (pattern/label/color/shape/size/enabled)
 ///   POST /api/watched             — add/update/remove a highlight rule; loopback-Host-gated
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
+///   GET  /api/grind               — compact map/session grind tracker snapshot (experimental, opt-in)
+///   POST /api/grind               — {action:"reset"} starts a new grind session; loopback-Host-gated
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
 /// </summary>
@@ -68,6 +70,8 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
     private readonly Func<object>? _stashValue;
+    private readonly Func<object>? _grind;
+    private readonly Action? _grindReset;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -91,7 +95,9 @@ public sealed class ApiServer : IDisposable
         int port = 7777,
         Func<object>? expeditionProvider = null,
         Func<string, object>? expeditionAction = null,
-        Func<object>? stashProvider = null)
+        Func<object>? stashProvider = null,
+        Func<object>? grindProvider = null,
+        Action? grindReset = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -101,6 +107,8 @@ public sealed class ApiServer : IDisposable
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
         _stashValue = stashProvider;
+        _grind = grindProvider;
+        _grindReset = grindReset;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -347,6 +355,44 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/grind":
+            {
+                if (ctx.Request.HttpMethod == "GET")
+                {
+                    Write(ctx, 200, JsonSerializer.Serialize(_grind?.Invoke() ?? new { enabled = false }, Json));
+                }
+                else if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request))
+                    {
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        break;
+                    }
+                    var reset = false;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(ReadBody(ctx));
+                        if (doc.RootElement.TryGetProperty("action", out var action) &&
+                            action.ValueKind == JsonValueKind.String &&
+                            string.Equals(action.GetString(), "reset", StringComparison.OrdinalIgnoreCase))
+                            reset = true;
+                    }
+                    catch (JsonException) { }
+                    if (!reset)
+                    {
+                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "action reset required" }, Json));
+                        break;
+                    }
+                    _grindReset?.Invoke();
+                    Write(ctx, 200, JsonSerializer.Serialize(new { ok = true }, Json));
+                }
+                else
+                {
+                    Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json));
+                }
+                break;
+            }
+
             case "/api/tiles":
                 // Distinct terrain-tile paths in the current area — the add-rule picker browses these
                 // so a Tile rule can target any tile. Read-only.
@@ -564,6 +610,7 @@ public sealed class ApiServer : IDisposable
         hpBars = _settings.HpBars,   // monster HP-bar geometry (width/height/offset)
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
         groundItems = _settings.GroundItems, // ground-item value overlay (enabled / highlight threshold / league)
+        grind = _settings.Grind, // map/session grind tracker toggle (experimental, off by default)
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
         itemHighlight = _settings.ItemHighlight,
         rareScoring = _settings.RareScoring,
@@ -652,6 +699,14 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "groundItems" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseGroundItems(p.Value, out var gi)) { _settings.GroundItems = gi; applied.Add(p.Name); }
+                    break;
+                case "grind" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var grind = p.Value.Deserialize<GrindSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (grind != null) { _settings.Grind = grind; applied.Add(p.Name); }
+                    }
+                    catch (JsonException) { }
                     break;
                 case "hoverPrice" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseHoverPrice(p.Value, out var hp)) { _settings.HoverPrice = hp; applied.Add(p.Name); }
