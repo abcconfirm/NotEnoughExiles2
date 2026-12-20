@@ -96,7 +96,8 @@ public sealed class RadarApp : IDisposable
     //    Runeforge. Built on the world thread (panel read + ladder aggregation), read by the render thread.
     //    ExchangeRow is defined in RenderContext.cs so the ctx can carry it directly. ──
     private sealed record ExchangeRender(bool Open, IReadOnlyList<ExchangeRow> Offered, IReadOnlyList<ExchangeRow> Wanted,
-        string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed)
+        string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed,
+        ExchangeAnalysis? Analysis = null)
     {
         public static readonly ExchangeRender Closed = new(false, Array.Empty<ExchangeRow>(), Array.Empty<ExchangeRow>(), "", 0, "", 0f, 0f, false);
     }
@@ -704,6 +705,23 @@ public sealed class RadarApp : IDisposable
         status = _priceBook.Status,
     };
 
+    /// <summary>Currency names are read only from PriceBook's shared-league Currency entries. Exalted is
+    /// the pivot; Exalted/Divine public rates cover the pivot orbs when a name row is absent.</summary>
+    private ExchangeMarketQuote? TryMarketQuote(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !_priceBook.IsLoaded) return null;
+        var trimmed = name.Trim();
+        if (_priceBook.TryByName(trimmed) is { } p && double.IsFinite(p.Exalted) && p.Exalted > 0 &&
+            string.Equals(p.Category, "Currency", StringComparison.OrdinalIgnoreCase))
+            return new ExchangeMarketQuote(p.Name, p.Exalted, p.Category);
+        if (string.Equals(trimmed, "Exalted Orb", StringComparison.OrdinalIgnoreCase))
+            return new ExchangeMarketQuote("Exalted Orb", 1.0, "Currency");
+        if (string.Equals(trimmed, "Divine Orb", StringComparison.OrdinalIgnoreCase) &&
+            double.IsFinite(_priceBook.ExPerDivine) && _priceBook.ExPerDivine > 1)
+            return new ExchangeMarketQuote("Divine Orb", _priceBook.ExPerDivine, "Currency");
+        return null;
+    }
+
     private object VersionJson()
     {
         var u = _update;
@@ -887,9 +905,68 @@ public sealed class RadarApp : IDisposable
         var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, cfg.MaxRows);
         var summary = ExchangeGuide.Summary(offered, wanted);
         var haveQty = book.HaveQty;
-        var fillNote = ExchangeGuide.Fill(offered, haveQty);
+
+        string haveName = "", wantName = "";
+        List<string>? names = null;
+        var reference = ExchangeReference.Disabled;
+        if (cfg.ArbitrageEnabled)
+        {
+            var now = DateTime.UtcNow;
+            var fetched = _priceBook.LastFetchUtc;
+            var maxAge = TimeSpan.FromMinutes(Math.Max(1, _priceBook.RefreshIntervalMinutes) * 2);
+            ExchangeMarketQuote? Quote(string name) => TryMarketQuote(name);
+            names = ExchangeArbitrage.FindCurrencyNames(_exchange.ReadPanelTexts(book.PanelAddr), Quote);
+            if (names.Count == 2)
+            {
+                var a = names[0]; var b = names[1];
+                var ab = ExchangeArbitrage.ResolveReference(a, b, Quote, fetched, now, maxAge);
+                var ba = ExchangeArbitrage.ResolveReference(b, a, Quote, fetched, now, maxAge);
+                if (ab.Valid && ba.Valid)
+                {
+                    // Both labels resolved; nearest side to the displayed best rate picks Have/Want.
+                    var bestRate = offered.Count > 0 ? offered[0].Ratio : 0;
+                    var useAb = true;
+                    if (double.IsFinite(bestRate) && bestRate > 0)
+                    {
+                        var dab = Math.Abs(Math.Log(ab.Rate / bestRate));
+                        var dba = Math.Abs(Math.Log(ba.Rate / bestRate));
+                        useAb = dab <= dba;
+                    }
+                    reference = useAb ? ab : ba;
+                    haveName = useAb ? a : b;
+                    wantName = useAb ? b : a;
+                }
+                else
+                {
+                    reference = ab; // carries missing/stale status
+                }
+            }
+            else
+            {
+                reference = ExchangeReference.Missing;
+            }
+        }
+        var minSpread = double.IsFinite(cfg.MinSpreadPct) ? Math.Clamp(cfg.MinSpreadPct, 0, 100) : 4.0;
+        var pairText = names is { Count: 2 } && reference.Valid ? $"{haveName} → {wantName}"
+            : names is { Count: 2 } ? $"{names[0]} ↔ {names[1]}"
+            : names is { Count: > 0 } ? "Pair unresolved"
+            : null;
+        var analysis = ExchangeArbitrage.Analyze(offered, wanted, haveQty, cfg.ArbitrageEnabled, minSpread,
+            reference, haveName, wantName, pairText);
+        var fillNote = analysis.FillText;
         // Limit only the visible rows. The user's display setting must not change fill estimates.
         var visibleRows = Math.Clamp(cfg.MaxRows, 1, 64);
+        var visibleOffered = new List<ExchangeRow>(Math.Min(offered.Count, visibleRows));
+        for (var i = 0; i < offered.Count && i < visibleRows; i++)
+        {
+            var row = offered[i];
+            if (cfg.ArbitrageEnabled && reference.Valid)
+            {
+                var verdict = ExchangeArbitrage.EvaluateRow(row, reference, minSpread);
+                row = row with { Favorable = verdict.Favorable, SpreadPct = verdict.SpreadPct };
+            }
+            visibleOffered.Add(row);
+        }
         if (offered.Count > visibleRows) offered.RemoveRange(visibleRows, offered.Count - visibleRows);
         // Pin anchor: the exchange panel's screen rect (read live on its own element) so the renderer can
         // place the card at the panel's top-left. Falls back to (0,0) → renderer uses its default corner.
@@ -897,8 +974,8 @@ public sealed class RadarApp : IDisposable
         if (book.PanelAddr != 0 && _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var px, out var py, out _, out _))
         { panelX = px; panelY = py; }
 
-        _exchangeRender = new ExchangeRender(true, offered, wanted, summary, haveQty, fillNote,
-            panelX, panelY, _settings.CurrencyExchange.Collapsed);
+        _exchangeRender = new ExchangeRender(true, visibleOffered, wanted, summary, haveQty, fillNote,
+            panelX, panelY, _settings.CurrencyExchange.Collapsed, analysis);
     }
 
     /// <summary>Read the open ritual tribute shop (cheap when closed — gated on a shop-signature text element)
@@ -1350,6 +1427,7 @@ public sealed class RadarApp : IDisposable
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
             ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
+            ExchangeAnalysis: ex.Open ? ex.Analysis : null,
             ReadCount: _reader.ReadCount + _readerRender.ReadCount + _readerApi.ReadCount,
             ReadBytes: _reader.BytesRead + _readerRender.BytesRead + _readerApi.BytesRead,
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,

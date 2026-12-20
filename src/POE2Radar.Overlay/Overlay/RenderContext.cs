@@ -91,7 +91,9 @@ public readonly record struct HoverPriceLabel(float X, float Y, float W, float H
 /// row of its side (drawn highlighted). Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
 // One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in the listed currency (want on the available side), and the
 // tier order's raw integer Give/Get amounts (for "clean lot" whole-number listing suggestions).
-public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0);
+// Optional cross-rate helper annotation (Favorable=false when the helper is off or no valid reference).
+public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0,
+    bool Favorable = false, double? SpreadPct = null);
 
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
