@@ -31,7 +31,15 @@ game's map.
   accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
   bounded canvas scans reduce memory-read load during Atlas panning.
 - **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
-  **I Want / I Have** order. Empty reverse markets are supported.
+  **I Want / I Have** order. Empty reverse markets are supported; wanted-side rows are shown only
+  as reverse reference and are never treated as executable. An optional experimental
+  **cross-rate helper** (off by default in the Exchange tab) compares offered rows and the
+  effective average fill for the entered quantity with the shared-league PriceBook cross-rate
+  (Exalted/Divine pivot). The dashboard Exchange card shows pair, side, effective rate, depth,
+  reference rate, spread, estimated gain/loss in Exalted and flags, and favorable offered rows
+  get a small ▲ on the overlay. Missing or stale pricing produces no reference or NaN; results
+  are indicative and exclude market fees and gold costs. Configure its enable toggle, minimum
+  favorable spread (default 4%) and shared pricing league.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
   when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
@@ -88,8 +96,9 @@ game's map.
   dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
-  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`, `/api/grind`. `POST /api/grind`
-  with `{"action":"reset"}` clears the current grind session (loopback-gated).
+  Read endpoints: `GET /state` (includes the live exchange ladder, fill and optional cross-rate
+  analysis under `currencyExchange`), `/entities`, `/landmarks`, `/api/icons`, `/api/grind`.
+  `POST /api/grind` with `{"action":"reset"}` clears the current grind session (loopback-gated).
   `POST /api/ritual/advice` is a loopback-gated pure Ritual advisor calculation from the live shop
   snapshot plus manual page inputs; it performs no game action and rejects stale page keys.
 

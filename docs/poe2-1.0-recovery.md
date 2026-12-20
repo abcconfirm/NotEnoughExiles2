@@ -237,6 +237,38 @@ The live core probe in Shoreline Hideout passed all six core checks; the optiona
 identified 17 backpack items, verified visible slot references and read stack counts, including a
 36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
 
+### Currency exchange cross-rate helper (experimental; pending manual check)
+
+The existing exchange reader evidence is in the tables above: Steam 27464856 exposed offered
+stock at `+0x490` with five priced rows and an empty wanted vector at `+0x478`; Steam 27491293
+showed offered rows and one wanted row (1:5000, count 11). The reader currently identifies the
+panel structurally and exposes `HaveQty` from child 8, but there is no repo-validated offset for
+the pair's currency names. The new helper therefore keeps that reader unchanged in the default
+mode and, only when the experimental toggle is enabled, performs a bounded text walk of the
+already-resolved panel subtree using validated `UiElement` fields. It accepts a pair only when
+exactly two PriceBook `Currency` names resolve from that text; direction is inferred by matching
+the nearer side of the displayed best rate to the Exalted-pivot cross-rate. Missing or stale
+reference data yields no reference, spread or gain.
+
+Settings are off by default (`CurrencyExchangeSettings.ArbitrageEnabled = false`, default
+`MinSpreadPct = 4`) and reuse the shared `GroundItemSettings.League` PriceBook. Reference prices
+are read through the shared PriceBook; a fetch older than two refresh intervals (60 minutes by
+default) is stale. Wanted-side rows are normalized for comparison only and are never used by
+the offered fill simulation or overlay row annotation. The pure logic and synthetic fixtures
+live in `src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` and
+`tests/MarketAndAtlas/ExchangeArbitrageTests.cs`
+(depth, insufficient stock, reverse/one-row/empty markets, inverted/missing/stale reference,
+threshold filtering, gain rounding/formatting, and a temp-file PriceBook league fixture).
+Only offline compilation was performed for this change; no live game, probe, API, UI or test
+execution was performed.
+
+Pending manual checks: open the exchange on a known pair and compare the dashboard pair labels,
+reference rate, spread and gain with the in-game Market Ratio and poe.ninja prices; confirm the
+panel subtitle/name text format in the supported client language(s); verify that wanted rows
+stay reverse-only; confirm whether `Exalted Orb`/`Divine Orb`/`Chaos Orb` are present in the
+shared cache for the active league; and validate overlay ▲ annotations after enabling the
+helper. Also verify fee/gold assumptions (not modeled) against the live exchange UI.
+
 ## Community fork comparison
 
 The inspected download points to `chickyd3v/POE2Radar`. Its main-chain layout precedes 1.0,

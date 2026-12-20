@@ -8,6 +8,7 @@ using POE2Radar.Overlay.Config;
 using Entry = POE2Radar.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+MarketAndAtlas.ExchangeArbitrageTests.Run();
 static void Check(bool pass, string message)
 {
     if (!pass) throw new InvalidOperationException(message);

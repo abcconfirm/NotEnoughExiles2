@@ -966,13 +966,19 @@ public sealed class OverlayRenderer : IDisposable
         for (var i = 0; i < rowsShown; i++)
         {
             var r = sell[i];
-            var rowCol = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
+            var rowCol = r.Favorable ? ColExchangeRec : i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
             // bar ∝ this tier's marginal volume; best=green, deepest=amber, else bronze.
             var bw = Math.Max(2f, (float)r.Stock / maxStock * barMaxW);
             _bStyle.Color = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColExchangeBar;
             rt.FillRectangle(new Vortice.RawRectF(barX, cy + 2f, barX + bw, cy + rowH - 2f), _bStyle);
+            // Minimal favorable-row annotation (cross-rate helper toggle); reverse rows never reach here.
+            if (r.Favorable)
+            {
+                _bStyle.Color = ColExchangeRec;
+                rt.DrawText("▲", _tf!, new Rect(lx, cy, lx + 12f, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            }
             _bStyle.Color = rowCol;
-            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx, cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx + (r.Favorable ? 12f : 0f), cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
             rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, rx, cy + rowH), _bStyle, DrawTextOptions.Clip);
             cy += rowH;
         }

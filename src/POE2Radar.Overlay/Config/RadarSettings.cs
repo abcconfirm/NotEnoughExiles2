@@ -505,6 +505,9 @@ public sealed class CurrencyExchangeSettings
     public bool Enabled { get; set; } = true;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+    // Experimental cross-rate/arbitrage helper: off until validated live. Uses the shared PriceBook league.
+    public bool ArbitrageEnabled { get; set; } = false;
+    public double MinSpreadPct { get; set; } = 4.0; // favorable when fill spread >= this % (3-5 default range)
 }
 
 /// <summary>
