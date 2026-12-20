@@ -211,6 +211,9 @@ public sealed class RadarSettings
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
 
+    // ── Waystone / Precursor Tablet analyzer (experimental; off until validated in a live client). ──
+    public WaystoneAnalyzerSettings WaystoneAnalyzer { get; set; } = new();
+
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public MonolithSettings Monoliths { get; set; } = new();
     public ItemHighlightSettings ItemHighlight { get; set; } = ItemHighlightSettings.CreateDefault();
@@ -265,6 +268,8 @@ public sealed class RadarSettings
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
             loaded.ItemHighlight.Sanitize();
+            loaded.WaystoneAnalyzer ??= new WaystoneAnalyzerSettings();
+            loaded.WaystoneAnalyzer.Sanitize();
             loaded.RareScoring ??= new RareScoringSettings();
             loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
@@ -668,6 +673,74 @@ public sealed class RareScoringSettings
     public double MinScore { get; set; } = 7;
     public bool UnidTopBases { get; set; } = true;
     public int UnidMinItemLevel { get; set; } = 82;
+}
+
+/// <summary>
+/// One user-editable Waystone / Precursor Tablet profile. Kind is <c>Any</c>, <c>Waystone</c> or
+/// <c>Tablet</c>; MinTier applies to Waystones, TabletTypes/MinUses to Tablets. Required/Avoided clauses
+/// use the existing mod-builder syntax: comma/OR between clauses, <c>+</c>/AND inside a clause, optional
+/// <c>&gt;=N</c>/<c>&lt;=N</c> thresholds. Avoided clauses are NOT (any match rejects).
+/// </summary>
+public sealed class WaystoneProfile
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Badge { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public string Color { get; set; } = "#FFD926";
+    public string Kind { get; set; } = "Any";
+    public int MinTier { get; set; }
+    public List<string> TabletTypes { get; set; } = new();
+    public int MinUses { get; set; }
+    public List<string> RequiredModClauses { get; set; } = new();
+    public List<string> AvoidedModClauses { get; set; } = new();
+}
+
+/// <summary>Experimental Waystone/Precursor Tablet card, profiles and stash/vendor highlight settings.</summary>
+public sealed class WaystoneAnalyzerSettings
+{
+    private static readonly System.Text.RegularExpressions.Regex HexColor =
+        new("^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public bool Enabled { get; set; } // off by default: base-name classification awaits live metadata validation
+    public bool HighlightNpc { get; set; } = true;
+    public bool HighlightStash { get; set; } = true;
+    public List<WaystoneProfile> Profiles { get; set; } = new();
+
+    public void Sanitize()
+    {
+        Profiles ??= new List<WaystoneProfile>();
+        if (Profiles.Count > 32) Profiles = Profiles.Take(32).ToList();
+        for (var i = 0; i < Profiles.Count; i++)
+        {
+            var p = Profiles[i] ?? new WaystoneProfile();
+            Profiles[i] = p;
+            p.Id = string.IsNullOrWhiteSpace(p.Id) ? $"waystone-{i + 1}" : p.Id.Trim();
+            if (p.Id.Length > 32) p.Id = p.Id[..32];
+            p.Name = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
+            if (p.Name.Length > 48) p.Name = p.Name[..48];
+            p.Badge = string.IsNullOrWhiteSpace(p.Badge) ? p.Name[..Math.Min(8, p.Name.Length)] : p.Badge.Trim();
+            if (p.Badge.Length > 12) p.Badge = p.Badge[..12];
+            p.Color = p.Color != null && HexColor.IsMatch(p.Color) ? p.Color.ToUpperInvariant() : "#FFD926";
+            p.Kind = p.Kind?.Trim().ToLowerInvariant() switch
+            {
+                "waystone" => "Waystone",
+                "tablet" => "Tablet",
+                _ => "Any",
+            };
+            p.MinTier = Math.Clamp(p.MinTier, 0, 16);
+            p.MinUses = Math.Clamp(p.MinUses, 0, 999);
+            p.TabletTypes = SanitizeTerms(p.TabletTypes, 12, 32);
+            p.RequiredModClauses = SanitizeTerms(p.RequiredModClauses, 12, 96);
+            p.AvoidedModClauses = SanitizeTerms(p.AvoidedModClauses, 12, 96);
+        }
+    }
+
+    private static List<string> SanitizeTerms(List<string>? terms, int maxCount, int maxLen) =>
+        terms is null ? new List<string>() : terms
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => { var s = t.Trim(); return s.Length > maxLen ? s[..maxLen] : s; })
+            .Take(maxCount).ToList();
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),

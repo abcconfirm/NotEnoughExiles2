@@ -169,6 +169,9 @@ if (HasFlag(args, "--mouseover"))
 if (HasFlag(args, "--itemhover"))
     return RunItemHover(process, reader, TryGetIntArg(args, "--secs") ?? 25);
 
+if (HasFlag(args, "--waystone-probe"))
+    return RunWaystoneProbe(process, reader, TryGetIntArg(args, "--secs") ?? 10);
+
 if (HasFlag(args, "--exchange-orders"))
     return RunExchangeOrders(process, reader,
         (float)(TryGetIntArg(args, "--lo-milli") ?? 2600) / 1000f, (float)(TryGetIntArg(args, "--hi-milli") ?? 3050) / 1000f,
@@ -477,6 +480,7 @@ Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/
 Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
 Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
 Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers; optionally sample distant markers for up to 8 seconds");
+Console.WriteLine("  --waystone-probe [--secs N]  read the hovered waystone/tablet (metadata, name, kind/tier/uses, ilvl, raw mods, translations, flags)");
 Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
 Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
 Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
@@ -4819,6 +4823,48 @@ static int RunLootResolve(ProcessHandle process, MemoryReader reader)
     }
     Console.WriteLine($"\n{labels} text element(s) in scope — these are the ONLY things the price matcher sees.");
     return 0;
+}
+
+// ── Waystone / Precursor Tablet probe: --waystone-probe [--secs N] ───────────────────────────────
+// Reuses the validated hover slot + InspectItem path. Prints hovered metadata, names, kind/tier/uses,
+// ilvl, raw affixes, translations and the documented flag table. Validation only; sends no input.
+static int RunWaystoneProbe(ProcessHandle process, MemoryReader reader, int secs)
+{
+    var (_, state, _, _) = ResolveChain(process, reader);
+    if (state == 0) { Console.Error.WriteLine("Could not resolve chain (in game?)."); return 1; }
+    var live = new Poe2Live(reader, 0);
+    nint hwnd = 0;
+    try { using var game = System.Diagnostics.Process.GetProcessById(process.ProcessId); hwnd = game.MainWindowHandle; } catch { }
+    if (hwnd == 0) hwnd = Win.GetForegroundWindow();
+    if (hwnd == 0 || !Win.GetClientRect(hwnd, out var rc) || rc.right <= 0 || rc.bottom <= 0)
+    { Console.Error.WriteLine("Could not resolve the game window rect."); return 1; }
+    float width = rc.right, height = rc.bottom;
+    var until = Environment.TickCount64 + Math.Max(1, secs) * 1000;
+    while (Environment.TickCount64 < until)
+    {
+        if (Win.GetCursorPos(out var pt) && Win.ScreenToClient(hwnd, ref pt) &&
+            live.ReadHoveredItem(state, width, height, pt.X, pt.Y) is { } h)
+        {
+            var inspection = live.InspectItem(h.Item, h.Identified);
+            var mods = inspection?.Affixes.Select(a => new WaystoneInputMod(a.Kind.ToString(), a.Id, a.Values.ToArray())).ToArray();
+            var analysis = WaystoneTabletAnalyzer.Analyze(inspection?.Metadata, h.Name, h.Identified, inspection?.ItemLevel, mods);
+            Console.WriteLine($"metadata: {inspection?.Metadata ?? "(unreadable)"}");
+            Console.WriteLine($"name: raw=\"{(h.Name ?? "")}\" english=\"{analysis.BaseName}\"");
+            Console.WriteLine($"kind: {analysis.Kind}  tier={analysis.Tier?.ToString() ?? "unknown"}  areaLevel={analysis.AreaLevel?.ToString() ?? "unknown"}  tabletType={analysis.TabletType ?? "unknown"}  uses={analysis.Uses?.ToString() ?? "unknown"}  ilvl={analysis.ItemLevel?.ToString() ?? "unknown"}  identified={analysis.Identified}");
+            Console.WriteLine($"flags: danger=[{string.Join(", ", analysis.DangerFlags)}] reward=[{string.Join(", ", analysis.RewardFlags)}] score={analysis.Score} hint={analysis.KeepHint}");
+            Console.WriteLine($"search: {analysis.SearchText}");
+            foreach (var mod in analysis.Mods)
+            {
+                Console.WriteLine($"  {mod.Kind} {mod.RawText}");
+                foreach (var line in mod.Lines) Console.WriteLine($"    -> {line}");
+                Console.WriteLine($"    flags: {(mod.Flags.Count > 0 ? string.Join(", ", mod.Flags) : "(unknown)")}  fallback={mod.IsFallback}  unknown={mod.IsUnknown}");
+            }
+            return 0;
+        }
+        Thread.Sleep(150);
+    }
+    Console.Error.WriteLine("No hovered item found during --waystone-probe window.");
+    return 1;
 }
 
 // ── Hovered ITEM discovery: --itemhover [--secs N]. The feature bridge for a hover-price tooltip that works
