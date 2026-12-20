@@ -188,6 +188,19 @@ Check(AutoRadarMatcher.IsRitualAltarMetadata("Metadata/MiscellaneousObjects/Leag
       !AutoRadarMatcher.IsRitualAltarMetadata("Metadata/Monsters/LeagueRitual/RitualRuneMonster") &&
       !AutoRadarMatcher.IsRitualAltarMetadata("Metadata/MiscellaneousObjects/StashSkins/RitualStashAdditive"),
     "Ritual altar metadata excludes lights, monsters and stash skins");
+var rune = new Poe2Live.EntityDot(822, 0, new(731.5f, 483.5f), default, Poe2Live.EntityCategory.Other,
+    "Metadata/Terrain/Leagues/Ritual/RitualRuneObject", 0, 0, false, 0, Poe2Live.Rarity.NonMonster, false);
+var interaction = rune with { Id = 821, Metadata = "Metadata/Terrain/Leagues/Ritual/RitualRuneInteractable", Poi = true };
+var otherRune = rune with { Id = 833, Grid = new(541.5f, 1131.5f) };
+var clearedLocations = new HashSet<System.Numerics.Vector2>();
+Check(AutoRadarMatcher.CompletedRitualIds([rune, interaction], clearedLocations).Count == 0,
+    "An unfinished ritual remains available");
+Check(AutoRadarMatcher.CompletedRitualIds([rune, interaction with { IconComplete = true }, otherRune,
+    rune with { Id = 946, Metadata = "Metadata/Terrain/Leagues/Ritual/BloodPool" }], clearedLocations).SetEquals([821u, 822u]),
+    "Completed interactable retires both altar IDs and leaves other locations and effects alone");
+Check(AutoRadarMatcher.CompletedRitualIds([rune, otherRune], clearedLocations).SetEquals([822u]) &&
+      AutoRadarMatcher.CompletedRitualIds([rune], new()).Count == 0,
+    "Ritual stays cleared after the interactable unloads, only in its own instance");
 var ritualA = new NavTarget("e:10", "Ritual Altar", new(20, 0), "Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneObject", true);
 var ritualB = new NavTarget("e:11", "Ritual Altar", new(0, 20), "Metadata/MiscellaneousObjects/LeagueRitual/RitualRuneObject", true);
 var ritualBoss = new NavTarget("e:12", "Map Boss", new(1, 0), "Metadata/Monsters/TestBoss", true, IsUniqueBoss: true);

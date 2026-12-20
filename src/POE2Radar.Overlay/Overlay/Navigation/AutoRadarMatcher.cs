@@ -37,6 +37,20 @@ public static class AutoRadarMatcher
     public static bool IsRitualAltar(NavTarget target) =>
         target.IsEntity && IsRitualAltarMetadata(target.MatchKey);
 
+    // The interactable reports completion, but its co-located RuneObject stays active even after
+    // the interactable unloads. Remember the altar location for this area instance.
+    public static HashSet<uint> CompletedRitualIds(List<Poe2Live.EntityDot> entities, HashSet<NumVec2> cleared)
+    {
+        foreach (var e in entities)
+            if (e.IconComplete && IsRitualAltarMetadata(e.Metadata)) cleared.Add(e.Grid);
+
+        var ids = new HashSet<uint>();
+        if (cleared.Count > 0)
+            foreach (var e in entities)
+                if (cleared.Contains(e.Grid) && IsRitualAltarMetadata(e.Metadata)) ids.Add(e.Id);
+        return ids;
+    }
+
     /// <summary>Targets routed by Ritual Grind: ritual altars and map bosses (entities or boss-room tiles).</summary>
     public static bool IsRitualGrindTarget(NavTarget target) =>
         IsRitualAltar(target) || Classify(target) == TargetCategory.Boss;

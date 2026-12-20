@@ -307,10 +307,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<uint> _zoneOrder = new();                      // insertion order, for LRU eviction
     private uint _selectionAreaHash;
     private const int MaxRememberedZones = 64;
-    // Ritual Grind: altars reached by the player count as cleared (the game leaves their MinimapIcon
-    // CompletedState at 0), keyed by area hash so a town round-trip keeps them retired. World thread only.
-    private readonly Dictionary<uint, HashSet<uint>> _ritualClearedByArea = new();
-    private const float RitualClearRadiusGrid = 6f;
+    private readonly Dictionary<uint, HashSet<NumVec2>> _ritualClearedByArea = new();
 
     // ── Collapsible "POE2Radar" navigation menu widget state (drawn always-on; persisted corner). ──
     private bool _navMenuExpanded;                                       // dropdown open? (default collapsed)
@@ -2467,23 +2464,16 @@ public sealed class RadarApp : IDisposable
         var completed = new List<NavTarget>();
         var clean = _settings.CleanObjectiveMarkers;
 
-        // Ritual Grind: reaching an altar marks it cleared for this area instance — the game never flips
-        // its MinimapIcon CompletedState, so proximity is the draw-only signal that advances the route.
         HashSet<uint>? cleared = null;
-        if (settings.RitualGrind && areaHash != 0)
+        if (settings.RitualGrind)
         {
-            if (!_ritualClearedByArea.TryGetValue(areaHash, out cleared))
+            if (!_ritualClearedByArea.TryGetValue(areaHash, out var locations))
             {
                 if (_ritualClearedByArea.Count >= MaxRememberedZones) _ritualClearedByArea.Clear();
-                cleared = new HashSet<uint>();
-                _ritualClearedByArea[areaHash] = cleared;
+                locations = new();
+                if (areaHash != 0) _ritualClearedByArea[areaHash] = locations;
             }
-            var reachSq = RitualClearRadiusGrid * RitualClearRadiusGrid;
-            foreach (var e in _entities)
-            {
-                if (cleared.Contains(e.Id) || !AutoRadarMatcher.IsRitualAltarMetadata(e.Metadata)) continue;
-                if (NumVec2.DistanceSquared(e.Grid, player) <= reachSq) cleared.Add(e.Id);
-            }
+            cleared = AutoRadarMatcher.CompletedRitualIds(_entities, locations);
             if (cleared.Count > 0)
                 candidates = candidates.Where(t => !(t.IsEntity && AutoRadarMatcher.IsRitualAltarMetadata(t.MatchKey) &&
                     t.Id.StartsWith("e:", StringComparison.Ordinal) && uint.TryParse(t.Id.AsSpan(2), out var id) &&
@@ -2492,7 +2482,7 @@ public sealed class RadarApp : IDisposable
 
         foreach (var e in _entities)
         {
-            var clearedRitual = cleared != null && cleared.Contains(e.Id) && AutoRadarMatcher.IsRitualAltarMetadata(e.Metadata);
+            var clearedRitual = cleared?.Contains(e.Id) == true;
             if (!AutoRadarMatcher.IsCompleted(e) && !clearedRitual) continue;
             completedIds.Add(e.Id);
             if (!clean || clearedRitual) continue;
@@ -2532,7 +2522,7 @@ public sealed class RadarApp : IDisposable
         foreach (var target in _navTargets)
             if (target.IsEntity && (target.IsCommunity || promoted.Contains(target.Id) || AutoRadarMatcher.ShouldAutoSelect(target, settings)) &&
                 uint.TryParse(target.Id.AsSpan(2), out var id)) labels[id] = target.Name;
-        var suppressed = new HashSet<uint>();
+        var suppressed = cleared ?? new HashSet<uint>();
         foreach (var alias in _campaignNav.Aliases.Keys)
             if (alias.StartsWith("e:", StringComparison.Ordinal) && uint.TryParse(alias.AsSpan(2), out var id)) suppressed.Add(id);
         return labels.Count > 0 || suppressed.Count > 0 ? new CampaignMapMarkers(labels, suppressed) : null;
