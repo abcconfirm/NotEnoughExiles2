@@ -17,11 +17,14 @@ game's map.
 - **Panel-aware map visibility** — hides the radar map layers (terrain, dots, landmarks, paths,
   monoliths, player blip) while the Tab map sits over an open Ritual rewards / War Spoils / War
   Provisions window, Runeforge, Currency Exchange, or side item panel (inventory, stash, vendor,
-  including both sides). Non-map overlays (reward price labels, hover cards, stash/vendor
-  highlights, Exchange depth card, atlas) are preserved. Side panels use conservative hiding by
-  default; the experimental `ExperimentalFollowPanelMapShift` setting (default off) instead keeps
-  the map visible using the live `MapUi.Shift` unchanged when the game reflects the panel shift —
-  no extra panel offset is added. See **Panel-aware map overlay** below.
+  including both sides). Blocking shops/panels also hide the closed-Tab world navigation paths so
+  route lines do not draw over them; closing restores normal paths. Non-map overlays (reward price
+  labels/chips, hover cards, stash/vendor highlights, Exchange depth card, advisor overlays,
+  atlas) are preserved. Side panels use conservative hiding by default; the experimental
+  `ExperimentalFollowPanelMapShift` setting (default off) instead keeps the open Tab map visible
+  using the live `MapUi.Shift` unchanged when the game reflects the panel shift (and only when a
+  valid live map transform exists) — no extra panel offset is added. See **Panel-aware map
+  overlay** below.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
   **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
@@ -140,33 +143,40 @@ game's map.
 The Tab map overlay follows the game's panels without new offsets, guessed pixel shifts or
 additional reads beyond the existing UI visibility/panel signals. `MapPanelPolicy` combines the
 live map visibility/Tab state with cached panel signals; the renderer suppresses only the map
-bundle (`MapOverlayMode.Hidden`), leaving non-map overlays and the Atlas branch intact.
+bundle/world-path layer (`MapOverlayMode.Hidden`), leaving non-map overlays and the Atlas branch
+intact. With Tab closed, world navigation paths are normal when no blocking panel is open and
+hidden while a blocking panel is open.
 
-| Panel | Signal reused | Default Tab map behavior | Experimental follow |
+| Panel | Signal reused | Default behavior (Tab open / closed) | Experimental follow |
 | --- | --- | --- | --- |
-| Ritual rewards / War Spoils / War Provisions | Existing visible-tree signature text scan (`ReadRitualRewards` signatures), cached signature anchors | Map layers hidden | Never followed (fullscreen rewarded panel) |
-| Runeforge (`Runeshape Combinations`) | Existing `Poe2Runeforge.PanelOpen` probe | Map layers hidden | Never followed |
-| Currency Exchange | Existing structural `Poe2CurrencyExchange` panel resolve, cached panel element | Map layers hidden | Never followed |
-| Inventory / Stash / Vendor (either or both sides) | Existing `ScanOpenItemPanels` / `UiItemPanelClassifier` classification, cached slot elements | Map layers hidden (fallback) | `ExperimentalFollowPanelMapShift` (default off) draws using the game's live `MapUi.Shift` unchanged; missing map transform still falls back to hiding |
-| Atlas | Existing `AtlasOpen`/World panel state | Radar map suppressed; Atlas overlay unchanged | n/a |
+| Ritual rewards / War Spoils / War Provisions | Existing visible-tree signature text scan (`ReadRitualRewards` signatures), cached signature anchors | Map layers hidden / world paths hidden | Never followed (fullscreen rewarded panel) |
+| Runeforge (`Runeshape Combinations`) | Existing `Poe2Runeforge.PanelOpen` probe with cached live-validated panel element; discovery walk throttled | Map layers hidden / world paths hidden | Never followed |
+| Currency Exchange | Existing structural `Poe2CurrencyExchange` panel resolve, cached panel element and same-tick observation reuse | Map layers hidden / world paths hidden | Never followed |
+| Inventory / Stash / Vendor (either or both sides) | Existing `ScanOpenItemPanels` / `UiItemPanelClassifier` classification, cached slot elements | Map layers hidden / world paths hidden (fallback) | `ExperimentalFollowPanelMapShift` (default off) draws the open Tab map using the game's live `MapUi.Shift` unchanged only with a valid map transform; missing transform or closed Tab still hides |
+| Atlas | Existing `AtlasOpen`/World panel state | Radar map/paths suppressed; Atlas overlay unchanged | n/a |
 
 Assumptions and behavior:
-- Panel anchors are validated for live UI hierarchy visibility every world tick (existing
-  `UiElement` flags/parent chain), so closing a panel, switching panels, changing areas or
-  toggling Tab restores the right layer immediately at the next tick/frame.
-- The background panel scan is throttled and single-flight, reusing the existing item-panel
-  background reader; no per-frame full UI tree walk is added.
+- Panel anchors and cached Runeforge/Exchange panel elements are validated for live UI hierarchy
+  visibility every world tick (existing `UiElement` flags/parent chain), so closing a panel,
+  switching panels, changing areas or toggling Tab restores the right layer immediately at the
+  next tick/frame. Heavy discovery (Runeforge fingerprint walk, Exchange/item-panel probes) is
+  throttled and single-flight; same-tick Runeforge/Exchange reads are reused when safe.
+- Panel map signals keep working with every optional item/pricing feature off; the lightweight
+  label gate only skips the heavier item-slot scan for unrelated UI. No shared reader state is
+  accessed across threads.
 - `MapUi.Shift` remains the only alignment source (`MapPanelPolicy.MapCenter`), so any shift the
-  game already reflects is never double-applied. The experimental setting defaults off until
-  manual testing confirms the game updates `MapUi.Shift` for side-panel layout changes.
+  game already reflects is never double-applied. The experimental setting defaults off and fails
+  closed when the live map transform is absent until manual testing confirms the game updates
+  `MapUi.Shift` for side-panel layout changes.
 - Unsupported / limits: panels with no readable item slot (for example an empty backpack/stash
   tab) may not be classified by the existing item-slot classifier; other game windows not listed
   above (login, settings, non-item fullscreen dialogs) are not detected. Covered paths are
   synthetic fixture-tested only; live game testing and the experimental follow path remain manual
   validation items.
-- Offline regression fixtures: `tests/MarketAndAtlas/PanelMapRegression.cs` (normal Tab,
-  Ritual+Tab, inventory shift/fallback, other side/fullscreen panels, close/restoration, Tab/area
-  transitions and conflicting signals).
+- Offline regression fixtures: `tests/MarketAndAtlas/PanelMapRegression.cs` (normal Tab/closed
+  Tab, all blocking panels with Tab open/closed, close restoration, missing/invalid transform,
+  experimental follow defaults, other side/fullscreen panels, Atlas priority, repeated panel
+  transitions and feature-off detection).
 
 ## Download (no build required)
 
