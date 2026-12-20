@@ -49,6 +49,36 @@ public sealed class Poe2CurrencyExchange
         return new Book(offered, wanted, true, ReadHaveQty(panel), panel);
     }
 
+    /// <summary>Bounded text dump from the resolved panel subtree using validated UiElement fields.
+    /// Used only by the experimental cross-rate pair detector; empty when the panel isn't resolved.</summary>
+    public List<string> ReadPanelTexts(nint panel, int maxNodes = 256)
+    {
+        var texts = new List<string>();
+        if (panel == 0) return texts;
+        var queue = new Queue<nint>();
+        queue.Enqueue(panel);
+        var seen = new HashSet<nint>();
+        var limit = Math.Clamp(maxNodes, 1, 1024);
+        while (queue.Count > 0 && seen.Count < limit)
+        {
+            var el = queue.Dequeue();
+            if (el == 0 || !seen.Add(el)) continue;
+            if (Ptr(el + Poe2.UiElement.Self) != el) continue;
+            if (Visible(el))
+            {
+                var text = ReadStdWString(el + Poe2.UiElement.Text);
+                if (!string.IsNullOrWhiteSpace(text)) texts.Add(text);
+            }
+            if (!Children(el, out var first, out var n)) continue;
+            for (long i = 0; i < n; i++)
+            {
+                var child = Ptr(first + (nint)(i * 8));
+                if (child != 0 && !seen.Contains(child)) queue.Enqueue(child);
+            }
+        }
+        return texts;
+    }
+
     /// <summary>The "I Have" quantity = the integer text of the panel's <see cref="Poe2Offsets.CurrencyExchange.HaveQtyChildIndex"/>
     /// direct child (the count input). 0 when blank / not readable.</summary>
     private int ReadHaveQty(nint panel)

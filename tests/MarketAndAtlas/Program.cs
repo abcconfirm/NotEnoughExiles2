@@ -8,6 +8,7 @@ using POE2Radar.Overlay.Config;
 using Entry = POE2Radar.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+MarketAndAtlas.ExchangeArbitrageTests.Run();
 static void Check(bool pass, string message)
 {
     if (!pass) throw new InvalidOperationException(message);
@@ -446,5 +447,12 @@ var strongBoots = RareItemScorer.Score(dexBootBase,
 var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])], rareSettings);
 Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
+PriceBookRegression.Run();
+MapGrindTests.Run(Check);
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
+RitualAdvisorTests.Run();
+PanelMapRegression.Run();
+BossRoomRoutingChecks.Run();
+
+WaystoneTabletFixtures.Run(Check);
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");

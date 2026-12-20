@@ -85,6 +85,18 @@ internal static class DashboardHtml
   /* ── zone leveling notes ── */
   .znotes{margin-top:12px; padding:11px 13px; border:1px solid var(--line-soft); border-left:2px solid var(--deep); border-radius:6px; background:var(--panel); white-space:pre-wrap; font-size:11px; line-height:1.5; color:var(--ink-dim); max-height:240px; overflow:auto}
   .znotes .zt{font-family:inherit; font-size:11px; letter-spacing:.1em; color:var(--bright); margin-bottom:6px; white-space:normal}
+  .grindctl{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px}
+  .grindctl .chip{padding:5px 9px; font-size:11px}
+  .grindsum .kv{font-size:11px; padding:3px 0}
+  .grindsum .kv span:last-child{text-align:right}
+  .grindlist{margin-top:8px; padding:8px 9px; font-size:11px; max-height:220px}
+  .grindrow{padding:5px 0; border-bottom:1px solid var(--line-soft)}
+  .grindrow:last-child{border-bottom:0; padding-bottom:0}
+  .grindrow .gn{display:flex; justify-content:space-between; gap:6px; color:var(--ink)}
+  .grindrow .gm{color:var(--ink-faint); font-size:10px; margin-top:1px}
+  .grindrow .gd{display:flex; justify-content:space-between; gap:8px; font-size:10px; color:var(--ink-dim); margin-top:2px}
+  .grindempty{color:var(--ink-faint); font-style:italic; font-size:11px}
+  .grindnote{font-size:10px; margin-top:8px; color:var(--ink-faint)}
 
   /* ── atlas tab ── */
   .arow{display:grid; grid-template-columns:minmax(200px,2fr) minmax(120px,1.4fr) 120px; gap:10px; align-items:center;
@@ -431,6 +443,18 @@ internal static class DashboardHtml
         <div id="monoList" class="znotes" style="display:block"></div>
       </div>
 
+      <div id="grindCard">
+        <div class="sect">Map grind</div>
+        <div class="grindctl">
+          <label class="sw" title="Track map runs (experimental, off by default)"><input type="checkbox" id="grindToggle" aria-label="Map grind tracker"><span class="track"></span><span class="knob"></span></label>
+          <button class="chip" id="grindReset" type="button">New session</button>
+        </div>
+        <div id="grindSummary" class="grindsum"></div>
+        <div id="grindMaps" class="znotes grindlist" hidden></div>
+        <div id="grindTop" class="znotes grindlist" hidden></div>
+        <div class="grindnote">Counts loot seen on the ground in real maps &mdash; not stash delta or sold items. Excludes towns, hideouts and campaign. Off by default until live-validated.</div>
+      </div>
+
       <div style="height:24px"></div>
     </aside>
 
@@ -594,7 +618,39 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-ce="enabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Max rows<small>ladder rows to show per side</small></div>
               <input class="numin" type="number" step="1" min="1" max="64" data-ce="maxRows"></div>
-            <div class="row"><div class="rl hint-row">The exchange guide shows I Want per I Have, available stock and an estimated fill for whole lots.</div></div>
+            <div class="row"><div class="rl">Cross-rate helper (experimental)<small>compare offered rows and the whole-lot fill with the shared-league PriceBook cross-rate; off until validated live</small></div>
+              <label class="sw"><input type="checkbox" data-ce="arbitrageEnabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Minimum favorable spread %<small>flag/annotate at or above this edge (default 4; 3&ndash;5 is the initial range)</small></div>
+              <input class="numin" type="number" step="0.5" min="0" max="100" data-ce="minSpreadPct"></div>
+            <div class="row"><div class="rl">Shared pricing league<small>same PriceBook league as Item Value; blank = auto-detect from the game league</small></div>
+              <input class="numin" type="text" id="ceLeague" placeholder="auto-detect" style="width:180px"></div>
+            <div class="row"><div class="rl hint-row">The exchange guide shows I Want per I Have, available stock and an estimated fill for whole lots. Reference, spread and gain are indicative only &mdash; they exclude market fees and gold costs.</div></div>
+          </div>
+          <div class="card" data-page="exchange" hidden>
+            <h3>Exchange Cross-Rate Helper <span class="tag">&middot; indicative only</span></h3>
+            <div id="ceLive"><div class="hint-row">Open the Currency Exchange to inspect the live pair.</div></div>
+          </div>
+          <div class="card" data-page="ritual" hidden>
+            <h3>Ritual Reward Advisor <span class="tag">&middot; experimental &middot; read-only</span></h3>
+            <div class="row"><div class="rl">Enabled<small>plan Take / Defer / Pass from the open tribute shop and market prices; off by default until live-validated</small></div>
+              <label class="sw"><input type="checkbox" data-ra="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Reserve for future deferrals<small>tribute held back unless final page / no defer risk</small></div>
+              <input class="numin" type="number" step="50" min="0" data-ra="reserveTribute"></div>
+            <div class="row"><div class="rl">Good value per tribute (Ex)<small>minimum Exalted per tribute to Take; also the reroll benchmark</small></div>
+              <input class="numin" type="number" step="0.001" min="0" data-ra="minValuePerTributeEx"></div>
+            <div class="row"><div class="rl">Valuable defer minimum (Ex)<small>defer unaffordable or reserve-breaking rewards at or above this value</small></div>
+              <input class="numin" type="number" step="1" min="0" data-ra="valuableMinEx"></div>
+            <div class="row"><div class="rl hint-row">Live reward names, stacks and market values come from the open shop grid and PriceBook. Tribute balance, per-reward tribute/defer costs, reroll cost, rerolls remaining and final page are not read from memory yet &mdash; enter them manually. Manual inputs are cleared whenever the shop page changes. The advisor is read-only; perform actions in game.</div></div>
+            <div id="ritualStatus" class="hint-row" style="margin:6px 0"></div>
+            <div id="ritualManual" hidden>
+              <div class="row"><div class="rl">Tribute balance</div><input class="numin" type="number" step="1" min="0" id="ritualBalance"></div>
+              <div class="row"><div class="rl">Reroll cost (tribute)<small>leave blank if unknown</small></div><input class="numin" type="number" step="1" min="0" id="ritualRerollCost"></div>
+              <div class="row"><div class="rl">Rerolls remaining<small>leave blank if unknown</small></div><input class="numin" type="number" step="1" min="0" id="ritualRerolls"></div>
+              <div class="row"><div class="rl">Final page / no defer risk<small>ignore the reserve and disable deferral</small></div>
+                <label class="sw"><input type="checkbox" id="ritualFinalPage"><span class="track"></span><span class="knob"></span></label></div>
+              <div id="ritualRewards"></div>
+            </div>
+            <div id="ritualPlan" style="margin-top:10px"></div>
           </div>
           </div>
           <div class="card" id="ruleCard" style="grid-column:1/-1">
@@ -816,7 +872,7 @@ internal static class DashboardHtml
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
           <div class="card" style="grid-column:1/-1">
             <h3>General Pricing <span class="tag">&middot; poe.ninja</span></h3>
-            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
+            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league, cached for 2 hours and refreshed in the background.</div></div>
             <div class="row"><div class="rl">Price league<small>leave blank to auto-detect your league (HC/SC/Standard) from the game</small></div>
               <input class="numin" type="text" id="giLeague" data-gi="league" placeholder="auto-detect" style="width:200px"></div>
             <div class="row"><div class="rl">Low-listing warning<small>flag a price backed by fewer than N live listings with a &ldquo;?&rdquo; (possible mislisting). 0 = never flag</small></div>
@@ -889,7 +945,19 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="1" min="0" data-hv="highlightMinEx"></div>
             <div class="row"><div class="rl hint-row">Hovering is explicit intent, so this ignores the ground category toggles &amp; value floors &mdash; any priced item shows. Stacks show the per-unit price and the stack total.</div></div>
           </div>
-
+          <div class="card" style="grid-column:1/-1" id="waystoneCard">
+            <h3>Waystone &amp; Precursor Tablet Analyzer <span class="tag">&middot; experimental</span></h3>
+            <div class="row"><div class="rl">Enabled<small>readable hover card beside the price chip, dashboard card and stash/vendor profile highlights. Experimental: identification uses the displayed base name; metadata awaits live validation.</small></div>
+              <label class="sw"><input type="checkbox" data-wa="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Highlight stash matches</div><label class="sw"><input type="checkbox" data-wa="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Highlight vendor matches</div><label class="sw"><input type="checkbox" data-wa="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
+            <div id="waHover" class="znotes" style="display:block;margin:10px 0 4px"></div>
+            <div class="row"><div class="rl"><b>Visible stash / vendor matches</b><small>Profiles run on the existing item-panel scan and draw through the existing highlight pipeline.</small></div><span class="hint-row" id="waMatchInfo">&mdash;</span></div>
+            <div id="waMatches"></div>
+            <div class="row"><div class="rl"><b>Profiles</b><small>Kind Any/Waystone/Tablet &middot; min tier for Waystones &middot; type and min uses for Tablets &middot; mod groups: comma = OR, + = AND, avoided = NOT. Unknown fields fail closed.</small></div></div>
+            <div id="waProfiles"></div>
+            <button type="button" class="addbtn" id="waAddProfile">+ Add analyzer profile</button>
+          </div>
 
 
 
@@ -904,7 +972,7 @@ internal static class DashboardHtml
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-let state=null, zone=null;
+let state=null, zone=null, grind=null, grindCfg=null;
 let activeTab='filters';
 let atlasData=null, atlasView='region', atlasSel=new Set(), atlasHl=null, atlasNav=null, atlasArrow=null, atlasHlSelOnly=false, atlasGroup='all';
 
@@ -1006,7 +1074,8 @@ function selectPage(id,title){
   }
   $('.view:not([hidden])').scrollTop=0;
   if(id==='settings'||id==='value'||economyCard||terms) loadSettings();
-  if(id==='value') pollPrices();
+  if(id==='value'||id==='exchange') pollPrices();
+  if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
   if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
@@ -1021,10 +1090,12 @@ async function tick(){
     state = await getJSON('/state');
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
+    try{ grind = await getJSON('/api/grind'); renderGrind(); }catch(e){}
     renderState();
-    if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
     if(activeTab==='expedition') pollExpedition(false);
     if(activeTab==='campaign'||activeTab==='ritual') pollAutoRadar();
+    if(activeTab==='ritual') renderRitual(state.ritualShop);
   }catch(e){ setConn(false); }
 }
 
@@ -1044,10 +1115,15 @@ async function loadSettings(){
     sv = s.stashValue || {};
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
+    ra = s.ritualAdvisor || {};
     ih = s.itemHighlight || null;
+    wa = s.waystoneAnalyzer || {enabled:false,highlightNpc:true,highlightStash:true,profiles:[]};
     rare = s.rareScoring || null;
+    grindCfg = s.grind || {};
+    if(activeTab==='value') loadModVocab().then(()=>renderWaystone());
     renderAutoRadar(s.autoRadar);
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
+    renderGrindCfg();
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
   }catch(e){}
 }
 
@@ -1158,6 +1234,148 @@ function wireHover(){
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ hover=hover||{}; hover[k]=v; saveHover(); } };
   });
 }
+/* ── Waystone / Precursor Tablet analyzer (nested object: POST the whole {waystoneAnalyzer}) ── */
+let wa = null, waLive = null;
+function saveWaystone(){ if(wa) saveSetting('waystoneAnalyzer', wa); }
+function waGroupsHtml(p, field, title){
+  const clauses = p[field] || [];
+  const groups = parseModGroups(clauses);
+  const chips = groups ? groups.map((g,gi)=>(gi?' <b>OR</b> ':'')+`<div class="modgroup" data-group="${gi}" title="Alternative group">${g.map((t,ti)=>`<span class="modterm" title="${esc(t)}">${esc(modLabel(t))}<button type="button" class="wa-remove" data-field="${field}" data-group="${gi}" data-term="${ti}" title="Remove">×</button></span>`).join(' <b>AND</b> ')}</div>`).join('') : '';
+  return `<div class="hint-row" style="margin-top:6px">${esc(title)}</div>
+    <div class="modgroups">${chips||'<span class="hint-row">none</span>'}</div>
+    <div class="modedit"><input class="matchin wa-pick" data-field="${field}" list="modVocab" placeholder="Search mod name, ID or enter a glob" autocomplete="off">
+      <button type="button" class="chip wa-and" data-field="${field}">Add AND</button><button type="button" class="chip wa-or" data-field="${field}">Add OR</button></div>
+    <input class="matchin wa-raw" data-field="${field}" value="${esc((clauses||[]).join(', '))}" placeholder="Raw clauses: comma = OR, + = AND, optional >=N / <=N">`;
+}
+function waModHtml(m){
+  const lines = (m.lines && m.lines.length && !m.isFallback) ? m.lines : [m.rawText];
+  const body = lines.flatMap(l=>String(l).split('\n')).filter(s=>s.trim()).map(l=>esc(l)).join('<br>');
+  return `<div class="wa-mod" style="font-size:12px;padding:3px 0;border-top:1px solid var(--line-soft)">
+    <span class="tag" style="color:var(--ink-faint)">${esc((m.kind||'?')[0])}</span> ${body}
+    <span style="color:var(--ink-faint)"> · raw ${esc(m.rawText)}</span>
+    ${m.flags && m.flags.length ? `<span style="color:var(--ink-faint)"> · ${esc(m.flags.join(', '))}</span>` : ''}
+  </div>`;
+}
+function waCardHtml(a, estimate, profileLabel){
+  if(!a) return '';
+  const isWay = a.kind === 'Waystone';
+  const title = isWay ? `Waystone · Tier ${a.tier ?? '?'} · ilvl ${a.itemLevel ?? '?'}`
+    : `Tablet · ${a.tabletType ?? 'unknown'} · ${a.uses ?? '?'} uses · ilvl ${a.itemLevel ?? '?'}`;
+  const detail = isWay ? `Area level: ${a.areaLevel ?? 'unknown'}` : `Type: ${a.tabletType ?? 'unknown'} · Uses: ${a.uses ?? 'unknown'}`;
+  const copy = a.searchText ? `<button type="button" class="chip wa-copy" data-copy="${esc(a.searchText)}">Copy stash search text</button>` : '';
+  const mods = (a.mods||[]).map(waModHtml).join('') || '<div class="hint-row">No mods read (unidentified or panel not inspected).</div>';
+  return `<div style="border:1px solid var(--line);border-radius:7px;padding:10px 12px;background:var(--panel2);margin:6px 0">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(title)}</b>${profileLabel?`<span class="chip on" style="cursor:default">${esc(profileLabel)}</span>`:''}<span style="margin-left:auto">${copy}</span></div>
+    <div style="font-size:12px;color:var(--ink-dim);margin:3px 0">Base: ${esc(a.baseName||'')} · ${esc(detail)} · Score ${a.score} · <b>${esc(a.keepHint||'')}</b>${estimate?` · Base estimate: ${esc(estimate)} (base item only, not mod-specific)`:''}</div>
+    <div style="font-size:12px;margin:4px 0">Danger: ${esc((a.dangerFlags||[]).join(', ')||'none')} · Reward: ${esc((a.rewardFlags||[]).join(', ')||'none')}${a.unknownMods?` · unknown mods: ${a.unknownMods}`:''}</div>
+    ${mods}
+  </div>`;
+}
+async function copyWaSearch(text, btn){
+  try{
+    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else { const ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    const old=btn.textContent; btn.textContent='Copied'; setTimeout(()=>btn.textContent=old,1200);
+  }catch(e){ btn.textContent='Copy failed'; }
+}
+function renderWaystoneLive(){
+  const hover=$('#waHover'), info=$('#waMatchInfo'), matches=$('#waMatches');
+  if(!hover||!info||!matches) return;
+  if(!wa?.enabled){
+    hover.innerHTML='<span class="hint-row">Analyzer is off. Enable it above. Experimental: base-name identification awaits live validation.</span>';
+    info.textContent='—'; matches.innerHTML=''; return;
+  }
+  const h = waLive?.hover;
+  hover.innerHTML = h?.analysis ? waCardHtml(h.analysis, h.baseEstimate, '') :
+    '<span class="hint-row">Hover a Waystone or Precursor Tablet in inventory, stash or vendor.</span>';
+  const rows = waLive?.matches || [];
+  info.textContent = rows.length ? `${rows.length} match${rows.length===1?'':'es'}${waLive?.complete===false?' · partial scan':''}` : 'no matches';
+  matches.innerHTML = rows.length ? rows.map(r=>waCardHtml(r.analysis, r.baseEstimate, `${r.badge||r.profileName||'match'} · ${r.panel}`)).join('') :
+    '<span class="hint-row">No visible stash/vendor matches for the enabled profiles.</span>';
+  $$('.wa-copy').forEach(b=>b.onclick=()=>copyWaSearch(b.dataset.copy,b));
+}
+function wireWaGroups(row, p){
+  row.querySelectorAll('.wa-raw').forEach(el=>el.onchange=()=>{
+    const f=el.dataset.field; p[f]=el.value.split(',').map(s=>s.trim()).filter(Boolean); saveWaystone(); renderWaystone();
+  });
+  row.querySelectorAll('.wa-remove').forEach(b=>b.onclick=e=>{
+    e.preventDefault(); const f=b.dataset.field; const groups=parseModGroups(p[f]); if(!groups) return;
+    const gi=+b.dataset.group, ti=+b.dataset.term;
+    if(groups[gi]) groups[gi].splice(ti,1);
+    if(groups[gi]&&!groups[gi].length) groups.splice(gi,1);
+    p[f]=groups.filter(g=>g.length).map(g=>g.join(' + ')); saveWaystone(); renderWaystone();
+  });
+  row.querySelectorAll('.wa-pick').forEach(pick=>{
+    const field=pick.dataset.field;
+    const commit=groups=>{ p[field]=groups.filter(g=>g.length).map(g=>g.join(' + ')); saveWaystone(); renderWaystone(); };
+    const add=alternative=>{
+      const term=pick.value.trim(); if(!term||/[+,]/.test(term)) return;
+      const groups=parseModGroups(p[field])||[];
+      const gi=alternative||!groups.length?groups.length:groups.length-1;
+      if(gi===groups.length) groups.push([]);
+      if(!groups[gi].some(t=>t.toLowerCase()===term.toLowerCase())) groups[gi].push(term);
+      commit(groups);
+    };
+    const fieldSel=`[data-field="${field}"]`;
+    row.querySelector('.wa-and'+fieldSel)?.addEventListener('click',()=>add(false));
+    row.querySelector('.wa-or'+fieldSel)?.addEventListener('click',()=>add(true));
+    pick.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); add(false); } };
+  });
+}
+function renderWaystone(){
+  if(!wa) return;
+  wa.profiles=wa.profiles||[];
+  $$('[data-wa]').forEach(el=>{ el.checked=!!wa[el.dataset.wa]; });
+  const host=$('#waProfiles'); if(!host) return;
+  host.innerHTML = wa.profiles.length ? wa.profiles.map((p,i)=>`<div class="mechrow" data-wai="${i}">
+    <div class="top">
+      <label class="sw" title="enabled"><input type="checkbox" data-wap="enabled"${p.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+      <input class="mname" data-wap="name" value="${esc(p.name||'')}" placeholder="Profile name">
+      <input class="mname" data-wap="badge" value="${esc(p.badge||'')}" placeholder="Badge" style="max-width:90px">
+      <input type="color" data-wap="color" value="${esc(p.color||'#FFD926')}">
+      <button type="button" class="chip wa-del" data-i="${i}" title="remove profile">×</button>
+    </div>
+    <div class="row"><div class="rl">Kind</div><select data-wap="kind" class="numin">${['Any','Waystone','Tablet'].map(k=>`<option${(p.kind||'Any')===k?' selected':''}>${k}</option>`).join('')}</select></div>
+    <div class="row"><div class="rl">Min tier (Waystones)</div><input class="numin" type="number" min="0" max="16" data-wap="minTier" value="${p.minTier||0}"></div>
+    <div class="row"><div class="rl">Tablet types (comma-separated)</div><input class="matchin" style="max-width:260px" data-wa-list="tabletTypes" value="${esc((p.tabletTypes||[]).join(', '))}" placeholder="Breach, Ritual, Overseer"></div>
+    <div class="row"><div class="rl">Min uses (Tablets)</div><input class="numin" type="number" min="0" max="999" data-wap="minUses" value="${p.minUses||0}"></div>
+    ${waGroupsHtml(p,'requiredModClauses','Required mods (OR groups; + = AND)')}
+    ${waGroupsHtml(p,'avoidedModClauses','Avoided mods (NOT; any matching clause rejects)')}
+  </div>`).join('') : '<span class="hint-row">No profiles yet. Add one to highlight matching stash/vendor items.</span>';
+  $$('#waProfiles [data-wai]').forEach(row=>{
+    const p=wa.profiles[+row.dataset.wai]; if(!p) return;
+    row.querySelectorAll('[data-wap]').forEach(el=>el.onchange=()=>{
+      const k=el.dataset.wap;
+      if(el.type==='checkbox') p[k]=el.checked;
+      else if(el.type==='number') p[k]=k==='minTier'?Math.max(0,Math.min(16,parseInt(el.value,10)||0)):Math.max(0,Math.min(999,parseInt(el.value,10)||0));
+      else p[k]=el.value;
+      saveWaystone(); renderWaystoneLive();
+    });
+    row.querySelectorAll('[data-wa-list]').forEach(el=>el.onchange=()=>{
+      p[el.dataset.waList]=el.value.split(',').map(s=>s.trim()).filter(Boolean); saveWaystone();
+    });
+    row.querySelector('.wa-del').onclick=()=>{ wa.profiles.splice(+row.dataset.wai,1); renderWaystone(); saveWaystone(); };
+    wireWaGroups(row,p);
+  });
+  renderWaystoneLive();
+}
+function wireWaystone(){
+  $('#waAddProfile')?.addEventListener('click',()=>{
+    if(!wa) return;
+    wa.profiles=wa.profiles||[];
+    if(wa.profiles.length>=32) return;
+    wa.profiles.push({id:'wa-'+Date.now(),name:'New profile',badge:'WAY',enabled:true,color:'#FFD926',kind:'Any',minTier:0,tabletTypes:[],minUses:0,requiredModClauses:[],avoidedModClauses:[]});
+    renderWaystone(); saveWaystone();
+  });
+  $$('[data-wa]').forEach(el=>el.addEventListener('change',()=>{
+    if(!wa) return; wa[el.dataset.wa]=el.checked; saveWaystone(); renderWaystoneLive();
+  }));
+}
+async function pollWaystone(){
+  if(activeTab!=='value') return;
+  try{ waLive=await getJSON('/api/waystone'); }catch(e){ waLive=null; }
+  renderWaystoneLive();
+}
 let sv = null;
 function renderStashValue(){
   if(!sv) return;
@@ -1185,10 +1403,11 @@ async function pollPrices(){
     if(lg && p.league) lg.placeholder = p.league + ' (auto)';
     if(st){
       st.textContent = p.loaded
-        ? `${p.league||'?'} — ${p.count||0} items loaded`
+        ? `${p.league||'?'} — ${p.count||0} items loaded${p.stale?' (stale)':''}${p.refreshing?' · refreshing…':''}`
         : (p.status||'loading…');
-      st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
+      st.style.color = p.loaded && !p.stale ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
     }
+    const cl=$('#ceLeague'); if(cl && p.league) cl.placeholder = p.league + ' (auto)';
   }catch(e){}
 }
 /* ── monolith (expedition) rewards (nested object: POST the whole {monoliths}) ── */
@@ -1218,6 +1437,8 @@ function renderExchange(){
     if(el.type==='checkbox') el.checked=!!ce[k];
     else if(ce[k]!==undefined && ce[k]!==null) el.value=ce[k];
   });
+  const lg=$('#ceLeague'); if(lg) lg.value=(gi&&gi.league)||'';
+  renderExchangeLive();
 }
 function saveExchange(){ if(ce) saveSetting('currencyExchange', ce); }
 function wireExchange(){
@@ -1225,6 +1446,213 @@ function wireExchange(){
     const k=el.dataset.ce;
     if(el.type==='checkbox') el.onchange=()=>{ ce=ce||{}; ce[k]=el.checked; saveExchange(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ ce=ce||{}; ce[k]=v; saveExchange(); } };
+  });
+  const lg=$('#ceLeague');
+  if(lg) lg.onchange=()=>{ gi=gi||{}; gi.league=lg.value.trim(); saveSetting('groundItems', gi); };
+}
+function renderExchangeLive(){
+  const box=$('#ceLive'); if(!box) return;
+  const ec=state&&state.currencyExchange;
+  if(!ec||!ec.open){
+    box.innerHTML='<div class="hint-row">Open the Currency Exchange in game to see the pair, effective fill, depth and cross-rate comparison.</div>';
+    return;
+  }
+  const a=ec.arbitrage;
+  if(!a){
+    box.innerHTML='<div class="hint-row">'+esc(ec.summary||'Exchange open')+(ec.fillNote?' &middot; '+esc(ec.fillNote):'')+'</div>';
+    return;
+  }
+  const num=v=>(v||0).toLocaleString();
+  const refNote=a.referenceStatus==='stale'?' <span style="opacity:.7">(stale)</span>':a.referenceStatus==='missing'?' <span style="opacity:.7">(missing)</span>':a.referenceStatus==='disabled'?' <span style="opacity:.7">(helper off)</span>':'';
+  const rows=[
+    ['Pair', esc(a.pair||'I Have → I Want')],
+    ['Side', 'Offered (executable) &middot; Wanted reverse (not executable)'],
+    ['Best effective rate', esc(a.bestRateText||'—')+' &middot; depth '+num(a.depth)+' want'],
+    ['Lot average / fill', esc(a.fill&&a.fill.avgRateText||'—')+' &middot; '+esc(a.fill&&a.fill.text||'—')],
+    ['Reference rate', esc(a.referenceRateText||'—')+refNote],
+    ['Spread', esc(a.fillSpreadText||'—')+' (best row '+esc(a.bestSpreadText||'—')+')'],
+    ['Estimated gain/loss', esc(a.gainText||'—')],
+    ['Flags', esc(a.flags||'—')],
+  ];
+  let html=rows.map(([k,v])=>'<div class="kv"><span>'+k+'</span><span>'+v+'</span></div>').join('');
+  if((a.wantedBestRate||0)>0)
+    html+='<div class="kv"><span>Wanted reverse (reference only)</span><span>'+esc(a.wantedBestRateText||'—')+' &middot; depth '+num(a.wantedDepth)+'</span></div>';
+  html+='<div class="hint-row" style="margin-top:8px">'+esc(a.caveat||'Indicative only — excludes market fees and gold costs; stale pricing may be wrong.')+'</div>';
+  if(!a.enabled) html+='<div class="hint-row">Enable the experimental cross-rate helper in settings to show reference, spread, gain and row annotations.</div>';
+  box.innerHTML=html;
+}
+/* ── Ritual Reward Advisor (experimental; live shop grid + manual page inputs) ── */
+let ra = null, ritualPageKey = '', ritualShopSig = '', ritualInputs = null, ritualNotice = '', ritualAdviceReq = 0, ritualAdviceTimer = 0;
+function renderRitualAdvisor(){
+  if(ra){
+    $$('[data-ra]').forEach(el=>{
+      const k=el.dataset.ra;
+      if(el.type==='checkbox') el.checked=!!ra[k];
+      else if(ra[k]!==undefined && ra[k]!==null) el.value=ra[k];
+    });
+  }
+  renderRitual(state && state.ritualShop);
+}
+function resetRitualInputs(pageKey){
+  ritualInputs={pageKey:pageKey||'',balance:'',rerollCost:'',rerollsRemaining:'',finalPage:false,rewards:{}};
+  const b=$('#ritualBalance'), rc=$('#ritualRerollCost'), rr=$('#ritualRerolls'), fp=$('#ritualFinalPage');
+  if(b) b.value=''; if(rc) rc.value=''; if(rr) rr.value=''; if(fp) fp.checked=false;
+}
+function renderRitualRewardRows(shop){
+  const list=$('#ritualRewards'); if(!list) return;
+  const fmt=v=>v==null?'—':(Math.round(v*100)/100).toLocaleString();
+  list.innerHTML=(shop.rewards||[]).map(r=>{
+    const rec=(ritualInputs && ritualInputs.rewards[r.slot])||{};
+    const valTxt=r.totalValueEx==null
+      ? '<span style="opacity:.6">no price — enter value override</span>'
+      : '<b>'+fmt(r.totalValueEx)+' ex</b>'+(r.stack>1&&r.unitValueEx!=null?' <span style="opacity:.65">('+fmt(r.unitValueEx)+' ex ×'+r.stack+')</span>':'')+(r.lowConfidence?' ?':'');
+    return '<div class="ritual-rr" data-slot="'+r.slot+'" style="border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:7px 0">'
+      +'<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>#'+(r.slot+1)+' '+esc(r.name)+'</b><span>'+(r.stack>1?'×'+r.stack+' · ':'')+valTxt+'</span></div>'
+      +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12px">'
+      +'<label>Tribute cost <input class="numin" style="width:92px" type="number" min="0" step="1" data-rr="cost" value="'+esc(rec.cost||'')+'"></label>'
+      +'<label>Defer cost <input class="numin" style="width:92px" type="number" min="0" step="1" data-rr="deferCost" value="'+esc(rec.deferCost||'')+'"></label>'
+      +'<label>Value override (Ex) <input class="numin" style="width:104px" type="number" min="0" step="0.1" data-rr="valueEx" placeholder="'+(r.totalValueEx!=null?fmt(r.totalValueEx):'')+'" value="'+esc(rec.valueEx||'')+'"></label>'
+      +'</div><div class="ritual-decision" data-decision="'+r.slot+'" style="margin-top:6px;font-size:12px;opacity:.85">Enter tribute cost above to evaluate.</div></div>';
+  }).join('');
+}
+function renderRitual(shop){
+  const st=$('#ritualStatus'), manual=$('#ritualManual'), list=$('#ritualRewards'), plan=$('#ritualPlan');
+  if(!st||!manual||!list||!plan) return;
+  if(!ra || !ra.enabled){
+    st.textContent='Ritual advisor is off. Enable it above to read the open tribute shop.';
+    manual.hidden=true; list.innerHTML=''; plan.innerHTML=''; ritualPageKey=''; ritualShopSig=''; ritualInputs=null; ritualNotice='';
+    return;
+  }
+  if(!shop || !shop.rewards || !shop.rewards.length){
+    st.textContent='Open the Ritual tribute shop in game. Live reward names, stacks and market values are read from the shop grid; enter tribute costs manually below.';
+    manual.hidden=true; list.innerHTML=''; plan.innerHTML='';
+    if(ritualPageKey){ ritualPageKey=''; ritualShopSig=''; ritualInputs=null; }
+    ritualNotice='';
+    return;
+  }
+  const sig=JSON.stringify(shop.rewards);
+  if(ritualPageKey!==shop.pageKey){
+    const changed=!!ritualPageKey;
+    ritualPageKey=shop.pageKey;
+    ritualShopSig=sig;
+    resetRitualInputs(shop.pageKey);
+    ritualNotice=changed?'Shop page changed — manual inputs cleared.':'';
+    renderRitualRewardRows(shop);
+    plan.innerHTML='';
+    manual.hidden=false;
+    st.textContent=ritualNotice||('Live shop page '+shop.pageKey+' — manual inputs apply only to this page.');
+    scheduleRitualAdvice();
+  } else {
+    manual.hidden=false;
+    if(ritualShopSig!==sig){ ritualShopSig=sig; renderRitualRewardRows(shop); scheduleRitualAdvice(); }
+    else if(!st.textContent) st.textContent=ritualNotice||('Live shop page '+shop.pageKey+' — manual inputs apply only to this page.');
+  }
+}
+function scheduleRitualAdvice(){
+  if(!ritualInputs || !ritualInputs.pageKey || !ritualPageKey || ritualInputs.pageKey!==ritualPageKey) return;
+  const bal=ritualInputs.balance;
+  if(bal===undefined || bal===null || bal==='' || !Number.isFinite(parseFloat(bal))){
+    const planEl=$('#ritualPlan');
+    if(planEl) planEl.innerHTML='<div class="hint-row" style="font-size:12px">Enter the tribute balance to evaluate this page.</div>';
+    return;
+  }
+  clearTimeout(ritualAdviceTimer);
+  ritualAdviceTimer=setTimeout(requestRitualAdvice,180);
+}
+async function requestRitualAdvice(){
+  if(!ritualInputs || !ritualPageKey || ritualInputs.pageKey!==ritualPageKey) return;
+  const num=v=>{ if(v===undefined||v===null||v==='') return null; const x=parseFloat(v); return Number.isFinite(x)&&x>=0?x:null; };
+  const tribute=num(ritualInputs.balance);
+  if(tribute===null) return;
+  const body={
+    pageKey:ritualInputs.pageKey,
+    tribute:tribute,
+    rerollCost:num(ritualInputs.rerollCost),
+    rerollsRemaining:(()=>{ const x=num(ritualInputs.rerollsRemaining); return x===null?null:Math.floor(x); })(),
+    finalPage:!!ritualInputs.finalPage,
+    rewards:(state?.ritualShop?.rewards||[]).map(r=>{
+      const rec=ritualInputs.rewards[r.slot]||{};
+      return {slot:r.slot,cost:num(rec.cost),deferCost:num(rec.deferCost),valueEx:num(rec.valueEx)};
+    })
+  };
+  const req=++ritualAdviceReq;
+  try{
+    const r=await fetch('/api/ritual/advice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(req!==ritualAdviceReq) return;
+    if(j.stale){
+      $('#ritualPlan').innerHTML='<div style="color:#e6c84d;font-size:12px">Shop page changed — manual inputs cleared. Waiting for the current page…</div>';
+      ritualPageKey=''; ritualInputs=null;
+      return;
+    }
+    if(!j.ok){ $('#ritualPlan').innerHTML='<div style="opacity:.7;font-size:12px">'+esc(j.error||'Advisor unavailable')+'</div>'; return; }
+    renderRitualPlan(j.plan);
+  }catch(e){}
+}
+function renderRitualPlan(plan){
+  const planEl=$('#ritualPlan'); if(!planEl||!plan) return;
+  const fmt=v=>v==null?'—':(Math.round(v*100)/100).toLocaleString();
+  const names=['Take','Defer','Pass'];
+  const col=plan.recommendReroll?'#e6c84d':'#66e066';
+  let html='<div style="border:1px solid '+col+';border-radius:6px;padding:10px 12px;background:rgba(255,255,255,.02)">'
+    +'<div style="font-size:15px;font-weight:600;color:'+col+'">'+(plan.recommendReroll?'Reroll':'Keep')+' <span style="font-size:12px;font-weight:400;opacity:.85">'+esc(plan.reason)+'</span></div>'
+    +'<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12px">'
+    +'<span>Tribute before: <b>'+fmt(plan.tributeBefore)+'</b></span>'
+    +'<span>After actions: <b>'+fmt(plan.tributeAfterActions)+'</b></span>'
+    +'<span>Reserve: <b>'+fmt(plan.reserveTribute)+'</b>'+(plan.finalPage?' <span style="opacity:.7">(final page)</span>':'')+'</span>'
+    +'<span>Taken value: <b>'+fmt(plan.totalTakenValueEx)+' ex</b></span>'
+    +(plan.rerollCost!=null?'<span>Reroll cost: <b>'+fmt(plan.rerollCost)+'</b></span>':'')
+    +(plan.tributeAfterReroll!=null?'<span>After reroll: <b>'+fmt(plan.tributeAfterReroll)+'</b></span>':'')
+    +(plan.rerollsRemaining!=null?'<span>Rerolls left: <b>'+plan.rerollsRemaining+'</b></span>':'')
+    +'</div>'
+    +(plan.warning?'<div style="margin-top:8px;color:#ff8888;font-size:12px">Warning: '+esc(plan.warning)+'</div>':'')
+    +(plan.offerLeftoverToKing?'<div style="margin-top:6px;color:#e6c84d;font-size:12px">Offer leftover <b>'+fmt(plan.leftoverForKing)+'</b> tribute to the King for an Audience.</div>':'')
+    +'</div>';
+  planEl.innerHTML=html;
+  (plan.rewards||[]).forEach(d=>{
+    const el=document.querySelector('[data-decision="'+d.slot+'"]'); if(!el) return;
+    const act=names[d.action]||'Pass';
+    const ac=act==='Take'?'#66e066':act==='Defer'?'#e6c84d':'#ff8888';
+    const nums=[];
+    if(d.valueEx!=null) nums.push('value '+fmt(d.valueEx)+' ex');
+    if(d.tributeCost!=null) nums.push('cost '+fmt(d.tributeCost)+' tribute');
+    if(d.deferCost!=null) nums.push('defer '+fmt(d.deferCost)+' tribute');
+    if(d.valuePerTribute!=null) nums.push(fmt(d.valuePerTribute)+' ex/tribute');
+    if(d.tributeCost===0 && d.valueEx>0) nums.push('free');
+    el.innerHTML='<span style="color:'+ac+';font-weight:600">'+act+'</span> · '+esc(d.reason)
+      +(nums.length?'<div style="opacity:.65;margin-top:2px">'+nums.join(' · ')+'</div>':'');
+  });
+}
+function wireRitualAdvisor(){
+  $$('[data-ra]').forEach(el=>{
+    el.onchange=()=>{
+      if(!ra) ra={};
+      const k=el.dataset.ra;
+      if(el.type==='checkbox') ra[k]=el.checked;
+      else { const v=parseFloat(el.value); if(!Number.isFinite(v)||v<0) return; ra[k]=v; }
+      saveSetting('ritualAdvisor',ra);
+      renderRitualAdvisor();
+    };
+  });
+  const bind=(id,key,isCheck)=>{
+    const el=$(id); if(!el) return;
+    el.addEventListener(isCheck?'change':'input',()=>{
+      if(!ritualInputs){ if(!ritualPageKey) return; resetRitualInputs(ritualPageKey); }
+      ritualInputs[key]=isCheck?el.checked:el.value;
+      scheduleRitualAdvice();
+    });
+  };
+  bind('#ritualBalance','balance',false);
+  bind('#ritualRerollCost','rerollCost',false);
+  bind('#ritualRerolls','rerollsRemaining',false);
+  bind('#ritualFinalPage','finalPage',true);
+  const rw=$('#ritualRewards');
+  if(rw) rw.addEventListener('input',e=>{
+    const inp=e.target.closest('[data-rr]'); if(!inp||!ritualInputs) return;
+    const row=inp.closest('[data-slot]'); if(!row) return;
+    const rec=ritualInputs.rewards[row.dataset.slot]||(ritualInputs.rewards[row.dataset.slot]={});
+    rec[inp.dataset.rr]=inp.value;
+    scheduleRitualAdvice();
   });
 }
 async function saveSetting(key,val){
@@ -1972,6 +2400,60 @@ $$('#atlasViewCatalog,#atlasViewRegion,#atlasViewNodes').forEach(b=>b?.addEventL
   renderAtlas();
 }));
 
+/* ── map/session grind tracker (Session aside, GET /api/grind) ── */
+function fmtDur(ms){
+  const s=Math.max(0, Math.floor((ms||0)/1000));
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  return h ? h+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0') : m+':'+String(sec).padStart(2,'0');
+}
+function renderGrindCfg(){ const t=$('#grindToggle'); if(t && grindCfg) t.checked=!!grindCfg.enabled; }
+function renderGrind(){
+  const sum=$('#grindSummary'), mapsEl=$('#grindMaps'), topEl=$('#grindTop');
+  if(!sum || !mapsEl || !topEl) return;
+  const g=grind;
+  if(!g || typeof g.overallMs!=='number'){
+    sum.innerHTML=''; mapsEl.hidden=true; topEl.hidden=true;
+    return;
+  }
+  const kv=(l,v)=>'<div class="kv"><span>'+esc(l)+'</span><span>'+v+'</span></div>';
+  const val=(ex,color)=>'<span style="color:'+esc(color||'var(--ink)')+'">'+esc(ex||'')+'</span>';
+  const mapLabel=m=>m?esc(m.name)+' <span style="opacity:.65">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+val(m.value,m.color)+'</span>':'—';
+  let s='';
+  s+=kv('Completed', esc(String(g.completedMaps||0)));
+  if(g.active) s+=kv('Current map', esc(g.active.name)+' <span style="color:'+esc(g.active.color||'var(--accent)')+'">'+esc(fmtDur(g.active.durationMs))+'</span>');
+  s+=kv('Map time', esc(fmtDur(g.mapMs)));
+  s+=kv('Town / hideout', esc(fmtDur(g.townHideoutMs)));
+  s+=kv('Overall', esc(fmtDur(g.overallMs)));
+  s+=kv('Total loot', val(g.totalLoot||'—', g.totalLootColor));
+  s+=kv('Ex/h map', esc(g.exPerHourMapText||'—'));
+  s+=kv('Ex/h overall', esc(g.exPerHourOverallText||'—'));
+  s+=kv('Last map', mapLabel(g.lastMap));
+  s+=kv('Best map', mapLabel(g.bestMap));
+  sum.innerHTML=s;
+
+  const rows=(g.maps||[]).slice().reverse();
+  mapsEl.hidden=rows.length===0;
+  mapsEl.innerHTML=rows.map(m=>{
+    const drops=(m.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
+    return '<div class="grindrow"><div class="gn"><span>'+esc(m.name)+'</span>'+val(m.value,m.color)+'</div>'
+      +'<div class="gm">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+esc(fmtDur(m.durationMs))+' · '+esc(String(m.items||0))+' items'
+      +(m.active?' · <span style="color:var(--accent)">in progress</span>':'')+'</div>'+drops+'</div>';
+  }).join('');
+
+  const top=(g.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
+  topEl.hidden=!top;
+  topEl.innerHTML=top ? '<div class="gm" style="color:var(--ink-dim);margin-bottom:3px">Top session drops</div>'+top : '';
+}
+function wireGrind(){
+  const t=$('#grindToggle');
+  if(t) t.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.enabled=t.checked; saveSetting('grind',grindCfg); });
+  const r=$('#grindReset');
+  if(r) r.addEventListener('click',async()=>{
+    try{ await fetch('/api/grind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset'})}); }catch(e){}
+    try{ grind=await getJSON('/api/grind'); renderGrind(); }catch(e){}
+  });
+}
+
 /* ── left rail ── */
 function renderState(){
   const s=state; if(!s) return;
@@ -1998,10 +2480,10 @@ function renderState(){
     mc.hidden=false;
     ml.innerHTML = monos.map(m=>{
       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
-      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
+      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+'ex</b> · '):'')
                 + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
-        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
+        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+'ex</span></div>').join('');
       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
            + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
     }).join('');
@@ -2013,6 +2495,7 @@ function renderState(){
     zn.hidden=false;
     zn.innerHTML='<div class="zt">'+esc(zone.title||zone.name||'')+'</div>'+esc(zone.notes);
   } else { zn.hidden=true; }
+  renderExchangeLive();
 }
 
 // Update banner: show a download link if a newer version exists on GitHub (best-effort).
@@ -2136,7 +2619,7 @@ function renderExpeditionLive(){
         chip('Remnants', d.remnantCount) +
         chip('Runic', d.runicCount, '#73a6ff') +
         chip('Chests', d.chestCount, '#e6c84d') +
-        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+'ex)', '#66e066') : '') +
         (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
         (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
         (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
@@ -2147,7 +2630,7 @@ function renderExpeditionLive(){
   if(d.plan && d.plan.steps && d.plan.steps.length){
     sw.hidden = false;
     hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
-      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+'ex</b>' : '')
       + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
       + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
     tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
@@ -2188,7 +2671,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

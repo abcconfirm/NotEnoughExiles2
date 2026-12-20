@@ -49,6 +49,11 @@ public sealed class RadarSettings
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
+    // Experimental opt-in (default off): while a side item panel and the Tab map are open, keep drawing
+    // the map overlay using the live MapUi.Shift unchanged instead of hiding the map layers. Enable only
+    // after manual testing confirms the game updates MapUi.Shift for the panel layout.
+    public bool ExperimentalFollowPanelMapShift { get; set; } = false;
+
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
 
@@ -206,10 +211,15 @@ public sealed class RadarSettings
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
     public GroundItemSettings GroundItems { get; set; } = new();
+    // ── Map/session grind tracker (Session aside + GET /api/grind). Experimental, off by default. ──
+    public GrindSettings Grind { get; set; } = new();
     public bool GroundForgemarksSeeded { get; set; }
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
+
+    // ── Waystone / Precursor Tablet analyzer (experimental; off until validated in a live client). ──
+    public WaystoneAnalyzerSettings WaystoneAnalyzer { get; set; } = new();
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public MonolithSettings Monoliths { get; set; } = new();
@@ -219,6 +229,11 @@ public sealed class RadarSettings
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
+
+    // ── Ritual Reward Advisor: experimental, off by default. The live shop grid + PriceBook values are
+    //    read-only data; tribute balance, per-reward costs, reroll inputs and final page are manual in the
+    //    dashboard. The pure advisor uses these documented thresholds. ──
+    public RitualAdvisorSettings RitualAdvisor { get; set; } = new();
 
     // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──
     public ExpeditionSettings Expedition { get; set; } = new();
@@ -261,13 +276,20 @@ public sealed class RadarSettings
                 loaded.Save();
             }
             loaded.Expedition ??= new ExpeditionSettings();
+            loaded.Grind ??= new GrindSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
             loaded.ItemHighlight.Sanitize();
+            loaded.WaystoneAnalyzer ??= new WaystoneAnalyzerSettings();
+            loaded.WaystoneAnalyzer.Sanitize();
             loaded.RareScoring ??= new RareScoringSettings();
             loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
+            loaded.RitualAdvisor ??= new RitualAdvisorSettings();
+            loaded.RitualAdvisor.ReserveTribute = double.IsFinite(loaded.RitualAdvisor.ReserveTribute) ? Math.Clamp(loaded.RitualAdvisor.ReserveTribute, 0, 1_000_000) : 1200;
+            loaded.RitualAdvisor.MinValuePerTributeEx = double.IsFinite(loaded.RitualAdvisor.MinValuePerTributeEx) ? Math.Clamp(loaded.RitualAdvisor.MinValuePerTributeEx, 0, 1000) : 0.005;
+            loaded.RitualAdvisor.ValuableMinEx = double.IsFinite(loaded.RitualAdvisor.ValuableMinEx) ? Math.Clamp(loaded.RitualAdvisor.ValuableMinEx, 0, 1_000_000) : 5;
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())
@@ -493,6 +515,22 @@ public sealed class CurrencyExchangeSettings
     public bool Enabled { get; set; } = true;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+    // Experimental cross-rate/arbitrage helper: off until validated live. Uses the shared PriceBook league.
+    public bool ArbitrageEnabled { get; set; } = false;
+    public double MinSpreadPct { get; set; } = 4.0; // favorable when fill spread >= this % (3-5 default range)
+}
+
+/// <summary>
+/// Ritual Reward Advisor (experimental, off by default). The pure <see cref="Core.Game.RitualAdvisor"/>
+/// uses these thresholds; the dashboard card edits them live. ReserveTribute is kept for future deferrals
+/// unless the page is marked final page / no defer risk.
+/// </summary>
+public sealed class RitualAdvisorSettings
+{
+    public bool Enabled { get; set; }
+    public double ReserveTribute { get; set; } = 1200;
+    public double MinValuePerTributeEx { get; set; } = 0.005;
+    public double ValuableMinEx { get; set; } = 5;
 }
 
 /// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>
@@ -632,6 +670,12 @@ public sealed record AutoRadarSettings
     public bool RitualGrind { get; init; }
 }
 
+/// <summary>Map/session grind tracker. Experimental until validated live, so off by default.</summary>
+public sealed class GrindSettings
+{
+    public bool Enabled { get; set; }
+}
+
 public sealed class GroundItemSettings
 {
     public bool Enabled { get; set; } = true;
@@ -668,6 +712,74 @@ public sealed class RareScoringSettings
     public double MinScore { get; set; } = 7;
     public bool UnidTopBases { get; set; } = true;
     public int UnidMinItemLevel { get; set; } = 82;
+}
+
+/// <summary>
+/// One user-editable Waystone / Precursor Tablet profile. Kind is <c>Any</c>, <c>Waystone</c> or
+/// <c>Tablet</c>; MinTier applies to Waystones, TabletTypes/MinUses to Tablets. Required/Avoided clauses
+/// use the existing mod-builder syntax: comma/OR between clauses, <c>+</c>/AND inside a clause, optional
+/// <c>&gt;=N</c>/<c>&lt;=N</c> thresholds. Avoided clauses are NOT (any match rejects).
+/// </summary>
+public sealed class WaystoneProfile
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Badge { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public string Color { get; set; } = "#FFD926";
+    public string Kind { get; set; } = "Any";
+    public int MinTier { get; set; }
+    public List<string> TabletTypes { get; set; } = new();
+    public int MinUses { get; set; }
+    public List<string> RequiredModClauses { get; set; } = new();
+    public List<string> AvoidedModClauses { get; set; } = new();
+}
+
+/// <summary>Experimental Waystone/Precursor Tablet card, profiles and stash/vendor highlight settings.</summary>
+public sealed class WaystoneAnalyzerSettings
+{
+    private static readonly System.Text.RegularExpressions.Regex HexColor =
+        new("^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public bool Enabled { get; set; } // off by default: base-name classification awaits live metadata validation
+    public bool HighlightNpc { get; set; } = true;
+    public bool HighlightStash { get; set; } = true;
+    public List<WaystoneProfile> Profiles { get; set; } = new();
+
+    public void Sanitize()
+    {
+        Profiles ??= new List<WaystoneProfile>();
+        if (Profiles.Count > 32) Profiles = Profiles.Take(32).ToList();
+        for (var i = 0; i < Profiles.Count; i++)
+        {
+            var p = Profiles[i] ?? new WaystoneProfile();
+            Profiles[i] = p;
+            p.Id = string.IsNullOrWhiteSpace(p.Id) ? $"waystone-{i + 1}" : p.Id.Trim();
+            if (p.Id.Length > 32) p.Id = p.Id[..32];
+            p.Name = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
+            if (p.Name.Length > 48) p.Name = p.Name[..48];
+            p.Badge = string.IsNullOrWhiteSpace(p.Badge) ? p.Name[..Math.Min(8, p.Name.Length)] : p.Badge.Trim();
+            if (p.Badge.Length > 12) p.Badge = p.Badge[..12];
+            p.Color = p.Color != null && HexColor.IsMatch(p.Color) ? p.Color.ToUpperInvariant() : "#FFD926";
+            p.Kind = p.Kind?.Trim().ToLowerInvariant() switch
+            {
+                "waystone" => "Waystone",
+                "tablet" => "Tablet",
+                _ => "Any",
+            };
+            p.MinTier = Math.Clamp(p.MinTier, 0, 16);
+            p.MinUses = Math.Clamp(p.MinUses, 0, 999);
+            p.TabletTypes = SanitizeTerms(p.TabletTypes, 12, 32);
+            p.RequiredModClauses = SanitizeTerms(p.RequiredModClauses, 12, 96);
+            p.AvoidedModClauses = SanitizeTerms(p.AvoidedModClauses, 12, 96);
+        }
+    }
+
+    private static List<string> SanitizeTerms(List<string>? terms, int maxCount, int maxLen) =>
+        terms is null ? new List<string>() : terms
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => { var s = t.Trim(); return s.Length > maxLen ? s[..maxLen] : s; })
+            .Take(maxCount).ToList();
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),

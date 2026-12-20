@@ -14,6 +14,14 @@ game's map.
 
 - **Map overlay** — when the in-game map is open, draws the walkable-terrain mask + entity dots,
   projected player-centered onto the game's map.
+- **Panel-aware map visibility** — hides the radar map layers (terrain, dots, landmarks, paths,
+  monoliths, player blip) while the Tab map sits over an open Ritual rewards / War Spoils / War
+  Provisions window, Runeforge, Currency Exchange, or side item panel (inventory, stash, vendor,
+  including both sides). Non-map overlays (reward price labels, hover cards, stash/vendor
+  highlights, Exchange depth card, atlas) are preserved. Side panels use conservative hiding by
+  default; the experimental `ExperimentalFollowPanelMapShift` setting (default off) instead keeps
+  the map visible using the live `MapUi.Shift` unchanged when the game reflects the panel shift —
+  no extra panel offset is added. See **Panel-aware map overlay** below.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
   **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
@@ -26,24 +34,69 @@ game's map.
   auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
   Static markers snap to nearby walkable terrain, confirmed room targets take precedence over
   decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
+  Boss routing ignores boss-transition, entrance and stairs tiles as boss objectives, so the arena room or
+  tile target remains available before the boss spawns; Ritual Grind uses the same room/community targets.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
   bounded canvas scans reduce memory-read load during Atlas panning.
 - **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
-  **I Want / I Have** order. Empty reverse markets are supported.
+  **I Want / I Have** order. Empty reverse markets are supported; wanted-side rows are shown only
+  as reverse reference and are never treated as executable. An optional experimental
+  **cross-rate helper** (off by default in the Exchange tab) compares offered rows and the
+  effective average fill for the entered quantity with the shared-league PriceBook cross-rate
+  (Exalted/Divine pivot). The dashboard Exchange card shows pair, side, effective rate, depth,
+  reference rate, spread, estimated gain/loss in Exalted and flags, and favorable offered rows
+  get a small ▲ on the overlay. Missing, stale or mismatched pricing, or an ambiguous inferred
+  pair direction, produces no reference, gain or favorable marker. Reference quotes older than
+  the shared two-hour PriceBook refresh interval are stale. Results are indicative and exclude
+  market fees and gold costs. Configure its enable toggle, minimum favorable spread (default 4%)
+  and shared pricing league.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
-  when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
-  **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
-  The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
+  when available; thin supply is flagged with `?`. Values use compact invariant units (`20ex`,
+  `1.5div`). The poe.ninja price cache is kept for two hours, reused across restarts for the same
+  league, and refreshed in the background without blanking valid prices; overlapping refreshes are
+  single-flight and failed retries back off. Switching leagues drops mismatched prices instead of
+  showing them as current, and unknown items stay unpriced. Filter by category and value floor.
+  Optional **Gear inspection** shows item level, socket count and explicit-mod count for hovered
+  gear. The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
   hints, and currency-relative colors. Traditional Chinese item names match English market entries.
   Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
   the visible open stash tab and backpack. Partial scans are indicated in the panel.
+- **Map / Session grind tracker** — optional **Session** aside tracker (experimental, off by default)
+  records endgame `Map*` runs in memory by area hash: live timer, map rows with name/code/level/
+  duration/priced item count/value/top drops, completed maps, map vs overall vs town/hideout time,
+  total loot, Ex/h in-map and overall, last and best map, and top session drops. Loot is what was
+  seen on the ground (distinct ground entity ids priced by the existing ground-value pipeline and
+  configured value floors) — not stash delta or sold items. Towns, hideouts and campaign zones are
+  excluded from map rows; revisiting the same map hash does not double-count drops or completions.
+  True-zero totals and hourly rates show `0ex` / `0ex/h`, while unpriced drops stay excluded.
+  **New session** resets the tracker from the dashboard.
+- **Waystone & Precursor Tablet analyzer (experimental, off by default)** — shows a readable card
+  beside the hover price chip and in the dashboard for Waystones (Tier 1–16) and Precursor Tablets
+  in inventory, stash and vendor UIs. The card lists kind/base, tier with unknown area level or
+  tablet type/uses, item level when read, all translated implicit/explicit mods with raw ID+value
+  fallback, documented danger/reward flags, a simple score/keep hint and an optional labelled
+  base-item price estimate. Editable dashboard profiles (minimum tier, tablet type/minimum uses,
+  required AND/OR mod clauses and avoided NOT clauses) highlight visible stash/vendor matches
+  through the existing highlight pipeline. A user-click button copies simple stash search text
+  (no input automation). `--waystone-probe` in Research prints hovered metadata, mods,
+  translations and flags for later live validation.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
   saved settings are respected. Unresolved anchors produce no recipe predictions.
+- **Ritual Reward Advisor** (experimental, off by default) — the Ritual tab reads the open tribute
+  shop's reward grid and PriceBook values, then combines them with manual browser inputs for
+  tribute balance, per-reward tribute/defer costs, reroll cost, rerolls remaining and final page
+  (these values are not yet read from memory). It shows Take / Defer / Pass per reward with
+  affordability, value per tribute and reasons, plans against a single budget, keeps a configurable
+  reserve (default 1200 tribute) for future deferrals unless final page / no defer risk, shows a
+  Keep vs Reroll banner with post-reroll tribute, warns about future defer shortfalls, and suggests
+  offering leftover tribute to the King for an Audience when no reroll is useful or affordable.
+  Manual inputs clear on shop page changes and stale page requests are rejected. Read-only; you
+  still perform all actions in game.
 - **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
@@ -70,7 +123,45 @@ game's map.
   dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
-  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+  Read endpoints: `GET /state` (includes the live exchange ladder, fill and optional cross-rate
+  analysis under `currencyExchange`), `/entities`, `/landmarks`, `/api/icons`, `/api/grind`,
+  `/api/waystone`.
+  `POST /api/grind` with `{"action":"reset"}` clears the current grind session (loopback-gated).
+  `POST /api/ritual/advice` is a loopback-gated pure Ritual advisor calculation from the live shop
+  snapshot plus manual page inputs; it performs no game action and rejects stale page keys.
+
+## Panel-aware map overlay
+
+The Tab map overlay follows the game's panels without new offsets, guessed pixel shifts or
+additional reads beyond the existing UI visibility/panel signals. `MapPanelPolicy` combines the
+live map visibility/Tab state with cached panel signals; the renderer suppresses only the map
+bundle (`MapOverlayMode.Hidden`), leaving non-map overlays and the Atlas branch intact.
+
+| Panel | Signal reused | Default Tab map behavior | Experimental follow |
+| --- | --- | --- | --- |
+| Ritual rewards / War Spoils / War Provisions | Existing visible-tree signature text scan (`ReadRitualRewards` signatures), cached signature anchors | Map layers hidden | Never followed (fullscreen rewarded panel) |
+| Runeforge (`Runeshape Combinations`) | Existing `Poe2Runeforge.PanelOpen` probe | Map layers hidden | Never followed |
+| Currency Exchange | Existing structural `Poe2CurrencyExchange` panel resolve, cached panel element | Map layers hidden | Never followed |
+| Inventory / Stash / Vendor (either or both sides) | Existing `ScanOpenItemPanels` / `UiItemPanelClassifier` classification, cached slot elements | Map layers hidden (fallback) | `ExperimentalFollowPanelMapShift` (default off) draws using the game's live `MapUi.Shift` unchanged; missing map transform still falls back to hiding |
+| Atlas | Existing `AtlasOpen`/World panel state | Radar map suppressed; Atlas overlay unchanged | n/a |
+
+Assumptions and behavior:
+- Panel anchors are validated for live UI hierarchy visibility every world tick (existing
+  `UiElement` flags/parent chain), so closing a panel, switching panels, changing areas or
+  toggling Tab restores the right layer immediately at the next tick/frame.
+- The background panel scan is throttled and single-flight, reusing the existing item-panel
+  background reader; no per-frame full UI tree walk is added.
+- `MapUi.Shift` remains the only alignment source (`MapPanelPolicy.MapCenter`), so any shift the
+  game already reflects is never double-applied. The experimental setting defaults off until
+  manual testing confirms the game updates `MapUi.Shift` for side-panel layout changes.
+- Unsupported / limits: panels with no readable item slot (for example an empty backpack/stash
+  tab) may not be classified by the existing item-slot classifier; other game windows not listed
+  above (login, settings, non-item fullscreen dialogs) are not detected. Covered paths are
+  synthetic fixture-tested only; live game testing and the experimental follow path remain manual
+  validation items.
+- Offline regression fixtures: `tests/MarketAndAtlas/PanelMapRegression.cs` (normal Tab,
+  Ritual+Tab, inventory shift/fallback, other side/fullscreen panels, close/restoration, Tab/area
+  transitions and conflicting signals).
 
 ## Download (no build required)
 

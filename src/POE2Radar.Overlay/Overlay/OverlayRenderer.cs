@@ -131,10 +131,13 @@ public sealed class OverlayRenderer : IDisposable
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
-                if (ctx.Map.IsVisible)
+                var mapOverlay = ctx.MapOverlay ??
+                    (ctx.Map.IsVisible ? MapOverlayMode.Map : MapOverlayMode.WorldPaths);
+                if (mapOverlay == MapOverlayMode.Map)
                     DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
-                else
+                else if (mapOverlay == MapOverlayMode.WorldPaths)
                     DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
+                // Hidden: a panel suppresses the map bundle; non-map overlays below still draw.
 
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
@@ -777,6 +780,34 @@ public sealed class OverlayRenderer : IDisposable
         rt.DrawText(hp.Text, _tf!, new Rect(x + pad, y + 3f, x + w - pad, y + rowH + 3f), _bStyle, DrawTextOptions.Clip);
         if (twoRow)
             rt.DrawText(hp.Sub, _tf!, new Rect(x + pad, y + rowH + 3f, x + w - pad, y + chipH - 2f), _bText!, DrawTextOptions.Clip);
+
+        // Waystone / Precursor Tablet card: sits beside the price chip when there is room, else below.
+        if (hp.CardLines is not { Count: > 0 } cardLines) return;
+        const float cardRowH = 15f, cardPad = 6f;
+        var cardLen = Math.Max(hp.CardTitle?.Length ?? 0, cardLines.Max(l => l.Length));
+        var cardW = Math.Min(ctx.WindowWidth - 4f, MathF.Max(220f, cardLen * charW + 2f * cardPad));
+        var cardH = (hp.CardTitle is { Length: > 0 } ? cardRowH : 0f) + cardLines.Count * cardRowH + 2f * cardPad;
+        var cardX = box.Right + gap;
+        if (cardX + cardW > ctx.WindowWidth - 2f) cardX = box.Left - gap - cardW;
+        if (cardX < 2f) cardX = 2f;
+        var cardY = hp.Y;
+        if (cardY + cardH > ctx.WindowHeight - 2f) cardY = ctx.WindowHeight - cardH - 2f;
+        if (cardY < 2f) cardY = 2f;
+        var card = new Vortice.RawRectF(cardX, cardY, cardX + cardW, cardY + cardH);
+        rt.FillRectangle(card, _bPanel!);
+        _bStyle!.Color = hp.CardColor != 0 ? ColorFromU(hp.CardColor) : ColItemHi;
+        rt.DrawRectangle(card, _bStyle, 1.5f);
+        var lineY = cardY + cardPad;
+        if (hp.CardTitle is { Length: > 0 } title)
+        {
+            rt.DrawText(title, _tf!, new Rect(cardX + cardPad, lineY, cardX + cardW - cardPad, lineY + cardRowH), _bStyle, DrawTextOptions.Clip);
+            lineY += cardRowH;
+        }
+        foreach (var line in cardLines)
+        {
+            rt.DrawText(line, _tf!, new Rect(cardX + cardPad, lineY, cardX + cardW - cardPad, lineY + cardRowH), _bText!, DrawTextOptions.Clip);
+            lineY += cardRowH;
+        }
     }
 
     private void DrawItemHighlights(ID2D1RenderTarget rt, RenderContext ctx)
@@ -966,13 +997,19 @@ public sealed class OverlayRenderer : IDisposable
         for (var i = 0; i < rowsShown; i++)
         {
             var r = sell[i];
-            var rowCol = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
+            var rowCol = r.Favorable ? ColExchangeRec : i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
             // bar ∝ this tier's marginal volume; best=green, deepest=amber, else bronze.
             var bw = Math.Max(2f, (float)r.Stock / maxStock * barMaxW);
             _bStyle.Color = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColExchangeBar;
             rt.FillRectangle(new Vortice.RawRectF(barX, cy + 2f, barX + bw, cy + rowH - 2f), _bStyle);
+            // Minimal favorable-row annotation (cross-rate helper toggle); reverse rows never reach here.
+            if (r.Favorable)
+            {
+                _bStyle.Color = ColExchangeRec;
+                rt.DrawText("▲", _tf!, new Rect(lx, cy, lx + 12f, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            }
             _bStyle.Color = rowCol;
-            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx, cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx + (r.Favorable ? 12f : 0f), cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
             rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, rx, cy + rowH), _bStyle, DrawTextOptions.Clip);
             cy += rowH;
         }
@@ -1352,10 +1389,10 @@ public sealed class OverlayRenderer : IDisposable
 
     private void DrawMap(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        // MapCenter = window center + DefaultShift(0,-20) + Shift + manual offset.
-        var center = new NumVec2(
-            ctx.WindowWidth  * 0.5f + ctx.Map.ShiftX + ctx.OffsetX,
-            ctx.WindowHeight * 0.5f + ctx.Map.ShiftY - 20f + ctx.OffsetY);
+        // MapCenter = window center + DefaultShift(0,-20) + Shift + manual offset (no panel offset added).
+        var centerTuple = MapPanelPolicy.MapCenter(
+            ctx.WindowWidth, ctx.WindowHeight, ctx.Map, ctx.OffsetX, ctx.OffsetY);
+        var center = new NumVec2(centerTuple.X, centerTuple.Y);
         var scale = ctx.Map.Zoom * (ctx.WindowHeight / 677f) * ctx.ScaleMul;
         var player = ctx.PlayerGrid;
 

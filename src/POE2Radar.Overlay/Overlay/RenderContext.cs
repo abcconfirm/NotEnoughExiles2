@@ -83,7 +83,8 @@ public readonly record struct LootTagLabel(float X, float Y, float W, float H, s
 /// cref="H"/> is the game tooltip's content box; the renderer draws a single-line styled bar aligned to its
 /// width, just below its bottom edge (snapping above the top when near the screen bottom). <see cref="Text"/>
 /// is the value (stacks include the "(N × unit)" breakdown). Border/emphasis when <see cref="Highlight"/>.</summary>
-public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0);
+public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0,
+    string? CardTitle = null, IReadOnlyList<string>? CardLines = null, uint CardColor = 0);
 
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
@@ -91,7 +92,9 @@ public readonly record struct HoverPriceLabel(float X, float Y, float W, float H
 /// row of its side (drawn highlighted). Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
 // One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in the listed currency (want on the available side), and the
 // tier order's raw integer Give/Get amounts (for "clean lot" whole-number listing suggestions).
-public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0);
+// Optional cross-rate helper annotation (Favorable=false when the helper is off or no valid reference).
+public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Recommended, long Give = 0, long Get = 0,
+    bool Favorable = false, double? SpreadPct = null);
 
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
@@ -266,4 +269,6 @@ public sealed record RenderContext(
     AutoRadarSettings? AutoRadar = null,
     CampaignMapMarkers? CampaignMarkers = null,
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
-    StashValueSettings? StashValueConfig = null);
+    StashValueSettings? StashValueConfig = null,
+    // Panel-aware map bundle mode; null keeps the legacy Map.IsVisible -> Map / WorldPaths switch.
+    MapOverlayMode? MapOverlay = null);

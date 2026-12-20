@@ -50,13 +50,18 @@ public static class RoomLandmarkMerger
         {
             "Checkpoint" => Contains(name, "checkpoint") || Contains(existing.Path, "checkpoint"),
             "Boss Room" => (Contains(existing.Path, "boss") || Contains(existing.Path, "arena") || Contains(name, "boss")) &&
-                !Contains(existing.Path, "entrance") && !Contains(existing.Path, "transition") && !Contains(existing.Path, "boss_side") &&
-                !Contains(existing.Path, "boss_exit"),
+                !IsNonArenaBossMarker(name) && !IsNonArenaBossMarker(existing.Path),
             "Exit" or "Entrance" => Contains(existing.Path, "areatransition") || ZoneGuide.Shared.IsKnownAreaName(name)
                 || Contains(name, "exit") || Contains(name, "entrance") || Contains(name, "transition"),
             _ => false,
         };
     }
+
+    // Catalog short-name aliases put transition wording in the label, not the tile path.
+    private static bool IsNonArenaBossMarker(string text) =>
+        Contains(text, "entrance") || Contains(text, "transition") || Contains(text, "stairs") ||
+        Contains(text, "boss_side") || Contains(text, "boss_door") || Contains(text, "boss_exit") ||
+        Contains(text, "bossman_exit");
 
     private static bool Contains(string value, string part) => value.Contains(part, StringComparison.OrdinalIgnoreCase);
 }

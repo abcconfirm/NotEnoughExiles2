@@ -1,5 +1,41 @@
 # PoE2 1.0 launch recovery
 
+## Map / Session grind tracker (offline, off by default)
+
+The optional Session-aside tracker is experimental and defaults to off (`RadarSettings.Grind.Enabled`);
+no live game validation was performed for this feature. It reuses existing readers and data:
+
+- Area classification uses `ZoneGuide.Shared` and the committed `world_areas.json` evidence. Of 440
+  codes, 148 start with `Map` (155 `Map*` minus 7 `MapHideout*_Claimable` hideouts); 88 hideout
+  codes/names and 10 town codes (`Town` flag plus `*_town`, `CurrentTown`, `G_login`) classify as
+  town/hideout. Only real `Map*` codes create map rows; towns/hideouts accumulate separately, and
+  campaign, logbook and town-named event zones (`G*`, `ExpeditionLogBook_*`, `Delirium_*`) are neither.
+- Time and loot are in-memory per area hash, using the existing `AreaInstance.InstanceSequence`-based
+  `areaHash` (a revisit can change it without changing the layout, per the December 17 area-identity
+  note). Re-entering the same hash resumes the same row without double counting drops or completion;
+  leaving a map finalizes it even with zero priced drops, and a new hash is a new run.
+- Ground loot is observed from world entities by entity id and priced with the same resolution as the
+  ground-value overlay (`TryByArt` for uniques, `TryByName` otherwise, `PriceBook.Format` and value
+  floors from `GroundItems.UniqueMinEx` / `CurrencyMinEx` / `OtherMinEx`). Entries are re-priced on
+  later ticks so late price loads, price/stack/floor changes update the same entry. True-zero map /
+  session totals and hourly rates are formatted explicitly as `0ex` / `0ex/h`; unpriced drops stay
+  excluded and invalid/non-finite values stay unknown (not zero). Stack counts use the existing
+  validated `StackComponent.Count` on the inner WorldItem entity (`Poe2Live.GroundItemStack`).
+- `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
+  under the tracker lock. The Session aside toggle persists `grind.enabled` through `/api/settings`.
+- Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and cover
+  duplicate entity ids, unpriced items, changing price/stack/floor, zone changes, repeated town and
+  hideout visits, same-hash re-entry, zero-drop finalization, zero-value/hourly formatting, reset
+  mid-map, disabled-gap pausing and concurrent snapshots/resets. Builds via
+  `dotnet build POE2Radar.slnx -c Release` and `dotnet build tests/MarketAndAtlas -c Release`.
+
+Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
+ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
+are reflected, that portal/revisit hash behavior matches the in-memory design, that town/hideout and
+campaign zones create no map rows, and that the Session aside renders/updates correctly at narrow
+widths including the reset button. Exact `world_areas` town/hideout coverage for every live area code
+and the ground-item stack read still need a live sample before removing the experimental default-off.
+
 ## Steam build 27491293, December 18
 
 Read-only validation on `PathOfExileSteam.exe`, SHA-256
@@ -22,6 +58,40 @@ The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot
 gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
 need a corresponding loaded encounter for independent confirmation on this build.
 
+## Panel-aware map visibility (2026-12-20)
+
+The Tab map overlay now reacts to already-detectable game GUI panels using only validated reads
+and existing panel signals (no new offsets, speculative reads, pixel shifts or dependencies).
+
+- **Coverage:** Ritual rewards / War Spoils / War Provisions (visible-tree signature text, cached
+  signature anchors), Runeforge (`Poe2Runeforge.PanelOpen`), Currency Exchange (structural
+  `Poe2CurrencyExchange` panel with cached element validation), Inventory / Stash / Vendor
+  (existing `ScanOpenItemPanels` / `UiItemPanelClassifier` labels and geometry; both sides
+  supported) and Atlas (existing Atlas branch; radar map already replaced by atlas marks/routes).
+- **Behavior:** fullscreen/reward/exchange panels hide the radar map bundle while open; side item
+  panels conservatively hide it by default because the game's inventory/panel map shift is not
+  available through a validated field. Non-map overlays (Ritual/War price labels, Runeforge
+  prices, hover cards, stash/vendor highlights, Exchange depth card, loot tags, Atlas) remain
+  drawn. `MapPanelPolicy.MapCenter` uses only `MapUi.Shift` (+ existing DefaultShift/manual
+  calibration), so game-reflected shifts are never double-applied.
+- **Experimental path (default off):** `RadarSettings.ExperimentalFollowPanelMapShift` allows
+  pure side-panel states to keep the map drawn against the live `MapUi.Shift`, falling back to
+  hide when the map transform is unavailable or any fullscreen panel is open. This remains
+  unvalidated live until manual testing shows whether `MapUi.Shift` includes the side-panel shift.
+- **Detection/recovery:** panel detection uses the existing throttled single-flight background
+  item-panel scan plus cached element visibility checks each world tick. Cached anchors are
+  hierarchy-validated against live `UiElement` flags/self/parent chain, so close, panel-to-panel
+  transitions, Tab changes and area changes clear/restore without waiting for the next full scan.
+- **Unsupported / assumptions:** the item-panel classifier needs readable item slots (an empty
+  stash/inventory tab may not classify); other non-item fullscreen dialogs are not covered.
+  Detection assumes existing validated offsets (`UiElement.Flags +0x168`, `Parent +0xB8`,
+  `Self +0x08`, `Children +0x10/+0x18`, `Text +0x358`, `MapUiElement.Shift +0x350`) remain
+  correct. Synthetic offline fixtures live in `tests/MarketAndAtlas/PanelMapRegression.cs`.
+- **Pending manual validation:** live-verify Ritual rewards + Tab hiding and close restoration,
+  inventory/stash/vendor/both-side hiding, Exchange/Runeforge/Atlas coexistence, transitions
+  between panels, Tab toggle and area change, and decide whether to keep the experimental follow
+  setting off for release.
+
 ## v0.20.0 feature integration
 
 - PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info
@@ -38,6 +108,61 @@ need a corresponding loaded encounter for independent confirmation on this build
 observations for the corresponding active encounter, open panel and area. Build and fixture checks
 cover the new readers' structural classification and planner behavior. A live game session was
 unavailable when this release's additional features were integrated.
+
+## Ritual Reward Advisor (feature 4, experimental)
+
+The advisor reuses the existing validated Ritual tribute-shop grid reader rather than adding new
+offsets: `Poe2Live.ReadRitualRewards` finds the signature-gated reward grid, reads each tile's item
+entity (RenderItem-validated), rarity/art/name, stack count and screen rect, and `RitualRender`
+continues to price each reward by stack total (`PriceBook` unit price × stack) via the existing
+unique-art / base-name rules. The new dashboard snapshot (`RitualShopSnapshot` in `/state`) contains
+only those read-only reward identities, stacks, unit/stack Exalted values and a page fingerprint.
+No new game offsets were added, and no live game, overlay, API or probe run was performed while
+building this feature.
+
+Not available from memory in the current validated reader: tribute balance, per-reward price in
+tribute, defer cost, reroll cost, rerolls remaining, and final-page state. These are deliberately
+not guessed. The dashboard card accepts them as manual browser inputs (including per-reward tribute
+cost, optional defer cost, and an optional Exalted value override when PriceBook has no price).
+Inputs are tied to the live shop page fingerprint; they are cleared client-side when the grid
+changes, and `POST /api/ritual/advice` rejects a request whose page key no longer matches the
+current live page. Unknown costs/values produce a Pass explanation instead of an assumption.
+
+The pure planner is `RitualAdvisor.Plan` (`src/POE2Radar.Core/Game/RitualAdvisor.cs`) with a
+configurable `RitualAdvisorConfig` and `RitualAdvisorSettings` (off by default):
+
+- **ReserveTribute** (default 1200): held back from Takes for future deferrals unless final page /
+  no defer risk is selected (then the reserve becomes 0 and deferral is disabled).
+- **MinValuePerTributeEx** (default 0.005 Ex/tribute): minimum value per tribute for a Take and the
+  benchmark for judging a page's taken value against the reroll cost.
+- **ValuableMinEx** (default 5 Ex): minimum absolute value for an unaffordable or reserve-breaking
+  reward to be deferred.
+
+Planning uses one tribute budget. Good-ratio affordable rewards are taken best density first while
+preserving the reserve. Valuable rewards that are unaffordable or reserve-breaking are deferred if
+the manual defer cost fits the same balance (paying it may dip below reserve and triggers the future
+defer shortfall warning); otherwise they are passed with a reason. The page banner recommends Reroll
+when the taken value is below `RerollCost × MinValuePerTributeEx`, a reroll remains after actions,
+and the reroll cost fits after actions and reserve; it shows the post-reroll tribute. When no reroll
+is recommended or affordable, leftover tribute above the reserve is offered to the King for an
+Audience. The UI shows tribute after actions, reserve, page warning, per-reward Take/Defer/Pass,
+reasons, affordability and value per tribute. The overlay value chips are unchanged (no new overlay
+tags); all actions are manual in game.
+
+Synthetic fixtures in `tests/MarketAndAtlas/RitualAdvisorTests.cs` cover stack pricing, affordable
+Take, unaffordable Defer, reserve-breaking Defer plus shortfall warning, single-budget allocation,
+low-value Reroll with post-reroll tribute, leftover King offer, zero/low tribute, final page,
+unknown-cost/manual fallback and configurable thresholds. They are compiled by
+`dotnet build tests/MarketAndAtlas -c Release` and have not been executed in this change because
+this task prohibited running tests or live game/API access.
+
+For later manual validation: run the overlay with the advisor enabled, open a Ritual tribute shop,
+and confirm `/state`'s `ritualShop` reward names/stacks/values match the tiles. Enter the actual
+balance, per-reward costs, defer costs, reroll cost/remaining and final page, and compare the card's
+plan with the game's buttons. `POE2Radar.Research --ritual-advisor-text` is a read-only diagnostic
+added for that session: it calls the shipped grid reader and dumps visible UI text matching
+Ritual/tribute/defer/reroll/remaining/King keywords (with element paths) to see whether those
+remaining fields can later be validated from text. It was not run here.
 
 ## Steam build 27464856, December 17
 
@@ -114,7 +239,8 @@ Run the POE2Radar.Research probes in the relevant area or with the panel open.
 | Tiles / Entities | `--tiles` and `--validate` report tile paths, landmarks, and entity component samples. |
 | Loot / Inventory | `--league`, `--groundlabels`, and `--inventory --itemmods`. |
 | Atlas | `--atlas-probe` and `--atlas-graph` with the Atlas open. |
-| Ritual / Monolith / Runeforge | Use with the corresponding reward panel visible. |
+| Ritual / Monolith / Runeforge | Use with the corresponding reward panel visible. `--ritual-advisor-text` additionally lists visible Ritual/tribute/defer/reroll text for advisor input validation. |
+| Waystone / Tablet | `--waystone-probe [--secs N]` with a Waystone or Precursor Tablet hovered in inventory/stash/vendor. |
 | Vitals | `--vitals` with known life, mana, and energy shield values. |
 
 ### Automatic recovery
@@ -129,6 +255,32 @@ limited rate and do not edit the offset table.
 If Steam installs another executable before first login, rerun the root check against the
 running client and record the new build and hash before using these offsets.
 
+### Boss-room routing validation (2026-12-20)
+
+Offline review of the tracked catalog and navigation code found two pre-spawn routing defects. The
+global catalog labels short-name tiles `boss_transition` / `bosstransition` as "Boss Transition"
+and `entrancedownboss` as "Entrance Down to the Boss", so the label can contain the transition
+wording while the tile path does not. Those labels were classified as Boss targets, and the room
+merger's coverage check only inspected tile paths, letting a transition/entrance tile suppress the
+AreaGraph "Boss Room" marker. Ritual Grind also did not enable room/community landmark sources
+unless Auto-Radar was separately enabled, so map bosses were missing before spawn while the live
+unique boss entity still appeared after spawn.
+
+The routing now classifies transition/entrance/stairs labels as transitions before boss terms,
+keeps them from covering a room boss target (including by label), and loads room/community
+landmark sources when Ritual Grind is enabled. Live unique boss shadowing is unchanged. No
+checkpoint-based pre-spawn target was added: the entity-name table distinguishes
+`checkpoint_endgame_boss`, `checkpoint_endgame`, `checkpoint_incursion` and `checkpointbase`, but
+all map to plain "Checkpoint", the reader does not observe icon colour or activation before
+approach, and sleeping-map reads only surface monsters, chests and Abyss markers. Those checkpoint
+types therefore remain untrusted as boss-room signals.
+
+Pending manual checks with a map open before and after boss spawn: confirm the Boss Room/Boss Arena
+target sits inside the arena rather than at a transition/entrance tile; confirm Ritual Grind (with
+Auto-Radar off) routes to the arena before spawn; confirm the live unique boss still replaces the
+static marker after spawn; and confirm checkpoint markers outside the arena remain Checkpoint
+targets. Maps with only generic "Boss"/"Bosses" markers keep their existing behavior.
+
 ### Campaign navigation validation (2026-12-19)
 
 The v0.20.1 campaign marker work reuses the existing read-only AreaGraph and terrain readers.
@@ -137,6 +289,78 @@ In Ziggurat Encampment (`G3_town`), the live probe found three AreaGraphs with 3
 All 256 sampled sleeping-entity map keys matched their entity IDs. The town had no applicable
 community objectives, so catalog precedence, marker snapping, completion and live-target handoff
 were also checked with the campaign navigation regression fixtures in `tests/MarketAndAtlas`.
+
+### Waystone and Precursor Tablet analyzer (experimental)
+
+This feature is off by default and has only offline repo evidence so far; no live client validation
+was performed in this change. It reuses the existing hover slot (+0x4E0, validated fallback +0x4F8),
+the visible item-panel walk, and the validated `InspectItem` path (Mods `+0x240` item level and the
+implicit/explicit affix vectors). No new offsets, game files, network calls, input or release tags
+were added.
+
+Evidence used:
+- `poe2_mod_stats.json` / `poe2_stat_descriptions.json` contain the Waystone families
+  (`MapMonster*`, `MapPlayer*`, `MapSpread*`, `MapAbyss*`, `MapAdditional*`, `MapExpedition*`) and
+  the tablet families (`TowerAdd*ToMapsImplicit`, `Tower*`). The tablet implicit description renders
+  its first rolled value as `{0} use(s) remaining`; `Uses` is taken only from implicit mods whose
+  translated stat line actually contains that `use(s) remaining` signal (a `TowerAdd*`/`TowerAdditional*`
+  ID alone never implies a use count; unknown or untranslated mods stay unknown).
+- `i18n/zh-TW/items_to_en.json` and `PriceBook` name the exact bases `Waystone (Tier 1..16)` and
+  `Abyss/Temple/Ritual/Overseer/Breach/Delirium/Irradiated/Expedition Tablet`.
+- Item metadata paths for waystones and tablets are **not** present in the repo. Classification uses
+  only the displayed base name through `LocalizedItemNames.ToEnglish` (never guessed metadata or
+  offsets); the probe prints hovered metadata for later validation. A tier↔area-level table is also
+  absent, so `AreaLevel` stays null/unknown. Item level stays null when `InspectItem` cannot read it.
+  Unknown mod IDs, unknown tablet types, unknown uses and unknown tiers stay unknown.
+
+Danger/reward flag table (`WaystoneTabletAnalyzer.FlagRules`, first prefix match wins):
+
+| Direction | Flag | Mod families / conditions |
+| --- | --- | --- |
+| Reward | `ExtraPacks` | `MapMonsterAdditionalPacks*` |
+| Reward | `ExtraContent` | `MapAdditional*`, `MapAreaContains*`, `TowerAdditional*`, `TowerStoneCircle*` |
+| Reward | `Expedition` / `Breach` / `Delirium` / `Ritual` / `Abyss` / `Incursion` | matching `MapExpedition*` / `TowerExpedition*` / `TowerBreach*` / `TowerDelirium*` / `TowerRitual*` / `TowerAbyss*` / `TowerIncursion*` / `MapAbyss*` families |
+| Reward | `TabletMechanic` | `TowerAdd*` implicit (with `EmpoweredBoss` also for `TowerAddMapBosses*`) |
+| Reward | `MonsterVulnerability` | `MapMonsterLifeIncrease*` with negative roll (`PositiveDanger` family) |
+| Reward | `CritVulnerability` | `MapMonstersBaseSelfCriticalMultiplier*` with negative roll (`PositiveDanger`) |
+| Reward | `PlayerRecovery` / `FlaskCharges` / `CooldownRecovery` / `MaxResist` / `CurseEffect` | `MapPlayerRecoveryRate*` / `MapPlayerFlaskChargeGain*` / `MapPlayerCooldownRecovery*` / `MapPlayerMaximumResists*` / `MapMonstersCurseEffectOnSelf*` with non-negative roll (`PositiveReward`) |
+| Reward | `ItemQuantity` / `ItemRarity` / `Gold` / `Experience` / `PackSize` / `MonsterRarity` / `RareChests` / `MapDrops` / `MapBoss` | `TowerDroppedItemQuantityIncrease*`, `TowerDroppedItemRarityIncrease*`, `TowerDroppedGoldIncrease*`, `TowerExperienceGainIncrease*`, `TowerPackSizeIncrease*` / `TowerMagicPackIncrease*` / `TowerRarePackIncrease*`, `TowerMonsterRarityIncrease*`, `TowerRareChestCount*`, `TowerMapDroppedMapsIncrease*`, `TowerMapBoss*` |
+| Reward | `Breach` / `Expedition` / `Ritual` / `Abyss` dual flags | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*` (also carry a danger flag below) |
+| Reward | `UniqueTablet` | `UniqueBiomeTablet*` |
+| Danger | `MonsterDamage` / `MonsterPenetration` / `MonsterCrit` / `MonsterSpeed` / `MonsterProjectiles` / `MonsterArea` | `MapMonsterDamageAs*`, `MapMonsterDamageIncrease*`, `MapMonstersElementalPenetration*`, `MapMonsterCritIncrease*`, `MapMonsterSpeedIncrease*`, `MapMonsterAdditionalProjectiles*`, `MapMonsterIncreasedAreaOfEffect*` |
+| Danger | `MonsterAilments` / `MonsterStun` / `MonsterArmourBreak` / `MonsterAccuracy` / `MonsterCharges` | `MapMonsterPoisoning*`, `MapMonsterBleeding*`, `MapMonsterElementAilmentChance*`, `MapMonsterStunBuildup*`, `MapMonsterArmourBreak*`, `MapMonsterAccuracy*`, `MapMonstersStealCharges*` |
+| Danger | `MonsterToughness` / `MonsterLife` | `MapMonsterElementalResistances*`, `MapMonsterArmoured*`, `MapMonsterEvasive*`, `MapMonsterEnergyShield*`, `MapMonsterStunAilmentThreshold*`, `MapMonsterLifeIncrease*` (positive), `MapMonstersBaseSelfCriticalMultiplier*` (positive), `MapAbyssRareMonstersSoulEater*`, `MapAbyssRareMonstersAbyssalModifier*`, `TowerBreachRareMonsterPotency*` |
+| Danger | `MonsterDanger` | remaining `MapMonster*` |
+| Danger | `GroundHazard` / `Curse` | `MapSpread*`, `MapAbyssModManaSiphonGround*`; `MapPlayerEnfeeble*`, `MapPlayerTemporalChains*`, `MapPlayerElementalWeakness*` |
+| Danger | `PlayerPenalty` | `MapAbyssDamageRotation*`, `MapAbyssMarkedForDeath*`, `MapAbyssVines*`, and the negative-roll branches of the `PositiveReward` player families |
+| Danger | `AbyssDanger` | `MapAbyssalOverrun*`, `UniqueMapAbyssOverrun*` |
+| Danger | `MonsterEffectiveness` / `ExtraRareMods` / `ExtraMapMods` / `ExtraBossMods` / `ExtraMods` | `TowerMonsterEffectiveness*`, `TowerRareAdditionalModChance*`, `TowerMapAdditionalModifier*`, `TowerMapAdditionalUniqueMonsterModifier*`, `TowerAbyssExtraModifiers*` |
+| Danger | `RareMonsters` / `MagicMonsters` / `MonsterDensity` / `Difficulty` | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*`, `TowerDeliriumDifficultyIncrease*` |
+| Danger | `RitualCost` / `EmpoweredBoss` | `TowerRitualRerollCostIncrease*`, `TowerRitualDeferCostIncrease*`; `TowerAddMapBosses*` |
+
+Any mod ID not matched by the ordered table is counted under `UnknownMods`, gets no danger/reward
+flag and keeps its translated line or raw `modId [values]` fallback. Empty or unknown translations
+also keep the raw fallback. The simple heuristic is `Score = 2 × rewardMods − 3 × dangerMods`;
+hints are `Keep candidate` (no danger and reward > 0, or score ≥ 4 and reward > danger), `Avoid`
+(danger only or score ≤ −3), `Use with caution` otherwise, `Unrated (unknown mods)` when no known
+flags exist, and `No mods read` for zero affixes. It is only a reading aid, not a trade valuation.
+
+The optional price line is the existing `PriceBook` lookup by base name/art, explicitly labelled
+`Base estimate (base item only, not mod-specific)`; it is omitted when unavailable. `Copy stash
+search text` is a browser clipboard action only (no input/automation) and emits the quoted base name
+plus up to three quoted translated mod lines; its in-game stash-search syntax is **pending manual
+validation**. Profiles evaluate against the existing item-slot scan and highlight pipeline; unknown
+tier/type/uses fail closed for profiles that constrain them, avoided clauses are NOT, and a profile
+with only avoided clauses is a valid negative filter (matches anything that does not hit them).
+
+Pending manual checks:
+- Run `--waystone-probe` (not executed here) while hovering each waystone tier and each tablet type
+  in inventory, stash and vendor; verify metadata, observed base name, tier/uses, item level, mod
+  translations and flags match what the game shows.
+- Confirm the analyzer card placement beside the hover price chip, the dashboard card and match
+  list, stash/vendor highlights, and the user-click Copy button in a live client.
+- Validate whether the generated stash-search text matches the current in-game search syntax.
+- Confirm map-device slots are not intentionally supported; inventory support is hover only.
 
 ### Atlas and item panel follow-up (v0.20.2, PR #30)
 
@@ -147,6 +371,72 @@ The Expedition counter discovery now checks visible HUD branches for the known d
 The live core probe in Shoreline Hideout passed all six core checks; the optional valuation scan
 identified 17 backpack items, verified visible slot references and read stack counts, including a
 36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
+
+### Currency exchange cross-rate helper (experimental; pending manual check)
+
+The existing exchange reader evidence is in the tables above: Steam 27464856 exposed offered
+stock at `+0x490` with five priced rows and an empty wanted vector at `+0x478`; Steam 27491293
+showed offered rows and one wanted row (1:5000, count 11). The reader currently identifies the
+panel structurally and exposes `HaveQty` from child 8, but there is no repo-validated offset for
+the pair's currency names. The new helper therefore keeps that reader unchanged in the default
+mode and, only when the experimental toggle is enabled, performs a bounded text walk of the
+already-resolved panel subtree using validated `UiElement` fields. It accepts a pair only when
+exactly two PriceBook `Currency` names resolve from that text; pair direction is inferred
+experimentally by matching the displayed best offered rate to the Exalted-pivot cross-rate only
+when one orientation clearly wins (not near 1:1) and its rate is within 2x of the displayed best
+offered rate. Ambiguous direction, mismatched quote identity/category, and missing or stale
+reference data yield no reference, spread, gain or favorable marker.
+
+Settings are off by default (`CurrencyExchangeSettings.ArbitrageEnabled = false`, default
+`MinSpreadPct = 4`) and reuse the shared `GroundItemSettings.League` PriceBook. Reference prices
+are read through the shared PriceBook; a fetch is stale at one PriceBook refresh interval
+(120 minutes / two hours by default, matching `PriceBook.IsStale`). Wanted-side rows are
+normalized for comparison only and are never used by the offered fill simulation or overlay row
+annotation. The pure logic and synthetic fixtures live in
+`src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` and
+`tests/MarketAndAtlas/ExchangeArbitrageTests.cs`
+(depth, insufficient stock, reverse/one-row/empty markets, inverted/missing/stale reference,
+two-hour freshness alignment, mismatched/ambiguous pair inference, threshold filtering, gain
+rounding/formatting, and a temp-file PriceBook league fixture). Only offline compilation was
+performed for this change; no live game, probe, API, UI or test execution was performed.
+
+Pending manual checks: open the exchange on a known pair and compare the dashboard pair labels,
+reference rate, spread and gain with the in-game Market Ratio and poe.ninja prices; confirm the
+panel subtitle/name text format in the supported client language(s); verify that wanted rows
+stay reverse-only; confirm whether `Exalted Orb`/`Divine Orb`/`Chaos Orb` are present in the
+shared cache for the active league; and validate overlay ▲ annotations after enabling the
+helper. Also verify fee/gold assumptions (not modeled) against the live exchange UI.
+
+### Pricing cache and display follow-up (2026-12-20)
+
+`PriceBook` now default-refreshes successful poe.ninja data after 120 minutes instead of 30. A
+matching disk cache (`config/price_cache.json`, with the detected league alias stored alongside the
+resolved ID) stays fresh across restarts, while a matching detected league or override no longer
+forces a refetch. Cache writes use a temporary file plus replace. Refreshes are single-flight:
+repeated or concurrent ticks do not add requests, valid data remains visible while a background
+refresh runs, and a refresh for a previous league is discarded if the league changes mid-flight.
+Changing league clears mismatched in-memory prices instead of showing them as current. Failed
+passes keep the old data marked stale (`LastFetchUtc` / `IsStale`), abort on the first systemic
+network error rather than trying every feed, and back off retries for 15 minutes. Feed price math
+rejects non-finite or non-positive values.
+
+Display formatting is invariant and compact: `20ex`, `1.5ex`, `1div`, `1.5div`; invalid or
+non-positive values return an empty string and unknown items still resolve to no price. Price
+revision changes force hover, loot-tag, ritual, monolith and stash valuation refreshes so stale
+values do not linger after a swap or league change. `/api/prices` also reports `stale`,
+`refreshing` and `refreshIntervalMinutes`; the dashboard pricing status shows stale/refreshing
+state and compact Exalted suffixes. Offline regression fixtures live in
+`tests/MarketAndAtlas/PriceBookRegression.cs` (formatting, expiry, restart, concurrency, failures,
+league separation, stack totals).
+
+Pending live verification: run the overlay against the game, confirm `/api/prices` and the
+dashboard show the detected league and fresh cache immediately on restart without poe.ninja
+requests, confirm a two-hour expiry/background refresh updates prices without blanking labels, and
+verify compact `20ex`/`div` formatting in ground loot, hover, stash, Runeforge, Ritual and monolith
+displays across Windows locales. Also verify switching between SC/HC clears old prices and loads
+the correct league, and that blocking the network keeps stale prices flagged while retries back off.
+The sub-agent compiled the solution and `tests/MarketAndAtlas` only; no live game, API or test
+execution was performed.
 
 ## Community fork comparison
 

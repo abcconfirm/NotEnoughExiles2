@@ -4,6 +4,7 @@ using NumVec2 = System.Numerics.Vector2;
 using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Grind;
 using POE2Radar.Overlay.Items;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
@@ -38,6 +39,12 @@ public sealed class RadarApp : IDisposable
     private readonly Poe2CurrencyExchange _exchange; // world thread (reads the currency-exchange order book)
     private readonly Poe2Expedition _expedition;     // world thread (reads classic Expedition / Logbook encounters)
     private readonly ItemPanelScanner _itemPanels;
+    private readonly GamePanelMonitor _gamePanelMonitor;
+    private sealed record GamePanelRender(GamePanelKind Open)
+    {
+        public static readonly GamePanelRender None = new(GamePanelKind.None);
+    }
+    private volatile GamePanelRender _gamePanels = GamePanelRender.None;
     private readonly AbyssMarkerMemory _abyssMarkers = new();
     private readonly OverlayWindow _window;
     private readonly OverlayRenderer _renderer;
@@ -54,11 +61,13 @@ public sealed class RadarApp : IDisposable
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
+    private readonly MapGrindTracker _grind = new();
     private int _landmarkGen;
     private int _displayRulesGen;
     private int _landmarkStoreGen;
     private int _appliedClusterGap;
     private string _appliedLeague = "";
+    private long _appliedPriceRevision = long.MinValue;
     private nint _areaInstanceForApi;   // current AreaInstance, for the /api/tiles tile-path lookup
     private nint _inGameStateForApi;    // current InGameState, for the /api/atlas node read
     private volatile RadarState _state = RadarState.Empty;
@@ -96,7 +105,8 @@ public sealed class RadarApp : IDisposable
     //    Runeforge. Built on the world thread (panel read + ladder aggregation), read by the render thread.
     //    ExchangeRow is defined in RenderContext.cs so the ctx can carry it directly. ──
     private sealed record ExchangeRender(bool Open, IReadOnlyList<ExchangeRow> Offered, IReadOnlyList<ExchangeRow> Wanted,
-        string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed)
+        string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed,
+        ExchangeAnalysis? Analysis = null)
     {
         public static readonly ExchangeRender Closed = new(false, Array.Empty<ExchangeRow>(), Array.Empty<ExchangeRow>(), "", 0, "", 0f, 0f, false);
     }
@@ -126,6 +136,9 @@ public sealed class RadarApp : IDisposable
         public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
+    // Ritual advisor: priced live shop grid + page fingerprint for the dashboard card. Null when closed or
+    // when the experimental advisor is off.
+    private volatile RitualShopSnapshot? _ritualShop;
     private DateTime _nextRitualScanUtc = DateTime.MinValue;     // world-thread scan throttle
     private DateTime _nextExchangeScanUtc = DateTime.MinValue;   // world-thread exchange panel scan throttle
 
@@ -148,9 +161,11 @@ public sealed class RadarApp : IDisposable
     //    render thread draws as a value chip anchored to the item icon. Stacks get two lines: the stack
     //    TOTAL (Text) and the per-unit breakdown (Sub); Sub is empty for singles. ──
     private readonly record struct HoverPriceSpec(float BoxX, float BoxY, float BoxW, float BoxH,
-        string Text, string Sub, bool Highlight, uint Color = 0);
+        string Text, string Sub, bool Highlight, uint Color = 0,
+        string? CardTitle = null, IReadOnlyList<string>? CardLines = null, uint CardColor = 0);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
+    private volatile WaystoneHoverInfo? _hoverWaystone;           // latest hovered waystone/tablet for dashboard
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
     private const int HoverScanThrottleMs = 500;                 // ~2×/s (pruned visible-tree walk; skipped over world/map)
     private int _lastHoverX = int.MinValue, _lastHoverY = int.MinValue;
@@ -232,7 +247,7 @@ public sealed class RadarApp : IDisposable
     private NumVec2 _worldPlayer;          // the world tick's current player grid (for off-thread replans)
     private volatile float _worldMs, _renderMs;  // last world-pass / render-frame durations (ms) — /state timers
     private volatile float _fps;                  // measured render FPS (effective, over a rolling window) — /state
-    private volatile bool _mapVisible;            // render thread publishes big-map visibility for world-thread hover gate
+    private volatile bool _mapVisible;            // render thread publishes effective big-map visibility (panel-aware) for world-thread hover gate
     // Auto FPS cap matches the monitor but is bounded at 60: the layered-window blit is full-window and
     // scales with refresh rate; a user can still set an explicit FpsCap above 60 in settings.
     private int _autoHz = 60;
@@ -334,6 +349,7 @@ public sealed class RadarApp : IDisposable
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
         _expedition = new Poe2Expedition(reader);     // world-thread reader stack (classic Expedition / Logbooks)
         _itemPanels = new ItemPanelScanner(process, gameStateSlot);
+        _gamePanelMonitor = new GamePanelMonitor(_live, _runeforge, _exchange);
         _gameHwnd = OverlayNative.FindWindowForProcess(_process.ProcessId);
         var initW = 800; var initH = 600;
         if (_gameHwnd != 0 && OverlayNative.GetWindowRect(_gameHwnd, out var initialRect))
@@ -671,7 +687,7 @@ public sealed class RadarApp : IDisposable
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues);
+                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -702,7 +718,92 @@ public sealed class RadarApp : IDisposable
         exPerChaos = _priceBook.ExPerChaos,
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
+        stale = _priceBook.IsStale,
+        refreshing = _priceBook.Refreshing,
+        refreshIntervalMinutes = _priceBook.RefreshIntervalMinutes,
     };
+
+    /// <summary>Compact live map/session grind snapshot for GET /api/grind and the Session aside.</summary>
+    private object GrindJson()
+    {
+        var snap = _grind.Snapshot(Environment.TickCount64);
+        string Format(double ex, bool thin) => MapGrindTracker.FormatLootValue(_priceBook, ex, thin);
+        string Color(double ex, bool thin)
+        {
+            var color = ValueTierColor(ex, thin, 0);
+            if (color == 0)
+                color = thin ? 0xFF9A9488u
+                    : ex > 0 && ex >= _settings.GroundItems.HighlightMinEx ? 0xFFFFCC33u : 0xFFEBEBEBu;
+            return $"#{color & 0xFFFFFF:X6}";
+        }
+        object Drop(GrindDropSummary d) => new
+        {
+            name = d.Name, stack = d.Stack, ex = Math.Round(d.Exalted, 2),
+            value = Format(d.Exalted, d.Thin), color = Color(d.Exalted, d.Thin), thin = d.Thin,
+        };
+        object? Map(GrindMapRow? m) => m is null ? null : new
+        {
+            hash = m.Hash, name = m.Name, code = m.Code, level = m.Level,
+            durationMs = m.DurationMs, items = m.ItemCount, ex = Math.Round(m.ValueExalted, 2),
+            value = Format(m.ValueExalted, false), color = Color(m.ValueExalted, false),
+            active = m.Active, completed = m.Completed,
+            topDrops = m.TopDrops.Select(Drop).ToArray(),
+        };
+        return new
+        {
+            enabled = _settings.Grind.Enabled,
+            overallMs = snap.OverallMs,
+            mapMs = snap.MapMs,
+            townHideoutMs = snap.TownHideoutMs,
+            otherMs = snap.OtherMs,
+            completedMaps = snap.CompletedMaps,
+            totalLootEx = Math.Round(snap.TotalLootExalted, 2),
+            totalLoot = Format(snap.TotalLootExalted, false),
+            totalLootColor = Color(snap.TotalLootExalted, false),
+            exPerHourMap = Math.Round(snap.ExPerHourMap, 2),
+            exPerHourMapText = MapGrindTracker.FormatExPerHour(_priceBook, snap.ExPerHourMap),
+            exPerHourOverall = Math.Round(snap.ExPerHourOverall, 2),
+            exPerHourOverallText = MapGrindTracker.FormatExPerHour(_priceBook, snap.ExPerHourOverall),
+            active = Map(snap.ActiveMap),
+            maps = snap.Maps.Select(m => Map(m)!).ToArray(),
+            lastMap = Map(snap.LastMap),
+            bestMap = Map(snap.BestMap),
+            topDrops = snap.TopDrops.Select(Drop).ToArray(),
+        };
+    }
+
+    private void ResetGrind() => _grind.Reset();
+
+    /// <summary>Currency names are read only from PriceBook's shared-league Currency entries. Exalted is
+    /// the pivot; Exalted/Divine public rates cover the pivot orbs when a name row is absent.</summary>
+    private ExchangeMarketQuote? TryMarketQuote(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !_priceBook.IsLoaded) return null;
+        var trimmed = name.Trim();
+        if (_priceBook.TryByName(trimmed) is { } p && double.IsFinite(p.Exalted) && p.Exalted > 0 &&
+            string.Equals(p.Category, "Currency", StringComparison.OrdinalIgnoreCase))
+            return new ExchangeMarketQuote(p.Name, p.Exalted, p.Category);
+        if (string.Equals(trimmed, "Exalted Orb", StringComparison.OrdinalIgnoreCase))
+            return new ExchangeMarketQuote("Exalted Orb", 1.0, "Currency");
+        if (string.Equals(trimmed, "Divine Orb", StringComparison.OrdinalIgnoreCase) &&
+            double.IsFinite(_priceBook.ExPerDivine) && _priceBook.ExPerDivine > 1)
+            return new ExchangeMarketQuote("Divine Orb", _priceBook.ExPerDivine, "Currency");
+        return null;
+    }
+
+    /// <summary>API (/api/waystone): hovered waystone/tablet analysis plus visible stash/vendor matches.</summary>
+    private object WaystoneJson()
+    {
+        var waystone = _settings.WaystoneAnalyzer;
+        var matches = _itemPanels.CurrentWaystones(_priceBook.Revision, waystone);
+        return new
+        {
+            enabled = waystone.Enabled,
+            hover = _hoverWaystone,
+            matches = matches.Matches,
+            complete = matches.Complete,
+        };
+    }
 
     private object VersionJson()
     {
@@ -822,12 +923,16 @@ public sealed class RadarApp : IDisposable
             _builtAtlasOnce = false; _lastAtlasSig = 0;
         }
         if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
+        if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+        _ritualShop = null;
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
         ResetExpedition();
         _abyssMarkers.Reset();
+        _grind.Pause(Environment.TickCount64);
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
+        if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
     }
 
     /// <summary>Read the open "Runeshape Combinations" panel (cheap when closed) and publish a priced label
@@ -887,9 +992,47 @@ public sealed class RadarApp : IDisposable
         var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, cfg.MaxRows);
         var summary = ExchangeGuide.Summary(offered, wanted);
         var haveQty = book.HaveQty;
-        var fillNote = ExchangeGuide.Fill(offered, haveQty);
+
+        string haveName = "", wantName = "";
+        List<string>? names = null;
+        var reference = ExchangeReference.Disabled;
+        if (cfg.ArbitrageEnabled)
+        {
+            var now = DateTime.UtcNow;
+            var fetched = _priceBook.LastFetchUtc;
+            // Match PriceBook.IsStale: one refresh interval (two hours by default), not twice.
+            var maxAge = TimeSpan.FromMinutes(Math.Max(1, _priceBook.RefreshIntervalMinutes));
+            ExchangeMarketQuote? Quote(string name) => TryMarketQuote(name);
+            names = ExchangeArbitrage.FindCurrencyNames(_exchange.ReadPanelTexts(book.PanelAddr), Quote);
+            var bestRate = offered.Count > 0 ? offered[0].Ratio : 0;
+            reference = ExchangeArbitrage.ResolvePair(names, Quote, fetched, now, maxAge, bestRate);
+            if (reference.Valid)
+            {
+                haveName = reference.HaveName;
+                wantName = reference.WantName;
+            }
+        }
+        var minSpread = double.IsFinite(cfg.MinSpreadPct) ? Math.Clamp(cfg.MinSpreadPct, 0, 100) : 4.0;
+        var pairText = names is { Count: 2 } && reference.Valid ? $"{haveName} → {wantName}"
+            : names is { Count: 2 } ? $"{names[0]} ↔ {names[1]}"
+            : names is { Count: > 0 } ? "Pair unresolved"
+            : null;
+        var analysis = ExchangeArbitrage.Analyze(offered, wanted, haveQty, cfg.ArbitrageEnabled, minSpread,
+            reference, haveName, wantName, pairText);
+        var fillNote = analysis.FillText;
         // Limit only the visible rows. The user's display setting must not change fill estimates.
         var visibleRows = Math.Clamp(cfg.MaxRows, 1, 64);
+        var visibleOffered = new List<ExchangeRow>(Math.Min(offered.Count, visibleRows));
+        for (var i = 0; i < offered.Count && i < visibleRows; i++)
+        {
+            var row = offered[i];
+            if (cfg.ArbitrageEnabled && reference.Valid)
+            {
+                var verdict = ExchangeArbitrage.EvaluateRow(row, reference, minSpread);
+                row = row with { Favorable = verdict.Favorable, SpreadPct = verdict.SpreadPct };
+            }
+            visibleOffered.Add(row);
+        }
         if (offered.Count > visibleRows) offered.RemoveRange(visibleRows, offered.Count - visibleRows);
         // Pin anchor: the exchange panel's screen rect (read live on its own element) so the renderer can
         // place the card at the panel's top-left. Falls back to (0,0) → renderer uses its default corner.
@@ -897,20 +1040,24 @@ public sealed class RadarApp : IDisposable
         if (book.PanelAddr != 0 && _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var px, out var py, out _, out _))
         { panelX = px; panelY = py; }
 
-        _exchangeRender = new ExchangeRender(true, offered, wanted, summary, haveQty, fillNote,
-            panelX, panelY, _settings.CurrencyExchange.Collapsed);
+        _exchangeRender = new ExchangeRender(true, visibleOffered, wanted, summary, haveQty, fillNote,
+            panelX, panelY, _settings.CurrencyExchange.Collapsed, analysis);
     }
 
     /// <summary>Read the open ritual tribute shop (cheap when closed — gated on a shop-signature text element)
     /// and publish a priced value label per offered reward for the renderer to draw on each tile. Uniques
     /// price by 2D-art basename, everything else by base-type name (same rule as ground items). Shares the
     /// ground-item pricing toggle + league + value floor. World thread.</summary>
-    private void UpdateRitualRewards(nint inGameState)
+    private void UpdateRitualRewards(nint inGameState, uint areaHash)
     {
         var cfg = _settings.GroundItems;   // shares the ground-item pricing toggle + league + thresholds
-        if (!cfg.Enabled || !_priceBook.IsLoaded)
+        var advisorCfg = _settings.RitualAdvisor;
+        var labelsEnabled = cfg.Enabled && _priceBook.IsLoaded;
+        var advisorEnabled = advisorCfg.Enabled;
+        if (!labelsEnabled && !advisorEnabled)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+            _ritualShop = null;
             return;
         }
         var now = DateTime.UtcNow;
@@ -920,25 +1067,77 @@ public sealed class RadarApp : IDisposable
         if (rewards.Count == 0)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+            _ritualShop = null;
             return;
         }
-        var labels = new List<RitualLabel>(rewards.Count);
+        var labels = labelsEnabled ? new List<RitualLabel>(rewards.Count) : null;
+        var shopRewards = advisorEnabled ? new List<RitualShopReward>(rewards.Count) : null;
+        for (var i = 0; i < rewards.Count; i++)
+        {
+            var r = rewards[i];
+            var stack = Math.Max(1, r.Stack);
+            Pricing.PriceResult? price = null;
+            if (_priceBook.IsLoaded)
+            {
+                // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
+                // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
+                var lookup = r.Rarity == Poe2Live.Rarity.Unique
+                    ? _priceBook.TryByArt(r.Art, r.Name)
+                    : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
+                if (lookup is { } p) price = p;
+            }
+            if (labels is not null && price is { } labelPrice)
+            {
+                var total = RitualAdvisor.StackTotal(labelPrice.Exalted, stack);
+                var thin = labelPrice.LowConfidence(cfg.MinQuantity);
+                var text = _priceBook.Format(total) + (thin ? " ?" : "");
+                // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
+                var color = thin ? 0xFF9A9488u : total >= 5.0 ? 0xFF66E066u : total < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
+                labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin));
+            }
+            if (shopRewards is not null)
+            {
+                var name = string.IsNullOrWhiteSpace(r.Name)
+                    ? (string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art!.Trim())
+                    : r.Name!.Trim();
+                var thin = price is { } shopPrice && shopPrice.LowConfidence(cfg.MinQuantity);
+                shopRewards.Add(new RitualShopReward(i, name, r.Rarity.ToString(), r.Identified, stack,
+                    price?.Exalted,
+                    price is { } totalPrice ? RitualAdvisor.StackTotal(totalPrice.Exalted, stack) : null,
+                    thin));
+            }
+        }
+        _ritualRender = labels is { Count: > 0 } ? new RitualRender(true, labels) : RitualRender.Closed;
+        _ritualShop = shopRewards is { Count: > 0 }
+            ? new RitualShopSnapshot(RitualPageKey(areaHash, rewards), shopRewards)
+            : null;
+    }
+
+    /// <summary>Stable fingerprint for the open Ritual shop page (area + ordered reward grid). Changes when
+    /// rewards appear/disappear or are rerolled so manual browser inputs from an old page are rejected.</summary>
+    private static string RitualPageKey(uint areaHash, List<Poe2Live.RitualReward> rewards)
+    {
+        ulong h = 14695981039346656037UL;
+        void Mix(string? s)
+        {
+            if (!string.IsNullOrEmpty(s))
+                foreach (var ch in s)
+                {
+                    h ^= (byte)ch; h *= 1099511628211UL;
+                    h ^= (byte)(ch >> 8); h *= 1099511628211UL;
+                }
+            h ^= 0x1F; h *= 1099511628211UL;
+        }
+        Mix(areaHash.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var r in rewards)
         {
-            // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
-            // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
-            var pr = r.Rarity == Poe2Live.Rarity.Unique
-                ? _priceBook.TryByArt(r.Art, r.Name)
-                : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
-            if (pr is not { } p) continue;                       // unknown reward → no label
-            var total = p.Exalted * Math.Max(1, r.Stack);
-            var thin = p.LowConfidence(cfg.MinQuantity);
-            var text = _priceBook.Format(total) + (thin ? " ?" : "");
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
-            var color = thin ? 0xFF9A9488u : total >= 5.0 ? 0xFF66E066u : total < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
-            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin));
+            Mix(r.Name);
+            Mix(r.Art);
+            Mix(r.Stack.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Mix(r.Rarity.ToString());
+            Mix(r.Identified ? "1" : "0");
         }
-        _ritualRender = new RitualRender(labels.Count > 0, labels);
+        return h.ToString("X16", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Scan the visible UI tree for loot-tag text (world thread, THROTTLED + invisible-subtree
@@ -1013,30 +1212,34 @@ public sealed class RadarApp : IDisposable
     {
         var cfg = _settings.HoverPrice;
         var rareCfg = _settings.RareScoring;
+        var wayCfg = _settings.WaystoneAnalyzer;
+        var wayEnabled = wayCfg.Enabled;
         if (rareCfg.Enabled) _ = Pricing.RareItemScorer.PrepareAsync();
         var priceEnabled = cfg.Enabled && _priceBook.IsLoaded;
-        if (!priceEnabled && !cfg.ShowItemInspection && !rareCfg.Enabled)
+        if (!priceEnabled && !cfg.ShowItemInspection && !rareCfg.Enabled && !wayEnabled)
         {
             if (_hoverPrice != null) _hoverPrice = null;
+            if (_hoverWaystone != null) _hoverWaystone = null;
             return;
         }
         var now = DateTime.UtcNow;
         if (now < _nextHoverScanUtc) return;
         // Adaptive: fast while an item chip is showing (to notice cursor moves), slow otherwise.
-        _nextHoverScanUtc = now.AddMilliseconds(_hoverPrice != null ? 300 : 1500);
-        if (_mapVisible) { _hoverPrice = null; return; }
+        _nextHoverScanUtc = now.AddMilliseconds(_hoverPrice != null || _hoverWaystone != null ? 300 : 1500);
+        if (_mapVisible) { _hoverPrice = null; _hoverWaystone = null; return; }
 
         // Cursor in overlay-client pixels (same space as TryUiElementRect); only while PoE2 is foreground.
-        if (GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; return; }
+        if (GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; _hoverWaystone = null; return; }
         // Cheap world-hover gate: when the cursor is over a world entity (monster/ground item/etc.)
         // it cannot be inside an item panel, so skip the expensive visible-UI-tree walk entirely.
-        if (_live.MouseOverEntity(inGameState) != 0) { _hoverPrice = null; return; }
+        if (_live.MouseOverEntity(inGameState) != 0) { _hoverPrice = null; _hoverWaystone = null; return; }
         // Stationary cursor over the same non-item spot: back off the UI-tree scan heavily.
-        if (_hoverPrice == null && pt.X == _lastHoverX && pt.Y == _lastHoverY) { _nextHoverScanUtc = now.AddMilliseconds(3000); return; }
+        if (_hoverPrice == null && _hoverWaystone == null && pt.X == _lastHoverX && pt.Y == _lastHoverY)
+        { _nextHoverScanUtc = now.AddMilliseconds(3000); return; }
         _lastHoverX = pt.X; _lastHoverY = pt.Y;
         var (cx, cy) = ScreenToClientPoint(pt);
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
-        if (hov is not { } h) { _hoverPrice = null; return; }
+        if (hov is not { } h) { _hoverPrice = null; _hoverWaystone = null; return; }
 
         // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
@@ -1044,42 +1247,79 @@ public sealed class RadarApp : IDisposable
                           : (h.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
         var details = new List<string>(3);
         var scoreRare = rareCfg.Enabled && (h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare);
-        if ((cfg.ShowItemInspection || scoreRare) && h.Stack <= 1 && _live.InspectItem(h.Item, h.Identified) is { } inspection)
+        var isWaystoneCandidate = wayEnabled && WaystoneTabletAnalyzer.Identify(h.Name).Kind != WaystoneTabletAnalyzer.UnknownKind;
+        var needInspection = cfg.ShowItemInspection || scoreRare || isWaystoneCandidate;
+        Poe2Live.ItemInspection? inspection = needInspection && h.Stack <= 1 ? _live.InspectItem(h.Item, h.Identified) : null;
+        if (inspection is { } insp)
         {
             if (cfg.ShowItemInspection)
             {
-                if (inspection.ItemLevel is { } level) details.Add($"ilvl {level}");
-                if (inspection.SocketCount is { } sockets) details.Add($"{sockets} socket{(sockets == 1 ? "" : "s")}");
-                var explicitCount = inspection.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Explicit);
+                if (insp.ItemLevel is { } level) details.Add($"ilvl {level}");
+                if (insp.SocketCount is { } sockets) details.Add($"{sockets} socket{(sockets == 1 ? "" : "s")}");
+                var explicitCount = insp.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Explicit);
                 if (explicitCount > 0) details.Add($"{explicitCount} explicit mods");
             }
             if (scoreRare && Pricing.RareItemScorer.Ready)
             {
                 if (h.Identified)
                 {
-                    var mods = inspection.Affixes.Where(a => a.Kind == Poe2Live.AffixKind.Explicit)
+                    var mods = insp.Affixes.Where(a => a.Kind == Poe2Live.AffixKind.Explicit)
                         .Select(a => new ItemModRoll(a.Id, a.Values.ToArray())).ToArray();
-                    if (mods.Length > 0 && Pricing.RareItemScorer.Score(inspection.Metadata, mods, rareCfg) is { } verdict)
+                    if (mods.Length > 0 && Pricing.RareItemScorer.Score(insp.Metadata, mods, rareCfg) is { } verdict)
                     {
-                        if (pr == null)
+                        if (pr == null && !isWaystoneCandidate)
                         {
                             var subText = string.Join(" · ", verdict.Hits.Take(2));
                             _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH,
                                 $"Build fit {verdict.Score:F1}" + (verdict.Worth ? " · candidate" : ""), subText, verdict.Worth));
+                            _hoverWaystone = null;
                             return;
                         }
-                        details.Add($"Fit {verdict.Score:F1}");
+                        if (pr != null || !isWaystoneCandidate) details.Add($"Fit {verdict.Score:F1}");
                     }
                 }
-                else if (rareCfg.UnidTopBases && inspection.ItemLevel >= rareCfg.UnidMinItemLevel &&
-                    ItemTierTable.Shared.IsTopBase(inspection.Metadata))
-                    details.Add($"High-level base (ilvl {inspection.ItemLevel})");
+                else if (rareCfg.UnidTopBases && insp.ItemLevel >= rareCfg.UnidMinItemLevel &&
+                    ItemTierTable.Shared.IsTopBase(insp.Metadata))
+                    details.Add($"High-level base (ilvl {insp.ItemLevel})");
             }
         }
+
+        // Waystone / Precursor Tablet analysis (experimental; classification uses the displayed base name only).
+        WaystoneTabletAnalysis? wayAnalysis = null;
+        if (isWaystoneCandidate)
+        {
+            var analyzed = WaystoneAnalyzer.Analyze(inspection, h.Name, h.Identified);
+            if (analyzed.Kind != WaystoneTabletAnalyzer.UnknownKind) wayAnalysis = analyzed;
+        }
+        string? baseEstimate = null;
+        if (pr is { } est)
+            baseEstimate = _priceBook.Format(est.Exalted) + (est.LowConfidence(_settings.GroundItems.MinQuantity) ? " ?" : "");
+        string? cardTitle = null;
+        string[]? cardLines = null;
+        var cardColor = 0u;
+        if (wayAnalysis is { } wa)
+        {
+            var card = WaystoneAnalyzer.BuildHoverCard(wa, baseEstimate);
+            cardTitle = card.Title;
+            cardLines = card.Lines;
+            cardColor = wa.KeepHint == "Avoid" ? 0xFFFF6666u
+                : wa.KeepHint == "Keep candidate" ? 0xFF66E066u
+                : wa.KeepHint == "Use with caution" ? 0xFFE6C84Du : 0xFF8FE3FFu;
+            _hoverWaystone = new WaystoneHoverInfo(wa, baseEstimate);
+        }
+        else _hoverWaystone = null;
+
         if (pr is not { } p)
         {
-            _hoverPrice = details.Count == 0 ? null : new HoverPriceRender(new HoverPriceSpec(
-                h.BoxX, h.BoxY, h.BoxW, h.BoxH, h.Name ?? "Item", string.Join(" · ", details), false));
+            if (details.Count == 0 && wayAnalysis is null)
+            {
+                _hoverPrice = null;
+                return;
+            }
+            var title = wayAnalysis is { } wa2 && !string.IsNullOrWhiteSpace(wa2.BaseName) ? wa2.BaseName : h.Name ?? "Item";
+            var subText = details.Count > 0 ? string.Join(" · ", details) : "";
+            _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH, title, subText,
+                false, CardTitle: cardTitle, CardLines: cardLines, CardColor: cardColor));
             return;
         }
 
@@ -1094,7 +1334,8 @@ public sealed class RadarApp : IDisposable
         var highlight = p.Exalted * stack >= cfg.HighlightMinEx && !thin;
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
-            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, ValueTierColor(p.Exalted * stack, thin)));
+            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, ValueTierColor(p.Exalted * stack, thin),
+            cardTitle, cardLines, cardColor));
     }
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
@@ -1213,6 +1454,7 @@ public sealed class RadarApp : IDisposable
         var rr = _runeRender;
         var ex = _exchangeRender;
         var rit = _ritualRender;
+        var ritualShop = _ritualShop;
         var mr = _monoRender;
         var lt = _lootTags;
 
@@ -1228,7 +1470,6 @@ public sealed class RadarApp : IDisposable
                 playerWorld = playerWorldPos;
             }
             map = _liveRender.ReadMap(inGameState, areaInstance);
-            _mapVisible = map.IsVisible;
             // Player name reads a StdWString (allocates a string) — read it only when the local-player
             // pointer changes (i.e. once per session), not every render frame.
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
@@ -1277,7 +1518,8 @@ public sealed class RadarApp : IDisposable
             // Hover price bar: the world scan resolved the tooltip's content box (aligned + placed by the
             // renderer). Box positions are static while a tooltip is up, so no per-frame re-read is needed.
             _hoverFrame = _hoverPrice is { Spec: var hs }
-                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight, hs.Color)
+                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight, hs.Color,
+                    hs.CardTitle, hs.CardLines, hs.CardColor)
                 : null;
 
             // Atlas marks/routes: re-read each node's live RelativePos this frame so the rings + route lines
@@ -1346,15 +1588,25 @@ public sealed class RadarApp : IDisposable
         var monoliths = worldFresh && mr.AreaHash == _areaHash
             ? mr.Markers : (IReadOnlyList<MonolithMarker>)Array.Empty<MonolithMarker>();
 
+        // Panel-aware map visibility: suppress the map bundle over open GUI panels (or while the
+        // atlas replaces it) without touching non-map overlays; Tab changes apply on this live read.
+        var mapOverlay = inGame
+            ? MapPanelPolicy.Decide(map.IsVisible, ar.Open, _gamePanels.Open,
+                _settings.ExperimentalFollowPanelMapShift, gameMapTransformAvailable: true)
+            : new MapOverlayDecision(MapOverlayMode.Hidden, GamePanelKind.None, GamePanelKind.None, false);
+        _mapVisible = mapOverlay.DrawMap;
+
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
             ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
+            ExchangeAnalysis: ex.Open ? ex.Analysis : null,
             ReadCount: _reader.ReadCount + _readerRender.ReadCount + _readerApi.ReadCount,
             ReadBytes: _reader.BytesRead + _readerRender.BytesRead + _readerApi.BytesRead,
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
             PresentMs: _window.LastPresentMs,
-            GpuOverlay: _window.IsGpu);
+            GpuOverlay: _window.IsGpu,
+            RitualShop: ritualShop);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
@@ -1449,11 +1701,13 @@ public sealed class RadarApp : IDisposable
             BattlefieldPlan: worldFresh && _battlefieldRender is { } battlefield && battlefield.AreaHash == _areaHash
                 && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
             Expedition: expOverlay,
-            ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height, _settings.ItemHighlight) : null,
+            ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height,
+                _settings.ItemHighlight, _settings.WaystoneAnalyzer) : null,
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
-                _window.Width, _window.Height, _settings.StashValue), StashValueConfig: _settings.StashValue,
+                _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
-            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
+            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
+            MapOverlay: mapOverlay.Mode);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1501,7 +1755,7 @@ public sealed class RadarApp : IDisposable
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
-            _settings.StashValue, _priceBook, _settings.GroundItems.MinQuantity);
+            _settings.StashValue, _settings.WaystoneAnalyzer, _priceBook, _settings.GroundItems.MinQuantity);
         // Read encounter observations before display filtering, so hidden markers remain usable by the planner.
         // Pricing published by the previous world tick is sufficient for its optional monolith targets.
         try { UpdateExpedition(inGameState, areaInstance, areaCode, areaHash); }
@@ -1567,8 +1821,10 @@ public sealed class RadarApp : IDisposable
         // unless it changed (and triggers a re-fetch only while auto-detecting).
         _priceBook.SetDetectedLeague(_live.LeagueName(areaInstance));
         var autoRadar = _settings.AutoRadar;
-        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || autoRadar.Enabled,
-            _settings.ShowCommunityLandmarks || autoRadar.Enabled), player);
+        // Ritual Grind selects boss-room/community targets too, so it needs the same landmark sources.
+        var includeObjectiveLandmarks = autoRadar.Enabled || autoRadar.RitualGrind;
+        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || includeObjectiveLandmarks,
+            _settings.ShowCommunityLandmarks || includeObjectiveLandmarks), player);
 
         // Decide which mobs get an HP bar + their style ONCE here (rule resolve + colour parse) —
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
@@ -1577,7 +1833,20 @@ public sealed class RadarApp : IDisposable
 
         // Resolve + price unique ground drops (art basename → name + ex value) for the loot overlay.
         _priceBook.RefreshIfDue();
+        // A price swap/league clear changes displayed values: force throttled price consumers to refresh
+        // on this tick so stale prices from a prior league/feed don't linger.
+        var priceRevision = _priceBook.Revision;
+        if (priceRevision != _appliedPriceRevision)
+        {
+            _appliedPriceRevision = priceRevision;
+            _nextLootScanUtc = DateTime.MinValue;
+            _nextRitualScanUtc = DateTime.MinValue;
+            _nextHoverScanUtc = DateTime.MinValue;
+            _lastHoverX = _lastHoverY = int.MinValue;
+            _nextMonolithRead = 0;
+        }
         var itemLabels = BuildItemLabels();
+        UpdateGrind(areaHash, areaCode, areaLevel);
 
         // Atlas F10 route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
         // panel's visible bit before any whole-tree scan), so this is safe each world tick. Publishes
@@ -1587,7 +1856,7 @@ public sealed class RadarApp : IDisposable
         // Rune-crafting reward prices — cheap when the panel is closed (the fingerprint walk bails at the
         // visible-gate step). Publishes its own _runeRender bundle.
         UpdateRuneforge(inGameState);
-        UpdateRitualRewards(inGameState);
+        UpdateRitualRewards(inGameState, areaHash);
         UpdateBattlefield(inGameState, areaHash);
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
@@ -1637,6 +1906,11 @@ public sealed class RadarApp : IDisposable
                 if (_ritualTour.Order.Contains(_selectedSnapshot[i])) _selectedSnapshot[i] = _ritualTour.Order[next++];
         }
         _legend = BuildLegend(_selectedSnapshot);
+
+        // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
+        _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
+            inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
+            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded));
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
@@ -2191,29 +2465,33 @@ public sealed class RadarApp : IDisposable
     /// "SoulCores", …) to the user-facing ground-item GROUP key (<see cref="GroundItemSettings.Categories"/>).
     /// The unique sub-types collapse to "Uniques"; the rest pass through. (Earlier this switched on poe2scout's
     /// lowercase names and so returned "Other" for every poe.ninja type — the bug that hid all non-uniques.)</summary>
-    private static string CategoryGroup(string category)
+    private static string CategoryGroup(string category) => MapGrindTracker.CategoryGroup(category);
+
+    /// <summary>World tick: feed the map/session grind tracker the same ground item identities and
+    /// price resolution used by the ground-loot overlay. Off by default; pause keeps idle gaps out.</summary>
+    private void UpdateGrind(uint areaHash, string areaCode, int areaLevel)
     {
-        if (category.StartsWith("Unique", StringComparison.OrdinalIgnoreCase)) return "Uniques";
-        return category switch
+        var enabled = _settings.Grind.Enabled;
+        List<GroundItemObservation>? observations = null;
+        if (enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map)
         {
-            "PrecursorTablets" => "Tablets",
-            "Currency"   => "Currency",
-            "Forgemarks" => "Forgemarks",
-            "Runes"      => "Runes",
-            "SoulCores"  => "SoulCores",
-            "Essences"   => "Essences",
-            "Fragments"  => "Fragments",
-            "UncutGems"  => "UncutGems",
-            "Delirium"   => "Delirium",
-            "Breach"     => "Breach",
-            "Ritual"     => "Ritual",
-            "Abyss"      => "Abyss",
-            "Expedition" => "Expedition",
-            "Verisium"   => "Verisium",
-            "Idols"      => "Idols",
-            "LineageSupportGems" => "Gems",
-            _ => "Other",
-        };
+            observations = new List<GroundItemObservation>();
+            foreach (var e in _entities)
+            {
+                if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
+                observations.Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
+                    e.Rarity, _live.GroundItemStack(e.Address)));
+            }
+        }
+        _grind.Update(areaHash, areaCode, null, areaLevel, observations, Environment.TickCount64, enabled,
+            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity);
+    }
+
+    private Pricing.PriceResult? ResolveGrindPrice(GroundItemObservation item)
+    {
+        if (item.Rarity == Poe2Live.Rarity.Unique)
+            return item.Art is { Length: > 0 } art ? _priceBook.TryByArt(art, item.Name) : null;
+        return item.Name is { Length: > 0 } name ? _priceBook.TryByName(name) : null;
     }
 
     /// <summary>The Exalted value FLOOR for a group, from its threshold bucket (Uniques / Currency / Other).</summary>
@@ -2422,7 +2700,7 @@ public sealed class RadarApp : IDisposable
 
         // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
         // AutoPath true only when the matched rule's Auto-path flag is set.
-        var includeCommunity = _settings.ShowCommunityLandmarks || autoRadar.Enabled;
+        var includeCommunity = _settings.ShowCommunityLandmarks || autoRadar.Enabled || autoRadar.RitualGrind;
         var entityTargets = new List<NavTarget>();
         var communityByMeta = includeCommunity ? new Dictionary<string, string?>(StringComparer.Ordinal) : null;
         foreach (var e in _entities)

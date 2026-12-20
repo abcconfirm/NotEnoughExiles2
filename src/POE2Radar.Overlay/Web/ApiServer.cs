@@ -33,8 +33,13 @@ namespace POE2Radar.Overlay.Web;
 ///   GET  /api/watched             — user highlight rules (pattern/label/color/shape/size/enabled)
 ///   POST /api/watched             — add/update/remove a highlight rule; loopback-Host-gated
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
+///   GET  /api/grind               — compact map/session grind tracker snapshot (experimental, opt-in)
+///   POST /api/grind               — {action:"reset"} starts a new grind session; loopback-Host-gated
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
+///   POST /api/ritual/advice       — pure Ritual Reward Advisor calculation from the open shop snapshot
+///                                   + manual page inputs; loopback-Host-gated, rejects stale page keys
+///   GET  /api/waystone            — hovered waystone/tablet card + visible stash/vendor profile matches
 /// </summary>
 public sealed class ApiServer : IDisposable
 {
@@ -68,6 +73,9 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
     private readonly Func<object>? _stashValue;
+    private readonly Func<object>? _grind;
+    private readonly Action? _grindReset;
+    private readonly Func<object>? _waystone;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -91,7 +99,10 @@ public sealed class ApiServer : IDisposable
         int port = 7777,
         Func<object>? expeditionProvider = null,
         Func<string, object>? expeditionAction = null,
-        Func<object>? stashProvider = null)
+        Func<object>? stashProvider = null,
+        Func<object>? grindProvider = null,
+        Action? grindReset = null,
+        Func<object>? waystoneProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -101,6 +112,9 @@ public sealed class ApiServer : IDisposable
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
         _stashValue = stashProvider;
+        _grind = grindProvider;
+        _grindReset = grindReset;
+        _waystone = waystoneProvider;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -187,9 +201,55 @@ public sealed class ApiServer : IDisposable
                         summary = s.ExchangeSummary,
                         haveQty = s.ExchangeHaveQty,
                         fillNote = s.ExchangeFillNote,
-                        offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended }),
-                        wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended }),
+                        offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended, give = r.Give, get = r.Get, favorable = r.Favorable, spreadPct = r.SpreadPct }),
+                        wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, rec = r.Recommended, give = r.Give, get = r.Get, favorable = r.Favorable, spreadPct = r.SpreadPct }),
+                        arbitrage = s.ExchangeAnalysis is { } a ? new
+                        {
+                            enabled = a.ArbitrageEnabled,
+                            pair = a.PairText,
+                            have = a.HaveName,
+                            want = a.WantName,
+                            side = "offered",
+                            wantedExecutable = false,
+                            bestRate = a.BestRate,
+                            bestRateText = a.BestRateText,
+                            bestStock = a.BestStock,
+                            depth = a.OfferedDepth,
+                            wantedBestRate = a.WantedBestRate,
+                            wantedBestRateText = a.WantedBestRate > 0 ? ExchangeArbitrage.FormatRate(a.WantedBestRate) : "—",
+                            wantedDepth = a.WantedDepth,
+                            referenceStatus = a.Reference.Status.ToString().ToLowerInvariant(),
+                            referenceRate = a.Reference.Valid ? a.Reference.Rate : (double?)null,
+                            referenceRateText = a.ReferenceRateText,
+                            referenceHaveEx = a.Reference.Valid ? a.Reference.HaveEx : (double?)null,
+                            referenceWantEx = a.Reference.Valid ? a.Reference.WantEx : (double?)null,
+                            referenceFetchedUtc = a.Reference.FetchedUtc,
+                            fill = new
+                            {
+                                have = a.Fill.HaveQty,
+                                spent = a.Fill.SpentHave,
+                                left = a.Fill.LeftHave,
+                                received = a.Fill.ReceivedWant,
+                                avgRate = a.Fill.HasFill ? a.Fill.EffectiveRate : (double?)null,
+                                avgRateText = a.FillAvgRateText,
+                                status = a.Fill.Status.ToString().ToLowerInvariant(),
+                                text = a.FillText,
+                            },
+                            bestSpreadPct = a.BestSpreadPct,
+                            bestSpreadText = a.BestSpreadText,
+                            fillSpreadPct = a.FillSpreadPct,
+                            fillSpreadText = a.FillSpreadText,
+                            gainEx = a.GainEx,
+                            gainText = a.GainText,
+                            bestRowGood = a.BestRowGood,
+                            good = a.Good,
+                            flags = a.Flags,
+                            caveat = a.Caveat,
+                        } : null,
                     },
+                    // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint
+                    // (null when the shop is closed or the experimental advisor is off).
+                    ritualShop = s.RitualShop,
                 }, Json));
                 break;
             }
@@ -204,6 +264,10 @@ public sealed class ApiServer : IDisposable
 
             case "/stash":
                 Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
+                break;
+
+            case "/api/waystone":
+                Write(ctx, 200, JsonSerializer.Serialize(_waystone?.Invoke() ?? new { enabled = false, hover = (object?)null, matches = Array.Empty<object>() }, Json));
                 break;
 
             case "/landmarks":
@@ -347,6 +411,44 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/grind":
+            {
+                if (ctx.Request.HttpMethod == "GET")
+                {
+                    Write(ctx, 200, JsonSerializer.Serialize(_grind?.Invoke() ?? new { enabled = false }, Json));
+                }
+                else if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request))
+                    {
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        break;
+                    }
+                    var reset = false;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(ReadBody(ctx));
+                        if (doc.RootElement.TryGetProperty("action", out var action) &&
+                            action.ValueKind == JsonValueKind.String &&
+                            string.Equals(action.GetString(), "reset", StringComparison.OrdinalIgnoreCase))
+                            reset = true;
+                    }
+                    catch (JsonException) { }
+                    if (!reset)
+                    {
+                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "action reset required" }, Json));
+                        break;
+                    }
+                    _grindReset?.Invoke();
+                    Write(ctx, 200, JsonSerializer.Serialize(new { ok = true }, Json));
+                }
+                else
+                {
+                    Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json));
+                }
+                break;
+            }
+
             case "/api/tiles":
                 // Distinct terrain-tile paths in the current area — the add-rule picker browses these
                 // so a Tile rule can target any tile. Read-only.
@@ -470,6 +572,21 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/ritual/advice":
+            {
+                // Pure advisor calculation for the dashboard Ritual card. Never touches the game: reads the
+                // published live shop snapshot + manual page inputs, rejects stale page keys.
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (ctx.Request.ContentLength64 is <= 0 or > 65536)
+                {
+                    Write(ctx, 400, JsonSerializer.Serialize(new { error = "expected a bounded JSON request" }, Json));
+                    break;
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(RitualAdvice(s, ReadBody(ctx)), Json));
+                break;
+            }
+
             case "/api/landmarks":
             {
                 if (ctx.Request.HttpMethod == "GET")
@@ -564,12 +681,15 @@ public sealed class ApiServer : IDisposable
         hpBars = _settings.HpBars,   // monster HP-bar geometry (width/height/offset)
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
         groundItems = _settings.GroundItems, // ground-item value overlay (enabled / highlight threshold / league)
+        grind = _settings.Grind, // map/session grind tracker toggle (experimental, off by default)
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
         itemHighlight = _settings.ItemHighlight,
+        waystoneAnalyzer = _settings.WaystoneAnalyzer,
         rareScoring = _settings.RareScoring,
         stashValue = _settings.StashValue,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
+        ritualAdvisor = _settings.RitualAdvisor, // experimental ritual advisor thresholds (off by default)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
         atlasHideCompleted = _settings.AtlasHideCompleted,
         atlasHideAccessible = _settings.AtlasHideAccessible,
@@ -653,6 +773,14 @@ public sealed class ApiServer : IDisposable
                 case "groundItems" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseGroundItems(p.Value, out var gi)) { _settings.GroundItems = gi; applied.Add(p.Name); }
                     break;
+                case "grind" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var grind = p.Value.Deserialize<GrindSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (grind != null) { _settings.Grind = grind; applied.Add(p.Name); }
+                    }
+                    catch (JsonException) { }
+                    break;
                 case "hoverPrice" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseHoverPrice(p.Value, out var hp)) { _settings.HoverPrice = hp; applied.Add(p.Name); }
                     break;
@@ -666,6 +794,14 @@ public sealed class ApiServer : IDisposable
                             _settings.ItemHighlight = highlights;
                             applied.Add(p.Name);
                         }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "waystoneAnalyzer" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var analyzer = p.Value.Deserialize<WaystoneAnalyzerSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (analyzer != null) { analyzer.Sanitize(); _settings.WaystoneAnalyzer = analyzer; applied.Add(p.Name); }
                     }
                     catch (JsonException) { }
                     break;
@@ -696,6 +832,9 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "currencyExchange" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseCurrencyExchange(p.Value, out var ce)) { _settings.CurrencyExchange = ce; applied.Add(p.Name); }
+                    break;
+                case "ritualAdvisor" when p.Value.ValueKind == JsonValueKind.Object:
+                    if (TryParseRitualAdvisor(p.Value, out var ra)) { _settings.RitualAdvisor = ra; applied.Add(p.Name); }
                     break;
                 // Atlas colour groups (#7): the dashboard re-POSTs the full array on edit.
                 case "atlasGroups" when p.Value.ValueKind == JsonValueKind.Array:
@@ -901,10 +1040,94 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<CurrencyExchangeSettings>(el.GetRawText(), Json);
             if (parsed == null) return false;
             parsed.MaxRows = Math.Clamp(parsed.MaxRows, 1, 64);
+            parsed.MinSpreadPct = double.IsFinite(parsed.MinSpreadPct) ? Math.Clamp(parsed.MinSpreadPct, 0, 100) : 4.0;
             c = parsed;
             return true;
         }
         catch (JsonException) { return false; }
+    }
+
+    /// <summary>Deserialize + clamp the experimental Ritual Reward Advisor thresholds from posted JSON.</summary>
+    private static bool TryParseRitualAdvisor(JsonElement el, out RitualAdvisorSettings r)
+    {
+        r = new RitualAdvisorSettings();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<RitualAdvisorSettings>(el.GetRawText(), Json);
+            if (parsed == null) return false;
+            parsed.ReserveTribute = double.IsFinite(parsed.ReserveTribute) ? Math.Clamp(parsed.ReserveTribute, 0, 1_000_000) : 1200;
+            parsed.MinValuePerTributeEx = double.IsFinite(parsed.MinValuePerTributeEx) ? Math.Clamp(parsed.MinValuePerTributeEx, 0, 1000) : 0.005;
+            parsed.ValuableMinEx = double.IsFinite(parsed.ValuableMinEx) ? Math.Clamp(parsed.ValuableMinEx, 0, 1_000_000) : 5;
+            r = parsed;
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>Build the pure advisor result for POST /api/ritual/advice. The live reward grid (names,
+    /// stacks, PriceBook values) comes from the published snapshot; all costs/balance/reroll/page state are
+    /// manual inputs. A pageKey that no longer matches the live shop page is rejected as stale.</summary>
+    private object RitualAdvice(RadarState s, string body)
+    {
+        if (!_settings.RitualAdvisor.Enabled)
+            return new { ok = false, stale = false, error = "Ritual advisor is disabled" };
+        var snapshot = s.RitualShop;
+        if (snapshot is null || snapshot.Rewards.Count == 0)
+            return new { ok = false, stale = true, error = "Ritual tribute shop is not open" };
+
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(body); }
+        catch (JsonException) { return new { ok = false, stale = false, error = "invalid JSON" }; }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new { ok = false, stale = false, error = "invalid JSON" };
+            var pageKey = Str(root, "pageKey") ?? "";
+            if (!string.Equals(pageKey, snapshot.PageKey, StringComparison.Ordinal))
+                return new { ok = false, stale = true, currentPageKey = snapshot.PageKey, error = "Shop page changed; manual inputs were not applied" };
+
+            static double? Number(JsonElement o, string name)
+            {
+                if (!o.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetDouble(out var d) || !double.IsFinite(d))
+                    return null;
+                return Math.Max(0, d);
+            }
+            static int? Count(JsonElement o, string name)
+            {
+                if (!o.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var i))
+                    return null;
+                return Math.Max(0, i);
+            }
+            var tribute = Number(root, "tribute") ?? 0;
+            var rerollCost = Number(root, "rerollCost");
+            var rerollsRemaining = Count(root, "rerollsRemaining");
+            var finalPage = root.TryGetProperty("finalPage", out var fp) && fp.ValueKind == JsonValueKind.True;
+
+            var manualBySlot = new Dictionary<int, (double? Cost, double? Defer, double? Value)>();
+            if (root.TryGetProperty("rewards", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    if (!item.TryGetProperty("slot", out var slotEl) || slotEl.ValueKind != JsonValueKind.Number || !slotEl.TryGetInt32(out var slot))
+                        continue;
+                    if (!manualBySlot.ContainsKey(slot))
+                        manualBySlot[slot] = (Number(item, "cost"), Number(item, "deferCost"), Number(item, "valueEx"));
+                }
+            }
+            var offers = new List<RitualRewardOffer>(snapshot.Rewards.Count);
+            foreach (var r in snapshot.Rewards)
+            {
+                manualBySlot.TryGetValue(r.Slot, out var manual);
+                offers.Add(new RitualRewardOffer(r.Slot, r.Name, manual.Value ?? r.TotalValueEx,
+                    manual.Cost, manual.Defer, r.Stack));
+            }
+            var cfg = new RitualAdvisorConfig(_settings.RitualAdvisor.ReserveTribute,
+                _settings.RitualAdvisor.MinValuePerTributeEx, _settings.RitualAdvisor.ValuableMinEx);
+            var plan = RitualAdvisor.Plan(offers, tribute, rerollCost, rerollsRemaining, finalPage, cfg);
+            return new { ok = true, stale = false, pageKey = snapshot.PageKey, plan };
+        }
     }
 
     /// <summary>The navigation selection as a list of {id, slot} objects (for the GET/POST payloads).</summary>
@@ -1276,12 +1499,15 @@ public sealed record RadarState(
     IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
     int ExchangeHaveQty = 0,
     string ExchangeFillNote = "",
+    ExchangeAnalysis? ExchangeAnalysis = null,
     // Socket reads and UpdateLayeredWindow timing: totals across reader stacks, plus last present ms.
     long ReadCount = 0,
     long ReadBytes = 0,
     long FailedReads = 0,
     float PresentMs = 0,
-    bool GpuOverlay = false)
+    bool GpuOverlay = false,
+    // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint (null when closed/off).
+    RitualShopSnapshot? RitualShop = null)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

@@ -4,18 +4,24 @@ namespace POE2Radar.Overlay;
 
 public static class ExchangeGuide
 {
-    // Normalize both sides to the game's left:right (want:have) convention.
+    // Normalize both sides to the game's left:right (want:have) convention, best (highest) first.
     public static List<ExchangeRow> Ladder(IReadOnlyList<Poe2CurrencyExchange.StockEntry> entries, bool reverse, int limit)
     {
         var rows = new List<ExchangeRow>();
         long cumulative = 0;
-        foreach (var e in entries.Where(e => e.Get > 0 && e.Give > 0 && e.ListedCount > 0)
-                     .OrderByDescending(e => e.Ratio).Take(Math.Clamp(limit, 1, 64)))
+        var priced = entries.Where(e => e.Get > 0 && e.Give > 0 && e.ListedCount > 0)
+            .Select(e =>
+            {
+                var (want, have) = reverse ? (e.Give, e.Get) : (e.Get, e.Give);
+                return (Want: want, Have: have, Stock: e.ListedCount);
+            })
+            .OrderByDescending(e => (double)e.Want / e.Have)
+            .Take(Math.Clamp(limit, 1, 64));
+        foreach (var e in priced)
         {
-            var (want, have) = reverse ? (e.Give, e.Get) : (e.Get, e.Give);
-            cumulative += e.ListedCount;
-            rows.Add(new ExchangeRow((double)want / have, e.ListedCount, cumulative,
-                !reverse && rows.Count == 0, Give: have, Get: want));
+            cumulative += e.Stock;
+            rows.Add(new ExchangeRow((double)e.Want / e.Have, e.Stock, cumulative,
+                !reverse && rows.Count == 0, Give: e.Have, Get: e.Want));
         }
         return rows;
     }
@@ -32,19 +38,5 @@ public static class ExchangeGuide
     }
 
     public static string Fill(IReadOnlyList<ExchangeRow> rows, int have)
-    {
-        if (have <= 0 || rows.Count == 0) return "";
-        long left = have, received = 0;
-        foreach (var row in rows)
-        {
-            // Stock is in WANT units. Never promise a fraction of an orb or price the rest bucket.
-            var lots = Math.Min(left / row.Give, row.Stock / row.Get);
-            left -= lots * row.Give;
-            received += lots * row.Get;
-            if (left == 0) break;
-        }
-        if (received == 0) return "No whole lot at the listed rates";
-        var result = $"Spend {have - left:N0} → get {received:N0}";
-        return left > 0 ? $"{result}  ·  {left:N0} left" : result;
-    }
+        => ExchangeArbitrage.FormatFill(ExchangeArbitrage.ComputeFill(rows, have));
 }

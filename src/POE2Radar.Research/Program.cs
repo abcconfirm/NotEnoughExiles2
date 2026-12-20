@@ -122,6 +122,9 @@ if (HasFlag(args, "--tooltip-capture"))
 if (HasFlag(args, "--ritual-shop"))
     return RunRitualShop(process, reader);
 
+if (HasFlag(args, "--ritual-advisor-text"))
+    return RunRitualAdvisorText(process, reader);
+
 if (TryGetHexArg(args, "--eldump") is { } elAddr)
     return RunElDump(reader, elAddr, TryGetIntArg(args, "--span") ?? 0x600);
 
@@ -168,6 +171,9 @@ if (HasFlag(args, "--mouseover"))
 
 if (HasFlag(args, "--itemhover"))
     return RunItemHover(process, reader, TryGetIntArg(args, "--secs") ?? 25);
+
+if (HasFlag(args, "--waystone-probe"))
+    return RunWaystoneProbe(process, reader, TryGetIntArg(args, "--secs") ?? 10);
 
 if (HasFlag(args, "--exchange-orders"))
     return RunExchangeOrders(process, reader,
@@ -477,6 +483,7 @@ Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/
 Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
 Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
 Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers; optionally sample distant markers for up to 8 seconds");
+Console.WriteLine("  --waystone-probe [--secs N]  read the hovered waystone/tablet (metadata, name, kind/tier/uses, ilvl, raw mods, translations, flags)");
 Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
 Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
 Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
@@ -3315,6 +3322,60 @@ static int RunRitualShop(ProcessHandle process, MemoryReader reader)
     return 0;
 }
 
+// ── Read-only Ritual advisor UI text diagnostic: --ritual-advisor-text. Calls the shipped grid reader
+// and lists visible UI text lines matching Ritual/tribute/defer/reroll/remaining/king keywords with their
+// element paths, so the balance/cost/reroll text fields can be re-discovered later. Never writes to the
+// game. Run with the tribute shop open.
+static int RunRitualAdvisorText(ProcessHandle process, MemoryReader reader)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    if (!live.TryResolve(out var igs, out _, out _)) { Console.Error.WriteLine("no InGameState"); return 1; }
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+
+    var rewards = live.ReadRitualRewards(igs, winW, winH);
+    Console.WriteLine($"window {winW}x{winH} — ReadRitualRewards returned {rewards.Count} reward(s):\n");
+    for (var i = 0; i < rewards.Count; i++)
+    {
+        var r = rewards[i];
+        Console.WriteLine($"  slot {i}: {r.Rarity,-7} {(r.Identified ? "ID  " : "unID")} art={r.Art,-22} name=\"{r.Name}\" stack={r.Stack} rect=({r.X:0},{r.Y:0} {r.W:0}x{r.H:0})");
+    }
+    if (rewards.Count == 0) Console.WriteLine("(none — is the tribute shop open? signature text not found, or grid walk failed)");
+
+    var gameUi = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
+    if (gameUi == 0) { Console.Error.WriteLine("GameUi null"); return 1; }
+    const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+    var needles = new[] { "ritual", "tribute", "defer", "reroll", "remaining", "favour", "king", "audience", "cost", "rewards" };
+    var hits = new List<(string path, nint el, uint flags, string text)>();
+    var visited = new HashSet<nint>();
+    var stack = new Stack<(nint el, string path, int depth)>();
+    stack.Push((gameUi, "", 0));
+    var nodes = 0;
+    while (stack.Count > 0 && nodes < 25000)
+    {
+        var (el, path, depth) = stack.Pop();
+        if (el == 0 || depth > 60 || !visited.Add(el)) continue;
+        nodes++;
+        if (!reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) || (flags & visBit) == 0) continue;
+        var text = ReadStdWString(reader, el + Poe2.UiElement.Text).Trim();
+        if (text.Length is >= 2 and <= 200 && needles.Any(n => text.Contains(n, StringComparison.OrdinalIgnoreCase)))
+            hits.Add((path.Length == 0 ? "root" : path, el, flags, text));
+        if (RfChildren(reader, el, out var first, out var n))
+            for (long i = 0; i < Math.Min(n, 4000); i++)
+                stack.Push((SafePtr(reader, first + (nint)(i * 8)), path.Length == 0 ? i.ToString() : $"{path}.{i}", depth + 1));
+    }
+    Console.WriteLine($"\nwalked {nodes} visible elements — {hits.Count} text line(s) matching Ritual advisor keywords:\n");
+    foreach (var h in hits.OrderBy(h => h.path, StringComparer.Ordinal))
+        Console.WriteLine($"  [{h.path}] 0x{h.el:X} flags=0x{h.flags:X8}  \"{h.text.Replace("\n", "\\n")}\"");
+    if (hits.Count == 0) Console.WriteLine("(none — run with the tribute shop open; compare with --ui-text --text Ritual)");
+    return 0;
+}
+
 // ── Raw element/struct qword dumper: --eldump 0xADDR [--span N]. Every qword annotated with item-entity /
 // string / small-int (cost candidate). Used to find the tribute-cost field offset within a reward tile.
 static int RunElDump(MemoryReader reader, nint addr, int span)
@@ -4819,6 +4880,48 @@ static int RunLootResolve(ProcessHandle process, MemoryReader reader)
     }
     Console.WriteLine($"\n{labels} text element(s) in scope — these are the ONLY things the price matcher sees.");
     return 0;
+}
+
+// ── Waystone / Precursor Tablet probe: --waystone-probe [--secs N] ───────────────────────────────
+// Reuses the validated hover slot + InspectItem path. Prints hovered metadata, names, kind/tier/uses,
+// ilvl, raw affixes, translations and the documented flag table. Validation only; sends no input.
+static int RunWaystoneProbe(ProcessHandle process, MemoryReader reader, int secs)
+{
+    var (_, state, _, _) = ResolveChain(process, reader);
+    if (state == 0) { Console.Error.WriteLine("Could not resolve chain (in game?)."); return 1; }
+    var live = new Poe2Live(reader, 0);
+    nint hwnd = 0;
+    try { using var game = System.Diagnostics.Process.GetProcessById(process.ProcessId); hwnd = game.MainWindowHandle; } catch { }
+    if (hwnd == 0) hwnd = Win.GetForegroundWindow();
+    if (hwnd == 0 || !Win.GetClientRect(hwnd, out var rc) || rc.right <= 0 || rc.bottom <= 0)
+    { Console.Error.WriteLine("Could not resolve the game window rect."); return 1; }
+    float width = rc.right, height = rc.bottom;
+    var until = Environment.TickCount64 + Math.Max(1, secs) * 1000;
+    while (Environment.TickCount64 < until)
+    {
+        if (Win.GetCursorPos(out var pt) && Win.ScreenToClient(hwnd, ref pt) &&
+            live.ReadHoveredItem(state, width, height, pt.X, pt.Y) is { } h)
+        {
+            var inspection = live.InspectItem(h.Item, h.Identified);
+            var mods = inspection?.Affixes.Select(a => new WaystoneInputMod(a.Kind.ToString(), a.Id, a.Values.ToArray())).ToArray();
+            var analysis = WaystoneTabletAnalyzer.Analyze(inspection?.Metadata, h.Name, h.Identified, inspection?.ItemLevel, mods);
+            Console.WriteLine($"metadata: {inspection?.Metadata ?? "(unreadable)"}");
+            Console.WriteLine($"name: raw=\"{(h.Name ?? "")}\" english=\"{analysis.BaseName}\"");
+            Console.WriteLine($"kind: {analysis.Kind}  tier={analysis.Tier?.ToString() ?? "unknown"}  areaLevel={analysis.AreaLevel?.ToString() ?? "unknown"}  tabletType={analysis.TabletType ?? "unknown"}  uses={analysis.Uses?.ToString() ?? "unknown"}  ilvl={analysis.ItemLevel?.ToString() ?? "unknown"}  identified={analysis.Identified}");
+            Console.WriteLine($"flags: danger=[{string.Join(", ", analysis.DangerFlags)}] reward=[{string.Join(", ", analysis.RewardFlags)}] score={analysis.Score} hint={analysis.KeepHint}");
+            Console.WriteLine($"search: {analysis.SearchText}");
+            foreach (var mod in analysis.Mods)
+            {
+                Console.WriteLine($"  {mod.Kind} {mod.RawText}");
+                foreach (var line in mod.Lines) Console.WriteLine($"    -> {line}");
+                Console.WriteLine($"    flags: {(mod.Flags.Count > 0 ? string.Join(", ", mod.Flags) : "(unknown)")}  fallback={mod.IsFallback}  unknown={mod.IsUnknown}");
+            }
+            return 0;
+        }
+        Thread.Sleep(150);
+    }
+    Console.Error.WriteLine("No hovered item found during --waystone-probe window.");
+    return 1;
 }
 
 // ── Hovered ITEM discovery: --itemhover [--secs N]. The feature bridge for a hover-price tooltip that works
