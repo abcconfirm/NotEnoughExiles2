@@ -7,17 +7,31 @@ try { Console.Title = RuntimeIdentity.Name; } catch { /* no console attached */ 
 Console.WriteLine($"{RuntimeIdentity.Name} — map/radar overlay");
 Console.WriteLine("=============================");
 
-AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+AppDomain.CurrentDomain.UnhandledException += (_, e) => RecordFailure(e.ExceptionObject);
+
+static void LogLifecycle(string reason)
 {
-    Console.Error.WriteLine(e.ExceptionObject);
+    try
+    {
+        File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "session.log"),
+            $"{DateTimeOffset.Now:O} {Environment.ProcessId} {reason}\n");
+    }
+    catch (IOException) { }
+    catch (UnauthorizedAccessException) { }
+}
+
+static void RecordFailure(object error)
+{
+    // A closed console pipe must not prevent the crash report from reaching disk.
+    LogLifecycle($"exception {error.GetType().Name}");
     try
     {
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
-            $"{DateTime.Now:O}\n{e.ExceptionObject}\n");
+            $"{DateTime.Now:O}\n{error}\n");
     }
     catch { /* best-effort diagnostics */ }
-};
-
+    try { Console.Error.WriteLine(error); } catch (IOException) { }
+}
 var pidIndex = Array.IndexOf(args, "--pid");
 if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex + 1], out _)))
 {
@@ -48,17 +62,13 @@ using var app = new RadarApp(process, reader, slot);
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; app.RequestShutdown(); };
 try
 {
+    LogLifecycle("running");
     app.Run();
+    LogLifecycle(app.ExitReason);
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine(ex);
-    try
-    {
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
-            $"{DateTime.Now:O}\n{ex}\n");
-    }
-    catch { /* best-effort diagnostics */ }
+    RecordFailure(ex);
     return 1;
 }
 

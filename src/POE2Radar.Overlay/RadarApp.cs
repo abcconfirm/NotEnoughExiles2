@@ -339,7 +339,13 @@ public sealed class RadarApp : IDisposable
     // ── Collapsible "POE2Radar" navigation menu widget state (drawn always-on; persisted corner). ──
     private bool _navMenuExpanded;                                       // dropdown open? (default collapsed)
 
-    public void RequestShutdown() => _shutdown = true;
+    public string ExitReason { get; private set; } = "window quit";
+
+    public void RequestShutdown(string reason = "console interrupt")
+    {
+        ExitReason = reason;
+        _shutdown = true;
+    }
 
     public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot)
     {
@@ -2583,7 +2589,7 @@ public sealed class RadarApp : IDisposable
     private void HandleHotkeys()
     {
         // F9 quits the overlay (besides the tray-icon Exit).
-        if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown(); }
+        if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown("F9"); }
 
         // F12 opens the web dashboard in the default browser — only while PoE2 is the foreground
         // window (debounced). Purely launches a browser; sends nothing to the game.
