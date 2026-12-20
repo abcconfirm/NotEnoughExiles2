@@ -64,7 +64,7 @@ internal sealed class ItemPanelScanner : IDisposable
                 IReadOnlyList<StashValuation.PanelResult> values = [];
                 var priceRevision = prices.Revision;
                 var waystones = waystoneOn ? new WaystoneSnapshot([], true) : WaystoneSnapshot.Empty;
-                if (items || indicators.PotentialItemPanel)
+                if (MapPanelPolicy.ShouldScanOpenPanels(items, indicators.PotentialItemPanel))
                 {
                     var scan = _reader.ScanOpenItemPanels(state, width, height, value, true, highlight || waystoneOn, ct);
                     foreach (var slot in scan.Slots)

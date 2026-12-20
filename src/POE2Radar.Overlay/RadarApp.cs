@@ -969,23 +969,25 @@ public sealed class RadarApp : IDisposable
         _runeRender = new RuneRender(labels.Count > 0, labels);
     }
 
-    /// <summary>Publish available stock and a whole-lot estimate using the game's I Want / I Have order.</summary>
-    private void UpdateCurrencyExchange(nint inGameState)
+    /// <summary>Publish available stock and a whole-lot estimate using the game's I Want / I Have order.
+    /// Returns whether this tick read the panel and the resolved panel element (0 when closed) so the
+    /// panel monitor can reuse the same-tick observation instead of probing the exchange twice.</summary>
+    private (bool Read, nint Panel) UpdateCurrencyExchange(nint inGameState)
     {
         var cfg = _settings.CurrencyExchange;
         if (!cfg.Enabled)
         {
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
-            return;
+            return (false, 0);
         }
         var scanNow = DateTime.UtcNow;
-        if (scanNow < _nextExchangeScanUtc) return;
+        if (scanNow < _nextExchangeScanUtc) return (false, 0);
         _nextExchangeScanUtc = scanNow.AddMilliseconds(1000);
         var book = _exchange.Read(inGameState);
         if (!book.Open)
         {
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
-            return;
+            return (true, 0);
         }
 
         var offered = ExchangeGuide.Ladder(book.Offered, reverse: false, 64);
@@ -1042,6 +1044,7 @@ public sealed class RadarApp : IDisposable
 
         _exchangeRender = new ExchangeRender(true, visibleOffered, wanted, summary, haveQty, fillNote,
             panelX, panelY, _settings.CurrencyExchange.Collapsed, analysis);
+        return (true, book.PanelAddr);
     }
 
     /// <summary>Read the open ritual tribute shop (cheap when closed — gated on a shop-signature text element)
@@ -1596,7 +1599,7 @@ public sealed class RadarApp : IDisposable
         // atlas replaces it) without touching non-map overlays; Tab changes apply on this live read.
         var mapOverlay = inGame
             ? MapPanelPolicy.Decide(map.IsVisible, ar.Open, _gamePanels.Open,
-                _settings.ExperimentalFollowPanelMapShift, gameMapTransformAvailable: true)
+                _settings.ExperimentalFollowPanelMapShift, MapPanelPolicy.HasMapTransform(map))
             : new MapOverlayDecision(MapOverlayMode.Hidden, GamePanelKind.None, GamePanelKind.None, false);
         _mapVisible = mapOverlay.DrawMap;
 
@@ -1865,7 +1868,7 @@ public sealed class RadarApp : IDisposable
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
         // Book.Closed without resolving). Publishes its own _exchangeRender bundle.
-        UpdateCurrencyExchange(inGameState);
+        var exchangeObserved = UpdateCurrencyExchange(inGameState);
 
         // Loot-tag value chips — throttled, invisible-subtree-pruned UI scan; matches tag text → price.
         // Publishes its own _lootTags bundle (render thread re-reads each tag's live rect).
@@ -1914,7 +1917,8 @@ public sealed class RadarApp : IDisposable
         // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
         _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
             inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
-            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded));
+            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded,
+            exchangeReadThisTick: exchangeObserved.Read, exchangePanelThisTick: exchangeObserved.Panel));
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,

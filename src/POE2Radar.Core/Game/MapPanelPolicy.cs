@@ -55,9 +55,13 @@ public readonly record struct MapOverlayDecision(
 /// unchanged (the renderer adds no panel offset, so shifts already reflected by the game map are
 /// never double-applied); when no live map transform is available it falls back to hiding.</para>
 ///
-/// <para>The policy only controls the radar map bundle. Atlas mode and non-map overlays are
-/// decided independently by the renderer so price labels, hover cards, highlights, Exchange and
-/// the Atlas overlay are preserved.</para>
+/// <para>Any blocking panel also hides the closed-Tab world-path fallback so navigation lines do
+/// not draw over shops/panels; closing the panel restores normal paths. Atlas mode always takes
+/// precedence.</para>
+///
+/// <para>The policy only controls the radar map bundle/path layers. Atlas mode and non-map
+/// overlays (reward chips, hover cards, highlights, Exchange and other advisor overlays) are
+/// decided independently by the renderer so they are preserved.</para>
 /// </summary>
 public static class MapPanelPolicy
 {
@@ -68,6 +72,17 @@ public static class MapPanelPolicy
         GamePanelKind.RitualRewards | GamePanelKind.Runeforge | GamePanelKind.CurrencyExchange;
 
     public const GamePanelKind BlockingPanels = SidePanels | FullscreenPanels;
+
+    /// <summary>True only when the live map element yielded a usable transform (not the zero/default
+    /// struct from a missing or closed map element) so the experimental follow path fails closed.</summary>
+    public static bool HasMapTransform(Poe2Live.MapUi map) =>
+        float.IsFinite(map.Zoom) && map.Zoom > 0f &&
+        float.IsFinite(map.ShiftX) && float.IsFinite(map.ShiftY);
+
+    /// <summary>Panel detection runs even with every optional item feature off; the lightweight
+    /// indicator pass gates only the heavier item-slot scan.</summary>
+    public static bool ShouldScanOpenPanels(bool itemFeaturesEnabled, bool potentialItemPanel) =>
+        itemFeaturesEnabled || potentialItemPanel;
 
     /// <summary>Single map-center formula used by the renderer. Only the game's live MapUi shift
     /// (plus the existing default shift and manual calibration) is applied — panel awareness never
@@ -82,7 +97,7 @@ public static class MapPanelPolicy
         bool atlasOpen,
         GamePanelKind openPanels,
         bool experimentalFollowSidePanelShift = false,
-        bool gameMapTransformAvailable = true)
+        bool gameMapTransformAvailable = false)
     {
         var atlas = atlasOpen || (openPanels & GamePanelKind.Atlas) != 0;
         var allOpen = openPanels | (atlas ? GamePanelKind.Atlas : GamePanelKind.None);
@@ -92,18 +107,18 @@ public static class MapPanelPolicy
             // The renderer's Atlas branch replaces the radar map; keep the atlas overlay itself intact.
             return new(MapOverlayMode.Hidden, allOpen, blocking | GamePanelKind.Atlas, false);
         }
+        if (blocking != GamePanelKind.None)
+        {
+            // Experimental follow only applies to the Tab map itself, and only for pure side
+            // panels with a live game transform. With Tab closed, or any missing transform /
+            // fullscreen panel, blocking panels also hide the world-path fallback.
+            if (mapVisible && experimentalFollowSidePanelShift && gameMapTransformAvailable &&
+                (blocking & ~SidePanels) == GamePanelKind.None)
+                return new(MapOverlayMode.Map, allOpen, blocking, true);
+            return new(MapOverlayMode.Hidden, allOpen, blocking, false);
+        }
         if (!mapVisible)
             return new(MapOverlayMode.WorldPaths, allOpen, blocking, false);
-        if (blocking == GamePanelKind.None)
-            return new(MapOverlayMode.Map, allOpen, blocking, false);
-
-        // Experimental: only single-side item panels can defer to the game's own live map transform.
-        // Any fullscreen panel, or a missing map transform, stays conservatively hidden. Drawing the
-        // map here uses the existing MapUi.Shift path unchanged -> no extra/duplicate offset.
-        if (experimentalFollowSidePanelShift && gameMapTransformAvailable &&
-            (blocking & ~SidePanels) == GamePanelKind.None)
-            return new(MapOverlayMode.Map, allOpen, blocking, true);
-
-        return new(MapOverlayMode.Hidden, allOpen, blocking, false);
+        return new(MapOverlayMode.Map, allOpen, blocking, false);
     }
 }

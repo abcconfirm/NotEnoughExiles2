@@ -26,7 +26,8 @@ public sealed class Poe2Runeforge
     private nint _panel;                 // cached recipes-container (0 = not resolved / panel closed)
     private nint _viewport;              // cached scrollable viewport element (holds the scroll offset)
     private DateTime _nextResolveUtc = DateTime.MinValue;
-    private const int ResolveThrottleMs = 1000; // fingerprint walk is cheap, but no need every tick
+    private const int ResolveThrottleMs = 1000;       // open panel: re-walk structure ~1/s
+    private const int ClosedResolveThrottleMs = 200;  // closed: throttle fingerprint discovery instead of every tick
 
     public Poe2Runeforge(MemoryReader reader) => _reader = reader;
 
@@ -37,31 +38,43 @@ public sealed class Poe2Runeforge
     /// <summary>True on the last <see cref="ReadRewards"/> call the panel was open + resolved.</summary>
     public bool PanelOpen { get; private set; }
 
+    /// <summary>Resolved panel container from the last <see cref="ReadRewards"/> call (0 when closed).
+    /// Cached panel visibility is revalidated every call so closing clears immediately.</summary>
+    public nint PanelAddr { get; private set; }
+
     /// <summary>Resolve the panel (cached, throttled) and read the visible reward rows with screen rects
     /// for a window of <paramref name="winW"/>×<paramref name="winH"/> pixels. Empty when the panel is
-    /// closed / not in the rune-crafting UI. Cheap when closed (the walk bails at the visible-gate step).</summary>
+    /// closed / not in the rune-crafting UI. Cheap when closed (the walk is throttled and the cached
+    /// element is validated against live hierarchy visibility each call).</summary>
     public List<RuneReward> ReadRewards(nint inGameState, float winW, float winH)
     {
         PanelOpen = false;
+        PanelAddr = 0;
         var result = new List<RuneReward>();
         var gameUi = Ptr(inGameState + Poe2.InGameState.UiRoot);
-        if (gameUi == 0) { _panel = 0; return result; }
+        if (gameUi == 0) { _panel = 0; _viewport = 0; return result; }
 
-        // Re-resolve on a throttle, or immediately when we have no cached panel (so it appears promptly
-        // on open). Resolution returns 0 when the gate element is hidden — i.e. the panel is closed —
-        // and the panel UiElement is recreated on close/reopen, so a periodic re-walk self-heals a stale
-        // cache. Between walks the cached recipes-container is reused (only the rows are re-read).
+        // The cached container is validated live every call; a closed/hidden or recreated panel
+        // clears immediately instead of sticking until the next structural fingerprint walk.
+        // Re-resolve on a throttle, or immediately after invalidation (then throttle the retry).
         var now = DateTime.UtcNow;
-        if (_panel == 0 || now >= _nextResolveUtc)
+        if (_panel != 0 && !IsPanelLive(_panel))
         {
-            _nextResolveUtc = now.AddMilliseconds(ResolveThrottleMs);
+            _panel = 0;
+            _viewport = 0;
+            _nextResolveUtc = now;
+        }
+        if (now >= _nextResolveUtc)
+        {
             _viewport = 0;
             _panel = Walk(gameUi, 0);
+            _nextResolveUtc = now.AddMilliseconds(_panel != 0 ? ResolveThrottleMs : ClosedResolveThrottleMs);
         }
         if (_panel == 0) return result;
 
-        if (!Children(_panel, out var first, out var n)) { _panel = 0; return result; }
+        if (!Children(_panel, out var first, out var n)) { _panel = 0; _viewport = 0; return result; }
         PanelOpen = true;
+        PanelAddr = _panel;
 
         var scroll = ReadScroll(_viewport);
         for (long i = 0; i < n; i++)
@@ -216,6 +229,21 @@ public sealed class Poe2Runeforge
     private bool Visible(nint el)
         => _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var f)
            && (f & (1u << Poe2.UiElement.FlagVisibleBit)) != 0;
+
+    /// <summary>Fast stale-panel check: self pointer plus visible flags on the parent chain (no tree walk).</summary>
+    private bool IsPanelLive(nint panel)
+    {
+        if (panel == 0 || Ptr(panel + Poe2.UiElement.Self) != panel) return false;
+        var cur = panel;
+        for (var depth = 0; cur != 0 && depth < 32; depth++)
+        {
+            if (!Visible(cur)) return false;
+            var parent = Ptr(cur + Poe2.UiElement.Parent);
+            if (parent == cur) return true;
+            cur = parent;
+        }
+        return cur == 0;
+    }
 
     private bool Children(nint el, out nint first, out long n)
     {
