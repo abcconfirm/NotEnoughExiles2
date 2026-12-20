@@ -872,7 +872,7 @@ internal static class DashboardHtml
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
           <div class="card" style="grid-column:1/-1">
             <h3>General Pricing <span class="tag">&middot; poe.ninja</span></h3>
-            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
+            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league, cached for 2 hours and refreshed in the background.</div></div>
             <div class="row"><div class="rl">Price league<small>leave blank to auto-detect your league (HC/SC/Standard) from the game</small></div>
               <input class="numin" type="text" id="giLeague" data-gi="league" placeholder="auto-detect" style="width:200px"></div>
             <div class="row"><div class="rl">Low-listing warning<small>flag a price backed by fewer than N live listings with a &ldquo;?&rdquo; (possible mislisting). 0 = never flag</small></div>
@@ -1246,9 +1246,9 @@ async function pollPrices(){
     if(lg && p.league) lg.placeholder = p.league + ' (auto)';
     if(st){
       st.textContent = p.loaded
-        ? `${p.league||'?'} — ${p.count||0} items loaded`
+        ? `${p.league||'?'} — ${p.count||0} items loaded${p.stale?' (stale)':''}${p.refreshing?' · refreshing…':''}`
         : (p.status||'loading…');
-      st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
+      st.style.color = p.loaded && !p.stale ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
     }
     const cl=$('#ceLeague'); if(cl && p.league) cl.placeholder = p.league + ' (auto)';
   }catch(e){}
@@ -2323,10 +2323,10 @@ function renderState(){
     mc.hidden=false;
     ml.innerHTML = monos.map(m=>{
       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
-      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
+      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+'ex</b> · '):'')
                 + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
-        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
+        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+'ex</span></div>').join('');
       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
            + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
     }).join('');
@@ -2462,7 +2462,7 @@ function renderExpeditionLive(){
         chip('Remnants', d.remnantCount) +
         chip('Runic', d.runicCount, '#73a6ff') +
         chip('Chests', d.chestCount, '#e6c84d') +
-        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+'ex)', '#66e066') : '') +
         (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
         (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
         (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
@@ -2473,7 +2473,7 @@ function renderExpeditionLive(){
   if(d.plan && d.plan.steps && d.plan.steps.length){
     sw.hidden = false;
     hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
-      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+'ex</b>' : '')
       + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
       + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
     tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'

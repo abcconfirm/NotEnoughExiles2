@@ -9,7 +9,8 @@ namespace POE2Radar.Overlay.Items;
 internal sealed class ItemPanelScanner : IDisposable
 {
     private sealed record Frame(nint Area, ItemHighlightSettings Settings, long ReadAt, float Width, float Height,
-        IReadOnlyList<ItemSlotHighlight> Marks, StashValueSettings ValuationSettings, IReadOnlyList<StashValuation.PanelResult> Values);
+        IReadOnlyList<ItemSlotHighlight> Marks, StashValueSettings ValuationSettings, IReadOnlyList<StashValuation.PanelResult> Values,
+        long PriceRevision);
 
     private readonly Poe2Live _reader;
     private readonly CancellationTokenSource _stop = new();
@@ -51,23 +52,26 @@ internal sealed class ItemPanelScanner : IDisposable
                     marks.Add(new(slot.Element, slot.Item.ItemAddr, slot.X, slot.Y, slot.W, slot.H, match.Badge, match.Color));
                     if (marks.Count >= 64) break;
                 }
+                var priceRevision = prices.Revision;
                 var values = value ? StashValuation.Build(scan, valuation,
                     item => item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
                         item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null,
                     prices.Format, minQuantity) : [];
-                if (!ct.IsCancellationRequested) _frame = new(area, settings, Environment.TickCount64, width, height, marks, valuation, values);
+                if (!ct.IsCancellationRequested) _frame = new(area, settings, Environment.TickCount64, width, height, marks, valuation, values, priceRevision);
             }
             catch (Exception ex) { _frame = null; Console.Error.WriteLine($"Item panel read failed: {ex.Message}"); }
         });
     }
 
     /// <summary>Validate representative slots at a bounded cadence; rescan all values off-thread.</summary>
-    public StashValueSnapshot VisibleValues(Poe2Live reader, nint area, float width, float height, StashValueSettings settings)
+    public StashValueSnapshot VisibleValues(Poe2Live reader, nint area, float width, float height, StashValueSettings settings,
+        long priceRevision)
     {
         var frame = _frame;
         var now = Environment.TickCount64;
-        if (!settings.Enabled || frame == null || frame.Area != area || !ReferenceEquals(frame.ValuationSettings, settings) ||
-            now - frame.ReadAt > 1500 || frame.Width != width || frame.Height != height)
+        if (!settings.Enabled || frame == null || frame.Area != area || frame.PriceRevision != priceRevision ||
+            !ReferenceEquals(frame.ValuationSettings, settings) || now - frame.ReadAt > 1500 ||
+            frame.Width != width || frame.Height != height)
         {
             _valueFrame = null;
             return _visibleValues = StashValueSnapshot.Empty;
@@ -82,8 +86,8 @@ internal sealed class ItemPanelScanner : IDisposable
         return _visibleValues = new(visible.SelectMany(v => v.Labels).ToArray(), visible.Select(v => v.Panel).ToArray());
     }
 
-    public StashValueSnapshot CurrentValues => _frame is { } frame && Environment.TickCount64 - frame.ReadAt <= 1500
-        ? _visibleValues : StashValueSnapshot.Empty;
+    public StashValueSnapshot CurrentValues(long priceRevision) => _frame is { } frame && frame.PriceRevision == priceRevision &&
+        Environment.TickCount64 - frame.ReadAt <= 1500 ? _visibleValues : StashValueSnapshot.Empty;
 
     // Render thread. Validate cached slots and their current screen geometry at a limited cadence.
     public IReadOnlyList<ItemSlotHighlight> Visible(Poe2Live renderReader, nint area, float width, float height, ItemHighlightSettings settings)

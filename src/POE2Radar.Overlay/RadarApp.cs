@@ -61,6 +61,7 @@ public sealed class RadarApp : IDisposable
     private int _landmarkStoreGen;
     private int _appliedClusterGap;
     private string _appliedLeague = "";
+    private long _appliedPriceRevision = long.MinValue;
     private nint _areaInstanceForApi;   // current AreaInstance, for the /api/tiles tile-path lookup
     private nint _inGameStateForApi;    // current InGameState, for the /api/atlas node read
     private volatile RadarState _state = RadarState.Empty;
@@ -677,7 +678,7 @@ public sealed class RadarApp : IDisposable
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues, GrindJson, ResetGrind);
+                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -708,6 +709,9 @@ public sealed class RadarApp : IDisposable
         exPerChaos = _priceBook.ExPerChaos,
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
+        stale = _priceBook.IsStale,
+        refreshing = _priceBook.Refreshing,
+        refreshIntervalMinutes = _priceBook.RefreshIntervalMinutes,
     };
 
     /// <summary>Compact live map/session grind snapshot for GET /api/grind and the Session aside.</summary>
@@ -1646,7 +1650,7 @@ public sealed class RadarApp : IDisposable
             Expedition: expOverlay,
             ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height, _settings.ItemHighlight) : null,
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
-                _window.Width, _window.Height, _settings.StashValue), StashValueConfig: _settings.StashValue,
+                _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
@@ -1772,6 +1776,18 @@ public sealed class RadarApp : IDisposable
 
         // Resolve + price unique ground drops (art basename → name + ex value) for the loot overlay.
         _priceBook.RefreshIfDue();
+        // A price swap/league clear changes displayed values: force throttled price consumers to refresh
+        // on this tick so stale prices from a prior league/feed don't linger.
+        var priceRevision = _priceBook.Revision;
+        if (priceRevision != _appliedPriceRevision)
+        {
+            _appliedPriceRevision = priceRevision;
+            _nextLootScanUtc = DateTime.MinValue;
+            _nextRitualScanUtc = DateTime.MinValue;
+            _nextHoverScanUtc = DateTime.MinValue;
+            _lastHoverX = _lastHoverY = int.MinValue;
+            _nextMonolithRead = 0;
+        }
         var itemLabels = BuildItemLabels();
         UpdateGrind(areaHash, areaCode, areaLevel);
 

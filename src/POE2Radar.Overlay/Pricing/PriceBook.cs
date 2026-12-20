@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -63,6 +65,7 @@ public sealed class PriceBook
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
+    private const string NinjaLeagues = "https://poe.ninja/poe2/api/economy/leagues";
     private const int CacheVersion = 3;
 
     private static readonly HttpClient Http = CreateHttp();
@@ -74,34 +77,68 @@ public sealed class PriceBook
     };
 
     private readonly string _cachePath;
+    private readonly Func<DateTime> _utcNow;
+    private readonly Func<string, Task<string>> _getStringAsync;
     private readonly object _gate = new();
-
-    // Atomically-swapped snapshots (volatile; lock-free reads on the tick/render thread).
-    private volatile Dictionary<string, PricedItem> _byArt = new(StringComparer.OrdinalIgnoreCase);
-    private volatile Dictionary<string, PricedItem> _byName = new(StringComparer.OrdinalIgnoreCase);
-
-    private volatile bool _fetching;
-    private DateTime _lastFetchUtc = DateTime.MinValue;
-    private DateTime _lastAttemptUtc = DateTime.MinValue;
-    private string _league = "";
-    private string? _leagueOverride;
-    private volatile string? _detectedLeague; // league name read from game memory (Poe2Live.LeagueName)
-
-    public double ExPerDivine { get; private set; } = 1;
-    public double ExPerChaos { get; private set; } = 1;
-    public bool IsLoaded => _byName.Count > 0 || _byArt.Count > 0;
-    public int ItemCount => _byArt.Count + _byName.Count;
-    public string League => _league;
-    public string Status { get; private set; } = "not started";
-    public DateTime LastFetchUtc => _lastFetchUtc;
-    public int RefreshIntervalMinutes { get; set; } = 30;
 
     private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1);
 
-    public PriceBook(string cachePath, string? leagueOverride = null)
+    // One immutable published view: indices, rates, league and fetch time always move together.
+    private sealed record Snapshot(
+        Dictionary<string, PricedItem> ByArt,
+        Dictionary<string, PricedItem> ByName,
+        double ExPerDivine,
+        double ExPerChaos,
+        string League,
+        string? SourceLeague,
+        DateTime FetchedUtc)
+    {
+        public bool HasData => ByName.Count > 0 || ByArt.Count > 0;
+    }
+
+    private static readonly Snapshot Empty = new(
+        new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase),
+        new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase),
+        1, 1, "", null, DateTime.MinValue);
+
+    // Atomically-swapped snapshots (volatile; lock-free reads on the tick/render thread).
+    private volatile Snapshot _snapshot = Empty;
+    private volatile bool _fetching;
+    private volatile string _status = "not started";
+    private Task? _refreshTask;
+    private long _revision;
+    private int _generation;
+    private DateTime _retryAfterUtc = DateTime.MinValue;
+    private string? _leagueOverride;
+    private string? _detectedLeague; // league name read from game memory (Poe2Live.LeagueName)
+
+    public double ExPerDivine => _snapshot.ExPerDivine;
+    public double ExPerChaos => _snapshot.ExPerChaos;
+    public bool IsLoaded => _snapshot.HasData;
+    public int ItemCount
+    {
+        get { var snap = _snapshot; return snap.ByArt.Count + snap.ByName.Count; }
+    }
+    public string League => _snapshot.League;
+    public string Status => _status;
+    public DateTime LastFetchUtc => _snapshot.FetchedUtc;
+    public int RefreshIntervalMinutes { get; set; } = 120;
+    public int RetryIntervalMinutes { get; set; } = 15;
+    public bool Refreshing => _fetching;
+    public long Revision => Interlocked.Read(ref _revision);
+    public bool IsStale => !IsFresh(_snapshot, _utcNow());
+    public Task PendingRefresh
+    {
+        get { lock (_gate) return _refreshTask ?? Task.CompletedTask; }
+    }
+
+    public PriceBook(string cachePath, string? leagueOverride = null, Func<DateTime>? utcNow = null,
+        Func<string, Task<string>>? getStringAsync = null)
     {
         _cachePath = cachePath;
-        _leagueOverride = string.IsNullOrWhiteSpace(leagueOverride) ? null : leagueOverride.Trim();
+        _leagueOverride = NormalizeLeague(leagueOverride);
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _getStringAsync = getStringAsync ?? (url => Http.GetStringAsync(url));
         TryLoadCache();
     }
 
@@ -112,29 +149,62 @@ public sealed class PriceBook
         return c;
     }
 
-    /// <summary>Set/clear a manual league (e.g. from settings); triggers a refresh if it changed.</summary>
+    private static string? NormalizeLeague(string? league) =>
+        string.IsNullOrWhiteSpace(league) ? null : league.Trim();
+
+    private bool IsFresh(Snapshot snap, DateTime now)
+    {
+        if (!snap.HasData || snap.FetchedUtc == DateTime.MinValue) return false;
+        var age = now - snap.FetchedUtc;
+        return age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(Math.Max(0, RefreshIntervalMinutes));
+    }
+
+    private static bool MatchesDetected(Snapshot snap, string detected) =>
+        string.Equals(snap.League, detected, StringComparison.OrdinalIgnoreCase) ||
+        (snap.SourceLeague != null && string.Equals(snap.SourceLeague, detected, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Set/clear a manual league (e.g. from settings); re-fetches only if the effective league changed.</summary>
     public void SetLeagueOverride(string? league)
     {
-        var v = string.IsNullOrWhiteSpace(league) ? null : league.Trim();
-        if (v == _leagueOverride) return;
-        _leagueOverride = v;
-        _lastFetchUtc = DateTime.MinValue; // force the next RefreshIfDue to re-fetch
-        _lastAttemptUtc = DateTime.MinValue;
+        var v = NormalizeLeague(league);
+        lock (_gate)
+        {
+            if (string.Equals(v, _leagueOverride, StringComparison.Ordinal)) return;
+            _leagueOverride = v;
+            if (v != null && _snapshot.HasData && string.Equals(_snapshot.League, v, StringComparison.OrdinalIgnoreCase))
+                return; // already holding this league's data; preserve its freshness
+            var detected = _detectedLeague;
+            if (v == null && detected != null && _snapshot.HasData && MatchesDetected(_snapshot, detected))
+                return;
+            InvalidateLocked(v != null ? $"waiting for prices for '{v}'" :
+                detected != null ? $"waiting for prices for '{detected}'" : "auto-detect league");
+        }
     }
 
     /// <summary>Report the league read from game memory (Poe2Live.LeagueName, e.g. "HC Runes of Aldur").
     /// When no manual override is set, this is what we price against — it disambiguates the softcore vs
-    /// hardcore league that poe2scout reports both as current. Triggers a re-fetch when it changes.</summary>
+    /// hardcore league that poe2scout reports both as current. A matching cache/current league keeps its
+    /// two-hour freshness; a different league drops stale data and triggers a fetch.</summary>
     public void SetDetectedLeague(string? league)
     {
-        var v = string.IsNullOrWhiteSpace(league) ? null : league.Trim();
-        if (v == _detectedLeague) return;
-        _detectedLeague = v;
-        if (_leagueOverride == null)
+        var v = NormalizeLeague(league);
+        lock (_gate)
         {
-            _lastFetchUtc = DateTime.MinValue;
-            _lastAttemptUtc = DateTime.MinValue;
+            if (string.Equals(v, _detectedLeague, StringComparison.Ordinal)) return;
+            _detectedLeague = v;
+            if (_leagueOverride != null || v == null) return;
+            if (_snapshot.HasData && MatchesDetected(_snapshot, v)) return;
+            InvalidateLocked($"waiting for prices for '{v}'");
         }
+    }
+
+    private void InvalidateLocked(string status)
+    {
+        _snapshot = Empty;
+        Interlocked.Increment(ref _revision);
+        _generation++;
+        _retryAfterUtc = DateTime.MinValue;
+        _status = status;
     }
 
     /// <summary>Call periodically (cheap when not due). Kicks a background fetch when stale and not already running.</summary>
@@ -153,27 +223,63 @@ public sealed class PriceBook
         lock (_gate)
         {
             if (_fetching) return;
-            var now = DateTime.UtcNow;
-            if (!force && (now - _lastFetchUtc < TimeSpan.FromMinutes(RefreshIntervalMinutes) ||
-                           now - _lastAttemptUtc < TimeSpan.FromMinutes(5))) return;
-            _lastAttemptUtc = now;
+            var now = _utcNow();
+            var snap = _snapshot;
+            var targetOverride = _leagueOverride;
+            var detected = _detectedLeague;
+            if (targetOverride != null)
+            {
+                if (snap.HasData && !string.Equals(snap.League, targetOverride, StringComparison.OrdinalIgnoreCase))
+                {
+                    InvalidateLocked($"waiting for prices for '{targetOverride}'");
+                    snap = _snapshot;
+                }
+            }
+            else if (detected != null && snap.HasData && !MatchesDetected(snap, detected))
+            {
+                InvalidateLocked($"waiting for prices for '{detected}'");
+                snap = _snapshot;
+            }
+            if (!force)
+            {
+                if (now < _retryAfterUtc) return;
+                if (IsFresh(snap, now)) return;
+            }
+
+            string? resolved = null, source = null;
+            if (targetOverride != null)
+            {
+                resolved = targetOverride;
+                source = targetOverride;
+            }
+            else if (detected != null)
+            {
+                source = detected;
+                if (snap.HasData && MatchesDetected(snap, detected)) resolved = snap.League;
+            }
+            else if (snap.HasData)
+            {
+                resolved = snap.League; // transient missing detection keeps refreshing the loaded league
+            }
             _fetching = true;
+            _retryAfterUtc = DateTime.MinValue;
+            var generation = _generation;
+            _refreshTask = Task.Run(() => FetchAsync(generation, targetOverride, detected, resolved, source));
         }
-        _ = Task.Run(FetchAsync);
     }
 
     /// <summary>Look up a unique by its 2D-art basename (e.g. "Earthbound") — the in-game item read key.</summary>
     public PriceResult? TryByArt(string? artBasename, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(artBasename)) return null;
-        return Lookup(_byArt, artBasename.Trim(), baseType);
+        return Lookup(_snapshot.ByArt, artBasename.Trim(), baseType);
     }
 
     /// <summary>Look up any priced item (unique or currency) by display name.</summary>
     public PriceResult? TryByName(string? name, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return Lookup(_byName, Normalize(LocalizedItemNames.ToEnglish(name)), baseType);
+        return Lookup(_snapshot.ByName, Normalize(LocalizedItemNames.ToEnglish(name)), baseType);
     }
 
     // Entries for known base variants live in the same immutable index as their ordinary keys.
@@ -191,19 +297,28 @@ public sealed class PriceBook
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>
     public string Format(double ex)
     {
-        if (ExPerDivine > 1 && ex >= ExPerDivine) return $"{ex / ExPerDivine:0.##} div";
-        return $"{ex:0.##} ex";
+        if (!double.IsFinite(ex) || ex <= 0) return "";
+        var exPerDivine = ExPerDivine;
+        if (double.IsFinite(exPerDivine) && exPerDivine > 1 && ex >= exPerDivine)
+            return FormatNumber(ex / exPerDivine) + "div";
+        return FormatNumber(ex) + "ex";
     }
+
+    private static string FormatNumber(double value) => value >= 0.01
+        ? value.ToString("0.##", CultureInfo.InvariantCulture)
+        : value.ToString("0.####", CultureInfo.InvariantCulture);
 
     // ── fetch ────────────────────────────────────────────────────────────────
 
-    private async Task FetchAsync()
+    private async Task FetchAsync(int generation, string? leagueOverride, string? detected, string? resolved, string? source)
     {
         try
         {
-            Status = "fetching…";
-            var league = await ResolveLeagueAsync().ConfigureAwait(false);
-            if (string.IsNullOrEmpty(league)) { Status = "no league"; return; }
+            _status = "fetching…";
+            var league = leagueOverride ?? resolved;
+            if (string.IsNullOrEmpty(league))
+                league = await ResolveLeagueAsync(detected).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(league)) { Fail(generation, "no league"); return; }
             var lg = Uri.EscapeDataString(league);
 
             var byArt = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
@@ -224,31 +339,50 @@ public sealed class PriceBook
                 exPerChaos ??= core?.ExaltedPer("chaos");
             }
 
-            if (byArt.Count == 0 && byName.Count == 0) { Status = "fetch returned no rows"; return; }
+            if (byArt.Count == 0 && byName.Count == 0) { Fail(generation, "fetch returned no rows"); return; }
 
-            _byArt = byArt;
-            _byName = byName;
-            _league = league;
-            ExPerDivine = exPerDivine ?? 1;
-            ExPerChaos = exPerChaos ?? 1;
-            _lastFetchUtc = DateTime.UtcNow;
-            Status = $"loaded {byName.Count} by name + {byArt.Count} by art for '{league}'";
-            SaveCache();
+            var snap = new Snapshot(
+                byArt, byName,
+                exPerDivine is double d && double.IsFinite(d) && d > 0 ? d : 1,
+                exPerChaos is double c && double.IsFinite(c) && c > 0 ? c : 1,
+                league, source, _utcNow());
+            lock (_gate)
+            {
+                if (generation != _generation)
+                {
+                    _fetching = false; // stale fetch for a previous league; never publish it
+                    return;
+                }
+                _snapshot = snap;
+                Interlocked.Increment(ref _revision);
+                _fetching = false;
+                _retryAfterUtc = DateTime.MinValue;
+                _status = $"loaded {byName.Count} by name + {byArt.Count} by art for '{league}'";
+            }
+            SaveCache(snap);
         }
-        catch (Exception ex) { Status = $"fetch failed: {ex.Message}"; }
-        finally { _fetching = false; }
+        catch (Exception ex) { Fail(generation, $"fetch failed: {ex.Message}"); }
+    }
+
+    private void Fail(int generation, string status)
+    {
+        lock (_gate)
+        {
+            _fetching = false;
+            if (generation != _generation) return;
+            _retryAfterUtc = _utcNow().AddMinutes(Math.Max(0, RetryIntervalMinutes));
+            _status = status;
+        }
     }
 
     /// <summary>Resolve the configured or detected league to an economy ID. If the game has
     /// supplied neither, poe.ninja lists the active challenge league first.</summary>
-    private async Task<string> ResolveLeagueAsync()
+    private async Task<string> ResolveLeagueAsync(string? detected)
     {
-        if (_leagueOverride != null) return _leagueOverride;
-        var detected = _detectedLeague;
         List<NinjaLeague> leagues;
         try
         {
-            var json = await Http.GetStringAsync("https://poe.ninja/poe2/api/economy/leagues").ConfigureAwait(false);
+            var json = await _getStringAsync(NinjaLeagues).ConfigureAwait(false);
             leagues = JsonSerializer.Deserialize<List<NinjaLeague>>(json, Json) ?? new();
         }
         catch
@@ -269,65 +403,80 @@ public sealed class PriceBook
     private async Task<NinjaCore?> FetchExchangeAsync(string leagueEscaped, string type,
         Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
+        var url = $"{NinjaExchange}?league={leagueEscaped}&type={type}";
+        NinjaOverview? data;
         try
         {
-            var url = $"{NinjaExchange}?league={leagueEscaped}&type={type}";
-            var data = JsonSerializer.Deserialize<NinjaOverview>(await Http.GetStringAsync(url).ConfigureAwait(false), Json);
-            if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate) return null;
-
-            // items[] maps id → name/image; join the priced lines[] to it by id.
-            var meta = new Dictionary<string, NinjaItem>(StringComparer.Ordinal);
-            if (data.Items != null)
-                foreach (var it in data.Items)
-                    if (!string.IsNullOrEmpty(it.Id)) meta[it.Id] = it;
-
-            foreach (var ln in data.Lines)
-            {
-                if (ln.Id.ValueKind != JsonValueKind.String) continue; // exchange ids are strings
-                var id = ln.Id.GetString();
-                if (string.IsNullOrEmpty(id) || !meta.TryGetValue(id, out var m)) continue;
-                if (string.IsNullOrWhiteSpace(m.Name) || ln.PrimaryValue <= 0) continue;
-                var ex = ln.PrimaryValue * rate;
-                var qty = (int)Math.Clamp(ln.VolumePrimaryValue ?? 0, 0, int.MaxValue);
-                var units = ln.VolumePrimaryValue is > 0
-                    ? (int)Math.Clamp(Math.Round(ln.VolumePrimaryValue.Value / ln.PrimaryValue), 1, int.MaxValue) : -1;
-                var item = new PricedItem(m.Name.Trim(), ex, qty, type, units);
-                Upsert(byName, Normalize(m.Name), item);
-                var art = ArtBasenameFromIcon(m.Image);
-                if (art != null) Upsert(byArt, art, item, preferVolume: true);
-            }
-            return data.Core;
+            data = JsonSerializer.Deserialize<NinjaOverview>(await _getStringAsync(url).ConfigureAwait(false), Json);
         }
-        catch { return null; } // Categories can be unavailable in some leagues.
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+        {
+            return null; // Categories can be unavailable in some leagues.
+        }
+        catch (JsonException) { return null; }
+        if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate ||
+            !double.IsFinite(rate) || rate <= 0) return null;
+
+        // items[] maps id → name/image; join the priced lines[] to it by id.
+        var meta = new Dictionary<string, NinjaItem>(StringComparer.Ordinal);
+        if (data.Items != null)
+            foreach (var it in data.Items)
+                if (!string.IsNullOrEmpty(it.Id)) meta[it.Id] = it;
+
+        foreach (var ln in data.Lines)
+        {
+            if (ln.Id.ValueKind != JsonValueKind.String) continue; // exchange ids are strings
+            var id = ln.Id.GetString();
+            if (string.IsNullOrEmpty(id) || !meta.TryGetValue(id, out var m)) continue;
+            if (string.IsNullOrWhiteSpace(m.Name) || !double.IsFinite(ln.PrimaryValue) || ln.PrimaryValue <= 0) continue;
+            var ex = ln.PrimaryValue * rate;
+            if (!double.IsFinite(ex) || ex <= 0) continue;
+            var volume = ln.VolumePrimaryValue is double v && double.IsFinite(v) ? Math.Max(0, v) : 0;
+            var qty = (int)Math.Clamp(volume, 0, int.MaxValue);
+            var units = volume > 0
+                ? (int)Math.Clamp(Math.Round(volume / ln.PrimaryValue), 1, int.MaxValue) : -1;
+            var item = new PricedItem(m.Name.Trim(), ex, qty, type, units);
+            Upsert(byName, Normalize(m.Name), item);
+            var art = ArtBasenameFromIcon(m.Image);
+            if (art != null) Upsert(byArt, art, item, preferVolume: true);
+        }
+        return data.Core;
     }
 
     private async Task<NinjaCore?> FetchUniquesAsync(string leagueEscaped, string type,
         Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
+        var url = $"{NinjaStashItem}?league={leagueEscaped}&type={type}";
+        NinjaOverview? data;
         try
         {
-            var url = $"{NinjaStashItem}?league={leagueEscaped}&type={type}";
-            var data = JsonSerializer.Deserialize<NinjaOverview>(await Http.GetStringAsync(url).ConfigureAwait(false), Json);
-            if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate) return null;
-
-            foreach (var ln in data.Lines)
-            {
-                if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
-                var ex = ln.PrimaryValue * rate;
-                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
-                var key = Normalize(ln.Name);
-                Upsert(byName, key, item, preferVolume: true);
-                if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byName, VariantKey(key, ln.BaseType), item, preferVolume: true);
-                var art = ArtBasenameFromIcon(ln.Icon);
-                if (art != null)
-                {
-                    Upsert(byArt, art, item, preferVolume: true);
-                    if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byArt, VariantKey(art, ln.BaseType), item, preferVolume: true);
-                }
-            }
-            return data.Core;
+            data = JsonSerializer.Deserialize<NinjaOverview>(await _getStringAsync(url).ConfigureAwait(false), Json);
         }
-        catch { return null; }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+        {
+            return null;
+        }
+        catch (JsonException) { return null; }
+        if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate ||
+            !double.IsFinite(rate) || rate <= 0) return null;
+
+        foreach (var ln in data.Lines)
+        {
+            if (string.IsNullOrWhiteSpace(ln.Name) || !double.IsFinite(ln.PrimaryValue) || ln.PrimaryValue <= 0) continue;
+            var ex = ln.PrimaryValue * rate;
+            if (!double.IsFinite(ex) || ex <= 0) continue;
+            var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
+            var key = Normalize(ln.Name);
+            Upsert(byName, key, item, preferVolume: true);
+            if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byName, VariantKey(key, ln.BaseType), item, preferVolume: true);
+            var art = ArtBasenameFromIcon(ln.Icon);
+            if (art != null)
+            {
+                Upsert(byArt, art, item, preferVolume: true);
+                if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byArt, VariantKey(art, ln.BaseType), item, preferVolume: true);
+            }
+        }
+        return data.Core;
     }
 
     /// <summary>Insert/replace on a key collision. For uniques the common listing wins. By ART,
@@ -365,6 +514,7 @@ public sealed class PriceBook
     {
         public int Version { get; set; }
         public string League { get; set; } = "";
+        public string? SourceLeague { get; set; }
         public DateTime FetchedUtc { get; set; }
         public double ExPerDivine { get; set; }
         public double ExPerChaos { get; set; }
@@ -372,45 +522,62 @@ public sealed class PriceBook
         public Dictionary<string, PricedItem> ByName { get; set; } = new();
     }
 
+    private static DateTime AsUtc(DateTime t) => t == default ? DateTime.MinValue :
+        t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc);
+
     private void TryLoadCache()
     {
         try
         {
-            if (!File.Exists(_cachePath)) { Status = "no cache; will fetch"; return; }
+            if (!File.Exists(_cachePath)) { _status = "no cache; will fetch"; return; }
             var dto = JsonSerializer.Deserialize<CacheDto>(File.ReadAllText(_cachePath), Json);
             if (dto is null || dto.Version is < 1 or > CacheVersion)
             {
-                Status = "outdated price cache; will fetch";
+                _status = "outdated price cache; will fetch";
                 return;
             }
             // Honor a configured league: a cache for a different league shouldn't be used.
-            if (_leagueOverride != null && !string.Equals(dto.League, _leagueOverride, StringComparison.OrdinalIgnoreCase)) return;
-            _byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
-            _byName = new Dictionary<string, PricedItem>(dto.ByName, StringComparer.OrdinalIgnoreCase);
-            _league = dto.League;
-            _lastFetchUtc = dto.Version == CacheVersion ? dto.FetchedUtc : DateTime.MinValue;
-            if (dto.ExPerDivine > 0) ExPerDivine = dto.ExPerDivine;
-            if (dto.ExPerChaos > 0) ExPerChaos = dto.ExPerChaos;
-            Status = $"cache: {ItemCount} entries for '{_league}'";
+            if (_leagueOverride != null && !string.Equals(dto.League, _leagueOverride, StringComparison.OrdinalIgnoreCase))
+            {
+                _status = $"cache is for '{dto.League}'; will fetch '{_leagueOverride}'";
+                return;
+            }
+            var byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
+            var byName = new Dictionary<string, PricedItem>(dto.ByName, StringComparer.OrdinalIgnoreCase);
+            if (byArt.Count == 0 && byName.Count == 0) { _status = "empty price cache; will fetch"; return; }
+            var league = dto.League ?? "";
+            _snapshot = new Snapshot(byArt, byName,
+                double.IsFinite(dto.ExPerDivine) && dto.ExPerDivine > 0 ? dto.ExPerDivine : 1,
+                double.IsFinite(dto.ExPerChaos) && dto.ExPerChaos > 0 ? dto.ExPerChaos : 1,
+                league,
+                string.IsNullOrWhiteSpace(dto.SourceLeague) ? null : dto.SourceLeague.Trim(),
+                dto.Version == CacheVersion ? AsUtc(dto.FetchedUtc) : DateTime.MinValue);
+            Interlocked.Increment(ref _revision);
+            _status = $"cache: {byArt.Count + byName.Count} entries for '{league}'";
         }
-        catch (Exception ex) { Status = $"cache load failed: {ex.Message}"; }
+        catch (Exception ex) { _status = $"cache load failed: {ex.Message}"; }
     }
 
-    private void SaveCache()
+    private void SaveCache(Snapshot snap)
     {
+        var tmp = _cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(_cachePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var dto = new CacheDto
             {
-                Version = CacheVersion, League = _league, FetchedUtc = _lastFetchUtc,
-                ExPerDivine = ExPerDivine, ExPerChaos = ExPerChaos,
-                ByArt = new(_byArt), ByName = new(_byName),
+                Version = CacheVersion, League = snap.League, SourceLeague = snap.SourceLeague,
+                FetchedUtc = snap.FetchedUtc, ExPerDivine = snap.ExPerDivine, ExPerChaos = snap.ExPerChaos,
+                ByArt = new(snap.ByArt), ByName = new(snap.ByName),
             };
-            File.WriteAllText(_cachePath, JsonSerializer.Serialize(dto, Json));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(dto, Json));
+            File.Move(tmp, _cachePath, true);
         }
-        catch { }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+        }
     }
 
     // ── DTOs ─────────────────────────────────────────────────────────────────────
