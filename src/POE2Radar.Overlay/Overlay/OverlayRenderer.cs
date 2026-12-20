@@ -3,6 +3,7 @@ using System.Numerics;
 using POE2Radar.Core.Game;
 using POE2Radar.Core.Pathfinding;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Grind;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -138,6 +139,9 @@ public sealed class OverlayRenderer : IDisposable
                 else if (mapOverlay == MapOverlayMode.WorldPaths)
                     DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
                 // Hidden: a panel suppresses the map bundle; non-map overlays below still draw.
+
+                // Optional noninteractive map-grind HUD: small bottom-left panel, hidden over panels/Atlas.
+                DrawGrindHud(rt, ctx);
 
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
@@ -1518,6 +1522,35 @@ public sealed class OverlayRenderer : IDisposable
     {
         ("[TL]", "TopLeft"), ("[TR]", "TopRight"), ("[BL]", "BottomLeft"), ("[BR]", "BottomRight"),
     };
+
+    /// <summary>Small noninteractive map-grind HUD (bottom-left, nav-panel styling): active map
+    /// title/time, priced ground loot seen and session rate. Immutable preformatted snapshot from
+    /// the world thread; adds no clickable rects and draws nothing when ctx.GrindHud is null.</summary>
+    private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.GrindHud is not { HasActiveMap: true } hud) return;
+        if (ctx.WindowWidth < 40f || ctx.WindowHeight < 40f) return;
+        const float pad = 6f, lineH = 15f, margin = 8f;
+        var width = MathF.Min(NavPanelW, MathF.Max(60f, ctx.WindowWidth - margin * 2f));
+        var height = pad * 2f + lineH * 3f;
+        var x = margin;
+        var y = MathF.Max(4f, ctx.WindowHeight - height - margin);
+        var panel = new Vortice.RawRectF(x, y, x + width, y + height);
+        rt.FillRectangle(panel, _bPanel!);
+        var left = x + pad;
+        var right = x + width - pad;
+        var cy = y + pad;
+        rt.DrawText($"{hud.Title}  {hud.TimeText}", _tf!, new Rect(left, cy, right, cy + lineH),
+            _bText!, DrawTextOptions.Clip);
+        cy += lineH;
+        _bStyle!.Color = hud.ValueColor != 0 ? ColorFromU(hud.ValueColor) : ColItemText;
+        rt.DrawText($"{MapGrindTracker.GroundLootSeenLabel} {hud.ValueSeenText}", _tf!,
+            new Rect(left, cy, right, cy + lineH), _bStyle, DrawTextOptions.Clip);
+        cy += lineH;
+        _bStyle.Color = hud.RateColor != 0 ? ColorFromU(hud.RateColor) : ColItemText;
+        rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, right, cy + lineH),
+            _bStyle, DrawTextOptions.Clip);
+    }
 
     /// <summary>
     /// The collapsible, corner-pinnable "POE2Radar" navigation menu. Always drawn (map open or not)

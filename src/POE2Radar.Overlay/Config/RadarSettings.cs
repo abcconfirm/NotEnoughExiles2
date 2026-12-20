@@ -672,6 +672,9 @@ public sealed record AutoRadarSettings
 public sealed class GrindSettings
 {
     public bool Enabled { get; set; }
+    // Small noninteractive in-game HUD (active map time, priced ground loot seen, session rate).
+    // Shown only while the tracker is enabled and an active map is tracked; hidden behind panels.
+    public bool ShowHud { get; set; } = true;
 }
 
 public sealed class GroundItemSettings

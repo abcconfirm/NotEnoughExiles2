@@ -67,13 +67,17 @@ game's map.
   Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
   the visible open stash tab and backpack. Partial scans are indicated in the panel.
 - **Map / Session grind tracker** — optional **Session** aside tracker (experimental, off by default)
-  records endgame `Map*` runs in memory by area hash: live timer, map rows with name/code/level/
-  duration/priced item count/value/top drops, completed maps, map vs overall vs town/hideout time,
-  total loot, Ex/h in-map and overall, last and best map, and top session drops. Loot is what was
-  seen on the ground (distinct ground entity ids priced by the existing ground-value pipeline and
-  configured value floors) — not stash delta or sold items. Towns, hideouts and campaign zones are
-  excluded from map rows; revisiting the same map hash does not double-count drops or completions.
-  True-zero totals and hourly rates show `0ex` / `0ex/h`, while unpriced drops stay excluded.
+  records endgame `Map*` visits in memory by area hash: live timer, unique map rows with
+  name/code/level/duration/priced item count/value/top drops, map vs overall vs town/hideout time,
+  priced ground loot seen totals, Ex/h in-map and overall, last and best map, and top session drops.
+  Leaving a map marks it left, never completed (there is no verified completion signal); returning
+  resumes the same row, and active/left/resumed states plus visit counts stay coherent without
+  duplicate rows or counts. Totals are priced ground loot seen — distinct ground entity ids priced
+  by the existing ground-value pipeline and configured value floors, never collected items, sales
+  or profit; unknown items stay unpriced. Towns, hideouts and campaign zones are excluded from map
+  rows. True-zero totals and hourly rates show `0ex` / `0ex/h`, while invalid/non-finite values stay
+  unknown. Optional small noninteractive in-game HUD (bottom-left, hidden over Atlas/panels while
+  the tracker or HUD is disabled) shows active map time, priced ground loot seen and session rate.
   **New session** resets the tracker from the dashboard.
 - **Waystone & Precursor Tablet analyzer (experimental, off by default)** — shows a readable card
   beside the hover price chip and in the dashboard for Waystones (Tier 1–16) and Precursor Tablets

@@ -62,6 +62,7 @@ public sealed class RadarApp : IDisposable
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
     private readonly MapGrindTracker _grind = new();
+    private volatile GrindHudSnapshot? _grindHud;
     private int _landmarkGen;
     private int _displayRulesGen;
     private int _landmarkStoreGen;
@@ -723,19 +724,20 @@ public sealed class RadarApp : IDisposable
         refreshIntervalMinutes = _priceBook.RefreshIntervalMinutes,
     };
 
+    private uint GrindValueColor(double ex, bool thin)
+    {
+        var color = ValueTierColor(ex, thin, 0);
+        if (color != 0) return color;
+        return thin ? 0xFF9A9488u
+            : ex > 0 && ex >= _settings.GroundItems.HighlightMinEx ? 0xFFFFCC33u : 0xFFEBEBEBu;
+    }
+
     /// <summary>Compact live map/session grind snapshot for GET /api/grind and the Session aside.</summary>
     private object GrindJson()
     {
         var snap = _grind.Snapshot(Environment.TickCount64);
         string Format(double ex, bool thin) => MapGrindTracker.FormatLootValue(_priceBook, ex, thin);
-        string Color(double ex, bool thin)
-        {
-            var color = ValueTierColor(ex, thin, 0);
-            if (color == 0)
-                color = thin ? 0xFF9A9488u
-                    : ex > 0 && ex >= _settings.GroundItems.HighlightMinEx ? 0xFFFFCC33u : 0xFFEBEBEBu;
-            return $"#{color & 0xFFFFFF:X6}";
-        }
+        string Color(double ex, bool thin) => $"#{GrindValueColor(ex, thin) & 0xFFFFFF:X6}";
         object Drop(GrindDropSummary d) => new
         {
             name = d.Name, stack = d.Stack, ex = Math.Round(d.Exalted, 2),
@@ -746,17 +748,20 @@ public sealed class RadarApp : IDisposable
             hash = m.Hash, name = m.Name, code = m.Code, level = m.Level,
             durationMs = m.DurationMs, items = m.ItemCount, ex = Math.Round(m.ValueExalted, 2),
             value = Format(m.ValueExalted, false), color = Color(m.ValueExalted, false),
-            active = m.Active, completed = m.Completed,
+            active = m.Active, resumed = m.Resumed, visits = m.Visits,
+            state = MapGrindTracker.DescribeState(m.Active, m.Resumed),
             topDrops = m.TopDrops.Select(Drop).ToArray(),
         };
         return new
         {
             enabled = _settings.Grind.Enabled,
+            hudEnabled = _settings.Grind.ShowHud,
             overallMs = snap.OverallMs,
             mapMs = snap.MapMs,
             townHideoutMs = snap.TownHideoutMs,
             otherMs = snap.OtherMs,
-            completedMaps = snap.CompletedMaps,
+            visitedMaps = snap.VisitedMaps,
+            totalLabel = MapGrindTracker.GroundLootSeenLabel,
             totalLootEx = Math.Round(snap.TotalLootExalted, 2),
             totalLoot = Format(snap.TotalLootExalted, false),
             totalLootColor = Color(snap.TotalLootExalted, false),
@@ -772,7 +777,11 @@ public sealed class RadarApp : IDisposable
         };
     }
 
-    private void ResetGrind() => _grind.Reset();
+    private void ResetGrind()
+    {
+        _grind.Reset();
+        _grindHud = null;
+    }
 
     /// <summary>Currency names are read only from PriceBook's shared-league Currency entries. Exalted is
     /// the pivot; Exalted/Divine public rates cover the pivot orbs when a name row is absent.</summary>
@@ -931,6 +940,7 @@ public sealed class RadarApp : IDisposable
         ResetExpedition();
         _abyssMarkers.Reset();
         _grind.Pause(Environment.TickCount64);
+        _grindHud = null;
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
         if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
     }
@@ -1615,6 +1625,9 @@ public sealed class RadarApp : IDisposable
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
+        var grindHud = MapGrindTracker.HudVisible(_settings.Grind.Enabled, _settings.Grind.ShowHud,
+            inGame, ar.Open, mapOverlay.OpenPanels | _gamePanels.Open, _grindHud?.HasActiveMap == true)
+            ? _grindHud : null;
         var ctx = new RenderContext(
             InGame: inGame,
             Active: drawActive,
@@ -1711,7 +1724,8 @@ public sealed class RadarApp : IDisposable
                 _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
-            MapOverlay: mapOverlay.Mode);
+            MapOverlay: mapOverlay.Mode,
+            GrindHud: grindHud);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -2476,6 +2490,7 @@ public sealed class RadarApp : IDisposable
     private void UpdateGrind(uint areaHash, string areaCode, int areaLevel)
     {
         var enabled = _settings.Grind.Enabled;
+        var now = Environment.TickCount64;
         List<GroundItemObservation>? observations = null;
         if (enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map)
         {
@@ -2487,8 +2502,21 @@ public sealed class RadarApp : IDisposable
                     e.Rarity, _live.GroundItemStack(e.Address)));
             }
         }
-        _grind.Update(areaHash, areaCode, null, areaLevel, observations, Environment.TickCount64, enabled,
-            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity);
+        _grind.Update(areaHash, areaCode, null, areaLevel, observations, now, enabled,
+            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity, _priceBook.Revision);
+
+        if (!enabled || !_settings.Grind.ShowHud)
+        {
+            _grindHud = null;
+            return;
+        }
+        // Cheap immutable summary for the render thread (no Snapshot sorting on any render frame).
+        var live = _grind.LiveSummary(now);
+        _grindHud = MapGrindTracker.BuildHud(live, _priceBook) with
+        {
+            ValueColor = GrindValueColor(live.ActiveMapValueExalted, false),
+            RateColor = GrindValueColor(live.ExPerHourOverall, false),
+        };
     }
 
     private Pricing.PriceResult? ResolveGrindPrice(GroundItemObservation item)

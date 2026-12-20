@@ -10,31 +10,49 @@ no live game validation was performed for this feature. It reuses existing reade
   codes/names and 10 town codes (`Town` flag plus `*_town`, `CurrentTown`, `G_login`) classify as
   town/hideout. Only real `Map*` codes create map rows; towns/hideouts accumulate separately, and
   campaign, logbook and town-named event zones (`G*`, `ExpeditionLogBook_*`, `Delirium_*`) are neither.
-- Time and loot are in-memory per area hash, using the existing `AreaInstance.InstanceSequence`-based
-  `areaHash` (a revisit can change it without changing the layout, per the December 17 area-identity
-  note). Re-entering the same hash resumes the same row without double counting drops or completion;
-  leaving a map finalizes it even with zero priced drops, and a new hash is a new run.
+- Time and priced ground loot seen are in-memory per area hash, using the existing
+  `AreaInstance.InstanceSequence`-based `areaHash` (a revisit can change it without changing the
+  layout, per the December 17 area-identity note). There is no verified map-completion signal:
+  leaving a map marks it left, never completed. Each unique map hash creates one row; returning
+  resumes the same row as active/resumed with a visit count, without double counting time, drops,
+  visited maps or last/best rows. Zero priced drops are still valid rows, and a new hash is a new
+  map row.
 - Ground loot is observed from world entities by entity id and priced with the same resolution as the
   ground-value overlay (`TryByArt` for uniques, `TryByName` otherwise, `PriceBook.Format` and value
-  floors from `GroundItems.UniqueMinEx` / `CurrencyMinEx` / `OtherMinEx`). Entries are re-priced on
-  later ticks so late price loads, price/stack/floor changes update the same entry. True-zero map /
-  session totals and hourly rates are formatted explicitly as `0ex` / `0ex/h`; unpriced drops stay
-  excluded and invalid/non-finite values stay unknown (not zero). Stack counts use the existing
-  validated `StackComponent.Count` on the inner WorldItem entity (`Poe2Live.GroundItemStack`).
+  floors from `GroundItems.UniqueMinEx` / `CurrencyMinEx` / `OtherMinEx`). Entries are not re-priced
+  every tick: new or identity-changed entries are quoted once, stack changes reuse the unit quote,
+  and all stored entries refresh once when `PriceBook.Revision`, a value floor or `MinQuantity`
+  changes (including between maps). Initially unavailable prices stay unknown until such a refresh;
+  true-zero map/session totals and hourly rates format as `0ex` / `0ex/h`, while invalid/non-finite
+  values stay unknown (not zero). Stack counts use the existing validated `StackComponent.Count` on
+  the inner WorldItem entity (`Poe2Live.GroundItemStack`). Totals are labeled as priced ground loot
+  seen, never collected or profit.
+- The render thread reads one immutable preformatted HUD snapshot published from the cheap
+  `LiveSummary` (no per-frame `Snapshot`, sorting or top-drop walk). `GrindSettings.ShowHud`
+  (default true, tracker itself still off by default) draws a small noninteractive bottom-left
+  panel in the nav-menu style with active map time, priced ground loot seen and session rate; it
+  hides when disabled, outside an active map, under the Atlas, or behind any recognized game/reward
+  panel. The dashboard shows settings, HUD toggle, maps visited, per-map active/left/resumed
+  history and top session drops.
 - `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
-  under the tracker lock. The Session aside toggle persists `grind.enabled` through `/api/settings`.
-- Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and cover
-  duplicate entity ids, unpriced items, changing price/stack/floor, zone changes, repeated town and
-  hideout visits, same-hash re-entry, zero-drop finalization, zero-value/hourly formatting, reset
-  mid-map, disabled-gap pausing and concurrent snapshots/resets. Builds via
-  `dotnet build POE2Radar.slnx -c Release` and `dotnet build tests/MarketAndAtlas -c Release`.
+  under the tracker lock. The Session aside toggle persists `grind.enabled` and the HUD toggle
+  `grind.showHud` through `/api/settings`.
+- Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and
+  cover duplicate entity ids, unpriced/invalid items, late price availability, exact quote-call
+  counts for new/changed/unchanged/stack/price-revision/floor/MinQuantity ticks, active/left/resumed
+  states, same-hash returns and duplicate-count prevention, coherent time buckets and last/best/top
+  rows, town-time refresh, repeated town and hideout visits, zero-drop maps, reset mid-map,
+  disabled-gap pausing, HUD summary formatting/visibility/panel hiding, priced-ground-loot-seen
+  labels, zero-vs-unknown formatting and concurrent snapshots/summaries/resets. Builds via
+  `dotnet build POE2Radar.slnx -c Release` and `dotnet run --project tests/MarketAndAtlas -c Release`.
 
 Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
 ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
 are reflected, that portal/revisit hash behavior matches the in-memory design, that town/hideout and
-campaign zones create no map rows, and that the Session aside renders/updates correctly at narrow
-widths including the reset button. Exact `world_areas` town/hideout coverage for every live area code
-and the ground-item stack read still need a live sample before removing the experimental default-off.
+campaign zones create no map rows, and that the Session aside and in-game HUD render/update correctly
+at narrow widths including the reset/HUD toggles and panel hiding. Exact `world_areas` town/hideout
+coverage for every live area code and the ground-item stack read still need a live sample before
+removing the experimental default-off.
 
 ## Steam build 27491293, December 18
 
