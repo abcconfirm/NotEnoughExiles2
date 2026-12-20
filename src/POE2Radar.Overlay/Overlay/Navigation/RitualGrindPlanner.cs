@@ -1,14 +1,69 @@
+using POE2Radar.Core.Game;
+using POE2Radar.Core.Pathfinding;
+using Cell = (int x, int y);
 using NumVec2 = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay.Navigation;
 
-/// <summary>
-/// Draw-only visit-order planner for Ritual Grind: shortest open tour from the player through the
-/// remaining ritual altars and map bosses (nearest-neighbour + 2-opt). Pure geometry; sends nothing.
-/// shortcut: orders by straight-line grid distance, not walk-time; upgrade if terrain detours need weighting.
-/// </summary>
-public static class RitualGrindPlanner
+/// <summary>Ritual selection and terrain-aware routing. One instance per planning worker.</summary>
+public sealed class RitualGrindPlanner
 {
+    public sealed record Tour(string[] Order, IReadOnlyList<Cell> First, List<Cell> Rest);
+    private Poe2Live.TerrainData? _terrain;
+    private readonly Dictionary<(Cell, Cell), IReadOnlyList<Cell>> _legs = new();
+
+    public Tour Plan(PathPlanner planner, Poe2Live.TerrainData terrain, Cell start, NavTarget[] stops)
+    {
+        if (!ReferenceEquals(_terrain, terrain) || _legs.Count > 128) _legs.Clear();
+        _terrain = terrain;
+        int n = stops.Length;
+        var cells = stops.Select(t => ((int)t.Grid.X, (int)t.Grid.Y)).Append(start).ToArray();
+        var paths = new IReadOnlyList<Cell>[n + 1, n + 1];
+        var costs = new double[n + 1, n + 1];
+        for (int i = n; i > 0; i--)
+            for (int j = 0; j < i; j++)
+            {
+                var key = (cells[i], cells[j]);
+                if (!_legs.TryGetValue(key, out var path))
+                    _legs[key] = path = planner.Plan(terrain, cells[i], cells[j]);
+                paths[i, j] = path;
+                double length = path.Count == 0 ? double.PositiveInfinity : 0;
+                for (int k = 1; k < path.Count; k++)
+                    length += double.Hypot(path[k].x - path[k-1].x, path[k].y - path[k-1].y);
+                costs[i, j] = costs[j, i] = length;
+            }
+
+        // At most eight selected stops. Maximize reachable stops, then minimize walking distance.
+        var trial = new int[n];
+        int[] best = [];
+        double shortest = 0;
+        void Visit(int from, int mask, int depth, double length)
+        {
+            if (best.Length == n && length >= shortest) return;
+            if (depth > best.Length || (depth == best.Length && length < shortest))
+            {
+                best = trial[..depth];
+                shortest = length;
+            }
+            for (int j = 0; j < n; j++)
+            {
+                if ((mask & (1 << j)) != 0 || !double.IsFinite(costs[from, j])) continue;
+                trial[depth] = j;
+                Visit(j, mask | (1 << j), depth + 1, length + costs[from, j]);
+            }
+        }
+        Visit(n, 0, 0, 0);
+        var rest = new List<Cell>();
+        for (int k = 1; k < best.Length; k++)
+        {
+            int a = best[k-1], b = best[k];
+            var leg = a > b ? paths[a, b] : paths[b, a].Reverse();
+            rest.AddRange(leg.Skip(1));
+        }
+        return new(best.Select(i => stops[i].Id).ToArray(), best.Length == 0 ? [] : paths[n, best[0]], rest);
+    }
+
+    // Provisional selection priority before the background terrain plan is available.
     public static List<string> Order(NumVec2 start, IReadOnlyList<NavTarget> targets)
     {
         var items = new List<NavTarget>(targets.Count);

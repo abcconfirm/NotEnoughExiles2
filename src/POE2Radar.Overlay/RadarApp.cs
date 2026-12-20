@@ -273,6 +273,9 @@ public sealed class RadarApp : IDisposable
     // targets in the new zone.
     private const int AddNearestVk = 0x75; // F6
     private const int ClearPathsVk = 0x76; // F7
+    private const string RitualRoute = "ritual-tour";
+    private NavTarget[] _ritualStops = [];
+    private RitualGrindPlanner.Tour? _ritualTour;
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
     // Background A* replanner (single reused PathPlanner on a worker thread) + one RouteTracker per
     // selected id. The tick thread does only CHEAP per-tick maintenance (cursor advance) and rebuilds
@@ -1630,7 +1633,12 @@ public sealed class RadarApp : IDisposable
 
         // Selection snapshot + legend are render inputs that change only with the selection /
         // nav-target list — rebuild them here (30 Hz) rather than every render frame.
-        _selectedSnapshot = SnapshotSelection();
+        if (_ritualTour != null)
+        {
+            var next = 0;
+            for (int i = 0; i < _selectedSnapshot.Count; i++)
+                if (_ritualTour.Order.Contains(_selectedSnapshot[i])) _selectedSnapshot[i] = _ritualTour.Order[next++];
+        }
         _legend = BuildLegend(_selectedSnapshot);
 
         // Publish the whole immutable world snapshot atomically for the render thread.
@@ -2569,6 +2577,8 @@ public sealed class RadarApp : IDisposable
         }
         _selectedPaths = new List<SelectedPath>();
         _trackers.Clear();
+        _ritualTour = null;
+        _ritualStops = [];
         _replanner.DiscardPending();
 
         if (count > 0)
@@ -2810,7 +2820,27 @@ public sealed class RadarApp : IDisposable
     private void MaintainRoutes(NumVec2 player)
     {
         // Snapshot the selection ONCE; everything below works off this local list (tick-thread only).
-        var selected = SnapshotSelection();
+        _selectedSnapshot = SnapshotSelection();
+        var selected = _selectedSnapshot;
+
+        // Collapse ritual selections into one tracker. Only its first leg follows the player.
+        NavTarget[] stops = _settings.AutoRadar.RitualGrind
+            ? _navTargets.Where(t => selected.Contains(t.Id) && AutoRadarMatcher.IsRitualGrindTarget(t))
+                .DistinctBy(t => t.Id).OrderBy(t => t.Id, StringComparer.Ordinal).ToArray()
+            : [];
+        if (!stops.Select(t => t.Id).SequenceEqual(_ritualStops.Select(t => t.Id)))
+        {
+            _trackers.Remove(RitualRoute);
+            _ritualTour = null;
+            _ritualStops = stops;
+        }
+        if (stops.Length > 0)
+        {
+            selected = new(_selectedSnapshot);
+            int slot = selected.FindIndex(id => stops.Any(t => t.Id == id));
+            selected.RemoveAll(id => stops.Any(t => t.Id == id));
+            selected.Insert(slot, RitualRoute);
+        }
 
         // (a) Bring the tick-thread-owned tracker map in line with the selection (create/remove).
         ReconcileTrackers(selected);
@@ -2823,6 +2853,7 @@ public sealed class RadarApp : IDisposable
             foreach (var r in results)
             {
                 if (!_trackers.TryGetValue(r.TargetId, out var tracker) || tracker.RequestToken != r.Token) continue;
+                if (r.TargetId == RitualRoute) _ritualTour = r.Tour;
                 tracker.ApplyResult(r.Waypoints, new NumVec2(r.Goal.x, r.Goal.y));
             }
         }
@@ -2833,6 +2864,14 @@ public sealed class RadarApp : IDisposable
         {
             if (!_trackers.TryGetValue(id, out var tracker)) continue;
             tracker.Maintain(player);
+            if (id == RitualRoute)
+            {
+                var firstId = _ritualTour?.Order.FirstOrDefault() ?? stops[0].Id;
+                var first = stops.First(t => t.Id == firstId);
+                if (!tracker.ReplanInFlight && tracker.ShouldReplan(player, first.Grid))
+                    EnqueueReplan(id, tracker, first.Grid, stops);
+                continue;
+            }
             if (!TryResolveTargetGrid(id, out var goal)) continue;
             if (!tracker.ReplanInFlight && tracker.ShouldReplan(player, goal))
                 EnqueueReplan(id, tracker, goal);
@@ -2844,14 +2883,14 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>Snapshot the immutable terrain + player/goal and hand a replan request to the worker
     /// (marks the tracker in-flight). No A* on this thread.</summary>
-    private void EnqueueReplan(string id, RouteTracker tracker, NumVec2 goal)
+    private void EnqueueReplan(string id, RouteTracker tracker, NumVec2 goal, NavTarget[]? stops = null)
     {
         if (_terrain is not { } terrain) return; // can't plan without terrain yet
         var player = _worldPlayer;   // the world tick's current player (this all runs on the world thread)
         var token = ++_routeRequestSequence;
         tracker.MarkReplanRequested(player, token);
         _replanner.Enqueue(new BackgroundReplanner.Request(
-            id, terrain, ((int)player.X, (int)player.Y), ((int)goal.X, (int)goal.Y), _settings.AllowPartialRoutes, token));
+            id, terrain, ((int)player.X, (int)player.Y), ((int)goal.X, (int)goal.Y), _settings.AllowPartialRoutes, token, stops));
     }
 
     /// <summary>Rebuild <see cref="_selectedPaths"/> from the trackers' CurrentPoints, each colored by
@@ -2863,9 +2902,15 @@ public sealed class RadarApp : IDisposable
         for (var i = 0; i < selected.Count; i++)
         {
             if (!_trackers.TryGetValue(selected[i], out var tracker)) continue;
-            if (!TryResolveTargetGrid(selected[i], out _)) continue;
             var pts = tracker.CurrentPoints;
-            if (pts.Count > 0) paths.Add(new SelectedPath(Math.Min(i, MaxSelectedTargets - 1), pts));
+            if (selected[i] == RitualRoute)
+            {
+                if (_ritualTour == null || pts.Count == 0) continue;
+                pts = [.. pts, .. _ritualTour.Rest];
+            }
+            else if (!TryResolveTargetGrid(selected[i], out _)) continue;
+            var slot = selected[i] == RitualRoute ? i : _selectedSnapshot.IndexOf(selected[i]);
+            if (pts.Count > 0) paths.Add(new SelectedPath(slot, pts));
         }
         _selectedPaths = paths;
     }

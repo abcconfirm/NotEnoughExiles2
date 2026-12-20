@@ -204,6 +204,24 @@ var planD = new NavTarget("e:4", "Boss D", new(8, 8), "Metadata/Monsters/D", tru
 var ritualPlan = RitualGrindPlanner.Order(new(0, 0), [planD, planB, ritualExit, planA, planC]);
 Check(ritualPlan.SequenceEqual(["e:1", "e:3", "e:2", "e:4"]),
     "Ritual Grind planner uses nearest-neighbour + 2-opt and skips non-targets");
+var grind = new RitualGrindPlanner();
+var across = ritualA with { Grid = new(6, 1) };
+var nearby = ritualB with { Grid = new(1, 1) };
+var bossEnd = ritualBoss with { Grid = new(9, 1) };
+var isolated = grind.Plan(planner, routeTerrain, (4, 1), [across, nearby, bossEnd]);
+Check(isolated.Order.SequenceEqual([nearby.Id]) && isolated.Rest.Count == 0,
+    "Ritual route never joins disconnected stops across a wall");
+var detourCells = routeGrid.ToArray();
+detourCells[10 * 12 + 5] = 1;
+var detour = new Poe2Live.TerrainData(detourCells, 12, 12);
+var tour = grind.Plan(planner, detour, (4, 1), [across, nearby, bossEnd]);
+Check(tour.Order.SequenceEqual([nearby.Id, across.Id, bossEnd.Id]) &&
+      tour.First[^1] == (1, 1) && tour.Rest.Any(p => p.y >= 10) &&
+      tour.Rest.Contains((6, 1)) && tour.Rest[^1] == (9, 1) && !tour.Rest.Contains((4, 1)),
+    "One continuous ritual tour visits the near side first, follows the gap, then reaches the boss");
+var remainingTour = grind.Plan(planner, detour, (1, 1), [across, bossEnd]);
+Check(remainingTour.Order.SequenceEqual([across.Id, bossEnd.Id]) && remainingTour.Rest[^1] == (9, 1),
+    "Cleared altar drops out of the remaining terrain tour");
 var ritualNav = new CampaignNavigationState();
 var ritualSel = new List<string>();
 var ritualTargets = new[] { ritualA, ritualB, ritualBoss, ritualExit };

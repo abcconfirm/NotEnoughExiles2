@@ -446,7 +446,7 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="battlefieldAdvisorEnabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row" data-page="battlefield" hidden><div class="rl">Reserve siege slot<small>Reserve B3 for siege in the placement plan</small></div>
               <label class="sw"><input type="checkbox" data-set="battlefieldReserveSiege"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row" data-page="ritual" hidden><div class="rl">Ritual grind<small>draw-only: routes to each ritual altar and map boss in fastest visit order; each altar retires once you reach it</small></div><label class="sw"><input type="checkbox" data-ar="ritualGrind"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row" data-page="ritual" hidden><div class="rl">Ritual grind<small>One continuous route through reachable ritual altars and map bosses. Each altar drops off when you reach it.</small></div><label class="sw"><input type="checkbox" data-ar="ritualGrind"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row" id="lootRow"><div class="rl">Include in ground loot pricing<small>Uses the global pricing and ground loot settings.</small></div>
               <label class="sw"><input type="checkbox" id="lootToggle"><span class="track"></span><span class="knob"></span></label>
             </div>

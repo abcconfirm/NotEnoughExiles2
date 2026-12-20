@@ -23,15 +23,16 @@ public sealed class BackgroundReplanner : IDisposable
     /// snapshotted (immutable) terrain grid.</summary>
     public readonly record struct Request(
         string TargetId, Poe2Live.TerrainData Terrain, (int x, int y) Start, (int x, int y) Goal,
-        bool AllowPartialFallback = false, long Token = 0);
+        bool AllowPartialFallback = false, long Token = 0, NavTarget[]? Stops = null);
 
     /// <summary>A finished route: the smoothed waypoints for <paramref name="TargetId"/> toward
     /// <paramref name="Goal"/>.</summary>
     public readonly record struct Result(
-        string TargetId, (float x, float y) Goal, IReadOnlyList<(int x, int y)> Waypoints, long Token = 0);
+        string TargetId, (float x, float y) Goal, IReadOnlyList<(int x, int y)> Waypoints, long Token = 0, RitualGrindPlanner.Tour? Tour = null);
 
     // Only the worker thread ever touches this planner → its A* buffers are never used concurrently.
     private readonly PathPlanner _planner = new();
+    private readonly RitualGrindPlanner _ritual = new();
 
     // Pending requests, coalesced to the LATEST per target id. Guarded by _gate; _signal wakes the worker.
     private readonly Dictionary<string, Request> _pending = new();
@@ -104,6 +105,14 @@ public sealed class BackgroundReplanner : IDisposable
 
                 try
                 {
+                    if (req.Stops is { } stops)
+                    {
+                        var tour = _ritual.Plan(_planner, req.Terrain, req.Start, stops);
+                        var first = stops.First(t => t.Id == (tour.Order.FirstOrDefault() ?? stops[0].Id));
+                        var goal = (first.Grid.X, first.Grid.Y);
+                        _results.Enqueue(new Result(req.TargetId, goal, tour.First, req.Token, tour));
+                        continue;
+                    }
                     var waypoints = _planner.Plan(req.Terrain, req.Start, req.Goal, allowPartialFallback: req.AllowPartialFallback);
                     _results.Enqueue(new Result(req.TargetId, (req.Goal.x, req.Goal.y), waypoints, req.Token));
                 }
