@@ -451,4 +451,7 @@ PriceBookRegression.Run();
 MapGrindTests.Run(Check);
 
 RitualAdvisorTests.Run();
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
+PanelMapRegression.Run();
+
+WaystoneTabletFixtures.Run(Check);
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");

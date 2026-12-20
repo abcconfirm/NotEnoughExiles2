@@ -945,7 +945,19 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="1" min="0" data-hv="highlightMinEx"></div>
             <div class="row"><div class="rl hint-row">Hovering is explicit intent, so this ignores the ground category toggles &amp; value floors &mdash; any priced item shows. Stacks show the per-unit price and the stack total.</div></div>
           </div>
-
+          <div class="card" style="grid-column:1/-1" id="waystoneCard">
+            <h3>Waystone &amp; Precursor Tablet Analyzer <span class="tag">&middot; experimental</span></h3>
+            <div class="row"><div class="rl">Enabled<small>readable hover card beside the price chip, dashboard card and stash/vendor profile highlights. Experimental: identification uses the displayed base name; metadata awaits live validation.</small></div>
+              <label class="sw"><input type="checkbox" data-wa="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Highlight stash matches</div><label class="sw"><input type="checkbox" data-wa="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Highlight vendor matches</div><label class="sw"><input type="checkbox" data-wa="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
+            <div id="waHover" class="znotes" style="display:block;margin:10px 0 4px"></div>
+            <div class="row"><div class="rl"><b>Visible stash / vendor matches</b><small>Profiles run on the existing item-panel scan and draw through the existing highlight pipeline.</small></div><span class="hint-row" id="waMatchInfo">&mdash;</span></div>
+            <div id="waMatches"></div>
+            <div class="row"><div class="rl"><b>Profiles</b><small>Kind Any/Waystone/Tablet &middot; min tier for Waystones &middot; type and min uses for Tablets &middot; mod groups: comma = OR, + = AND, avoided = NOT. Unknown fields fail closed.</small></div></div>
+            <div id="waProfiles"></div>
+            <button type="button" class="addbtn" id="waAddProfile">+ Add analyzer profile</button>
+          </div>
 
 
 
@@ -1063,6 +1075,7 @@ function selectPage(id,title){
   $('.view:not([hidden])').scrollTop=0;
   if(id==='settings'||id==='value'||economyCard||terms) loadSettings();
   if(id==='value'||id==='exchange') pollPrices();
+  if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
   if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
@@ -1079,7 +1092,7 @@ async function tick(){
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     try{ grind = await getJSON('/api/grind'); renderGrind(); }catch(e){}
     renderState();
-    if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
     if(activeTab==='expedition') pollExpedition(false);
     if(activeTab==='campaign'||activeTab==='ritual') pollAutoRadar();
     if(activeTab==='ritual') renderRitual(state.ritualShop);
@@ -1104,11 +1117,13 @@ async function loadSettings(){
     ce = s.currencyExchange || {};
     ra = s.ritualAdvisor || {};
     ih = s.itemHighlight || null;
+    wa = s.waystoneAnalyzer || {enabled:false,highlightNpc:true,highlightStash:true,profiles:[]};
     rare = s.rareScoring || null;
     grindCfg = s.grind || {};
+    if(activeTab==='value') loadModVocab().then(()=>renderWaystone());
     renderAutoRadar(s.autoRadar);
     renderGrindCfg();
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring();
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
   }catch(e){}
 }
 
@@ -1218,6 +1233,148 @@ function wireHover(){
     if(el.type==='checkbox') el.onchange=()=>{ hover=hover||{}; hover[k]=el.checked; saveHover(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ hover=hover||{}; hover[k]=v; saveHover(); } };
   });
+}
+/* ── Waystone / Precursor Tablet analyzer (nested object: POST the whole {waystoneAnalyzer}) ── */
+let wa = null, waLive = null;
+function saveWaystone(){ if(wa) saveSetting('waystoneAnalyzer', wa); }
+function waGroupsHtml(p, field, title){
+  const clauses = p[field] || [];
+  const groups = parseModGroups(clauses);
+  const chips = groups ? groups.map((g,gi)=>(gi?' <b>OR</b> ':'')+`<div class="modgroup" data-group="${gi}" title="Alternative group">${g.map((t,ti)=>`<span class="modterm" title="${esc(t)}">${esc(modLabel(t))}<button type="button" class="wa-remove" data-field="${field}" data-group="${gi}" data-term="${ti}" title="Remove">×</button></span>`).join(' <b>AND</b> ')}</div>`).join('') : '';
+  return `<div class="hint-row" style="margin-top:6px">${esc(title)}</div>
+    <div class="modgroups">${chips||'<span class="hint-row">none</span>'}</div>
+    <div class="modedit"><input class="matchin wa-pick" data-field="${field}" list="modVocab" placeholder="Search mod name, ID or enter a glob" autocomplete="off">
+      <button type="button" class="chip wa-and" data-field="${field}">Add AND</button><button type="button" class="chip wa-or" data-field="${field}">Add OR</button></div>
+    <input class="matchin wa-raw" data-field="${field}" value="${esc((clauses||[]).join(', '))}" placeholder="Raw clauses: comma = OR, + = AND, optional >=N / <=N">`;
+}
+function waModHtml(m){
+  const lines = (m.lines && m.lines.length && !m.isFallback) ? m.lines : [m.rawText];
+  const body = lines.flatMap(l=>String(l).split('\n')).filter(s=>s.trim()).map(l=>esc(l)).join('<br>');
+  return `<div class="wa-mod" style="font-size:12px;padding:3px 0;border-top:1px solid var(--line-soft)">
+    <span class="tag" style="color:var(--ink-faint)">${esc((m.kind||'?')[0])}</span> ${body}
+    <span style="color:var(--ink-faint)"> · raw ${esc(m.rawText)}</span>
+    ${m.flags && m.flags.length ? `<span style="color:var(--ink-faint)"> · ${esc(m.flags.join(', '))}</span>` : ''}
+  </div>`;
+}
+function waCardHtml(a, estimate, profileLabel){
+  if(!a) return '';
+  const isWay = a.kind === 'Waystone';
+  const title = isWay ? `Waystone · Tier ${a.tier ?? '?'} · ilvl ${a.itemLevel ?? '?'}`
+    : `Tablet · ${a.tabletType ?? 'unknown'} · ${a.uses ?? '?'} uses · ilvl ${a.itemLevel ?? '?'}`;
+  const detail = isWay ? `Area level: ${a.areaLevel ?? 'unknown'}` : `Type: ${a.tabletType ?? 'unknown'} · Uses: ${a.uses ?? 'unknown'}`;
+  const copy = a.searchText ? `<button type="button" class="chip wa-copy" data-copy="${esc(a.searchText)}">Copy stash search text</button>` : '';
+  const mods = (a.mods||[]).map(waModHtml).join('') || '<div class="hint-row">No mods read (unidentified or panel not inspected).</div>';
+  return `<div style="border:1px solid var(--line);border-radius:7px;padding:10px 12px;background:var(--panel2);margin:6px 0">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(title)}</b>${profileLabel?`<span class="chip on" style="cursor:default">${esc(profileLabel)}</span>`:''}<span style="margin-left:auto">${copy}</span></div>
+    <div style="font-size:12px;color:var(--ink-dim);margin:3px 0">Base: ${esc(a.baseName||'')} · ${esc(detail)} · Score ${a.score} · <b>${esc(a.keepHint||'')}</b>${estimate?` · Base estimate: ${esc(estimate)} (base item only, not mod-specific)`:''}</div>
+    <div style="font-size:12px;margin:4px 0">Danger: ${esc((a.dangerFlags||[]).join(', ')||'none')} · Reward: ${esc((a.rewardFlags||[]).join(', ')||'none')}${a.unknownMods?` · unknown mods: ${a.unknownMods}`:''}</div>
+    ${mods}
+  </div>`;
+}
+async function copyWaSearch(text, btn){
+  try{
+    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else { const ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    const old=btn.textContent; btn.textContent='Copied'; setTimeout(()=>btn.textContent=old,1200);
+  }catch(e){ btn.textContent='Copy failed'; }
+}
+function renderWaystoneLive(){
+  const hover=$('#waHover'), info=$('#waMatchInfo'), matches=$('#waMatches');
+  if(!hover||!info||!matches) return;
+  if(!wa?.enabled){
+    hover.innerHTML='<span class="hint-row">Analyzer is off. Enable it above. Experimental: base-name identification awaits live validation.</span>';
+    info.textContent='—'; matches.innerHTML=''; return;
+  }
+  const h = waLive?.hover;
+  hover.innerHTML = h?.analysis ? waCardHtml(h.analysis, h.baseEstimate, '') :
+    '<span class="hint-row">Hover a Waystone or Precursor Tablet in inventory, stash or vendor.</span>';
+  const rows = waLive?.matches || [];
+  info.textContent = rows.length ? `${rows.length} match${rows.length===1?'':'es'}${waLive?.complete===false?' · partial scan':''}` : 'no matches';
+  matches.innerHTML = rows.length ? rows.map(r=>waCardHtml(r.analysis, r.baseEstimate, `${r.badge||r.profileName||'match'} · ${r.panel}`)).join('') :
+    '<span class="hint-row">No visible stash/vendor matches for the enabled profiles.</span>';
+  $$('.wa-copy').forEach(b=>b.onclick=()=>copyWaSearch(b.dataset.copy,b));
+}
+function wireWaGroups(row, p){
+  row.querySelectorAll('.wa-raw').forEach(el=>el.onchange=()=>{
+    const f=el.dataset.field; p[f]=el.value.split(',').map(s=>s.trim()).filter(Boolean); saveWaystone(); renderWaystone();
+  });
+  row.querySelectorAll('.wa-remove').forEach(b=>b.onclick=e=>{
+    e.preventDefault(); const f=b.dataset.field; const groups=parseModGroups(p[f]); if(!groups) return;
+    const gi=+b.dataset.group, ti=+b.dataset.term;
+    if(groups[gi]) groups[gi].splice(ti,1);
+    if(groups[gi]&&!groups[gi].length) groups.splice(gi,1);
+    p[f]=groups.filter(g=>g.length).map(g=>g.join(' + ')); saveWaystone(); renderWaystone();
+  });
+  row.querySelectorAll('.wa-pick').forEach(pick=>{
+    const field=pick.dataset.field;
+    const commit=groups=>{ p[field]=groups.filter(g=>g.length).map(g=>g.join(' + ')); saveWaystone(); renderWaystone(); };
+    const add=alternative=>{
+      const term=pick.value.trim(); if(!term||/[+,]/.test(term)) return;
+      const groups=parseModGroups(p[field])||[];
+      const gi=alternative||!groups.length?groups.length:groups.length-1;
+      if(gi===groups.length) groups.push([]);
+      if(!groups[gi].some(t=>t.toLowerCase()===term.toLowerCase())) groups[gi].push(term);
+      commit(groups);
+    };
+    const fieldSel=`[data-field="${field}"]`;
+    row.querySelector('.wa-and'+fieldSel)?.addEventListener('click',()=>add(false));
+    row.querySelector('.wa-or'+fieldSel)?.addEventListener('click',()=>add(true));
+    pick.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); add(false); } };
+  });
+}
+function renderWaystone(){
+  if(!wa) return;
+  wa.profiles=wa.profiles||[];
+  $$('[data-wa]').forEach(el=>{ el.checked=!!wa[el.dataset.wa]; });
+  const host=$('#waProfiles'); if(!host) return;
+  host.innerHTML = wa.profiles.length ? wa.profiles.map((p,i)=>`<div class="mechrow" data-wai="${i}">
+    <div class="top">
+      <label class="sw" title="enabled"><input type="checkbox" data-wap="enabled"${p.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+      <input class="mname" data-wap="name" value="${esc(p.name||'')}" placeholder="Profile name">
+      <input class="mname" data-wap="badge" value="${esc(p.badge||'')}" placeholder="Badge" style="max-width:90px">
+      <input type="color" data-wap="color" value="${esc(p.color||'#FFD926')}">
+      <button type="button" class="chip wa-del" data-i="${i}" title="remove profile">×</button>
+    </div>
+    <div class="row"><div class="rl">Kind</div><select data-wap="kind" class="numin">${['Any','Waystone','Tablet'].map(k=>`<option${(p.kind||'Any')===k?' selected':''}>${k}</option>`).join('')}</select></div>
+    <div class="row"><div class="rl">Min tier (Waystones)</div><input class="numin" type="number" min="0" max="16" data-wap="minTier" value="${p.minTier||0}"></div>
+    <div class="row"><div class="rl">Tablet types (comma-separated)</div><input class="matchin" style="max-width:260px" data-wa-list="tabletTypes" value="${esc((p.tabletTypes||[]).join(', '))}" placeholder="Breach, Ritual, Overseer"></div>
+    <div class="row"><div class="rl">Min uses (Tablets)</div><input class="numin" type="number" min="0" max="999" data-wap="minUses" value="${p.minUses||0}"></div>
+    ${waGroupsHtml(p,'requiredModClauses','Required mods (OR groups; + = AND)')}
+    ${waGroupsHtml(p,'avoidedModClauses','Avoided mods (NOT; any matching clause rejects)')}
+  </div>`).join('') : '<span class="hint-row">No profiles yet. Add one to highlight matching stash/vendor items.</span>';
+  $$('#waProfiles [data-wai]').forEach(row=>{
+    const p=wa.profiles[+row.dataset.wai]; if(!p) return;
+    row.querySelectorAll('[data-wap]').forEach(el=>el.onchange=()=>{
+      const k=el.dataset.wap;
+      if(el.type==='checkbox') p[k]=el.checked;
+      else if(el.type==='number') p[k]=k==='minTier'?Math.max(0,Math.min(16,parseInt(el.value,10)||0)):Math.max(0,Math.min(999,parseInt(el.value,10)||0));
+      else p[k]=el.value;
+      saveWaystone(); renderWaystoneLive();
+    });
+    row.querySelectorAll('[data-wa-list]').forEach(el=>el.onchange=()=>{
+      p[el.dataset.waList]=el.value.split(',').map(s=>s.trim()).filter(Boolean); saveWaystone();
+    });
+    row.querySelector('.wa-del').onclick=()=>{ wa.profiles.splice(+row.dataset.wai,1); renderWaystone(); saveWaystone(); };
+    wireWaGroups(row,p);
+  });
+  renderWaystoneLive();
+}
+function wireWaystone(){
+  $('#waAddProfile')?.addEventListener('click',()=>{
+    if(!wa) return;
+    wa.profiles=wa.profiles||[];
+    if(wa.profiles.length>=32) return;
+    wa.profiles.push({id:'wa-'+Date.now(),name:'New profile',badge:'WAY',enabled:true,color:'#FFD926',kind:'Any',minTier:0,tabletTypes:[],minUses:0,requiredModClauses:[],avoidedModClauses:[]});
+    renderWaystone(); saveWaystone();
+  });
+  $$('[data-wa]').forEach(el=>el.addEventListener('change',()=>{
+    if(!wa) return; wa[el.dataset.wa]=el.checked; saveWaystone(); renderWaystoneLive();
+  }));
+}
+async function pollWaystone(){
+  if(activeTab!=='value') return;
+  try{ waLive=await getJSON('/api/waystone'); }catch(e){ waLive=null; }
+  renderWaystoneLive();
 }
 let sv = null;
 function renderStashValue(){
@@ -2514,7 +2671,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

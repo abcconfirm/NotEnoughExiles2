@@ -58,6 +58,40 @@ The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot
 gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
 need a corresponding loaded encounter for independent confirmation on this build.
 
+## Panel-aware map visibility (2026-12-20)
+
+The Tab map overlay now reacts to already-detectable game GUI panels using only validated reads
+and existing panel signals (no new offsets, speculative reads, pixel shifts or dependencies).
+
+- **Coverage:** Ritual rewards / War Spoils / War Provisions (visible-tree signature text, cached
+  signature anchors), Runeforge (`Poe2Runeforge.PanelOpen`), Currency Exchange (structural
+  `Poe2CurrencyExchange` panel with cached element validation), Inventory / Stash / Vendor
+  (existing `ScanOpenItemPanels` / `UiItemPanelClassifier` labels and geometry; both sides
+  supported) and Atlas (existing Atlas branch; radar map already replaced by atlas marks/routes).
+- **Behavior:** fullscreen/reward/exchange panels hide the radar map bundle while open; side item
+  panels conservatively hide it by default because the game's inventory/panel map shift is not
+  available through a validated field. Non-map overlays (Ritual/War price labels, Runeforge
+  prices, hover cards, stash/vendor highlights, Exchange depth card, loot tags, Atlas) remain
+  drawn. `MapPanelPolicy.MapCenter` uses only `MapUi.Shift` (+ existing DefaultShift/manual
+  calibration), so game-reflected shifts are never double-applied.
+- **Experimental path (default off):** `RadarSettings.ExperimentalFollowPanelMapShift` allows
+  pure side-panel states to keep the map drawn against the live `MapUi.Shift`, falling back to
+  hide when the map transform is unavailable or any fullscreen panel is open. This remains
+  unvalidated live until manual testing shows whether `MapUi.Shift` includes the side-panel shift.
+- **Detection/recovery:** panel detection uses the existing throttled single-flight background
+  item-panel scan plus cached element visibility checks each world tick. Cached anchors are
+  hierarchy-validated against live `UiElement` flags/self/parent chain, so close, panel-to-panel
+  transitions, Tab changes and area changes clear/restore without waiting for the next full scan.
+- **Unsupported / assumptions:** the item-panel classifier needs readable item slots (an empty
+  stash/inventory tab may not classify); other non-item fullscreen dialogs are not covered.
+  Detection assumes existing validated offsets (`UiElement.Flags +0x168`, `Parent +0xB8`,
+  `Self +0x08`, `Children +0x10/+0x18`, `Text +0x358`, `MapUiElement.Shift +0x350`) remain
+  correct. Synthetic offline fixtures live in `tests/MarketAndAtlas/PanelMapRegression.cs`.
+- **Pending manual validation:** live-verify Ritual rewards + Tab hiding and close restoration,
+  inventory/stash/vendor/both-side hiding, Exchange/Runeforge/Atlas coexistence, transitions
+  between panels, Tab toggle and area change, and decide whether to keep the experimental follow
+  setting off for release.
+
 ## v0.20.0 feature integration
 
 - PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info
@@ -206,6 +240,7 @@ Run the POE2Radar.Research probes in the relevant area or with the panel open.
 | Loot / Inventory | `--league`, `--groundlabels`, and `--inventory --itemmods`. |
 | Atlas | `--atlas-probe` and `--atlas-graph` with the Atlas open. |
 | Ritual / Monolith / Runeforge | Use with the corresponding reward panel visible. `--ritual-advisor-text` additionally lists visible Ritual/tribute/defer/reroll text for advisor input validation. |
+| Waystone / Tablet | `--waystone-probe [--secs N]` with a Waystone or Precursor Tablet hovered in inventory/stash/vendor. |
 | Vitals | `--vitals` with known life, mana, and energy shield values. |
 
 ### Automatic recovery
@@ -228,6 +263,78 @@ In Ziggurat Encampment (`G3_town`), the live probe found three AreaGraphs with 3
 All 256 sampled sleeping-entity map keys matched their entity IDs. The town had no applicable
 community objectives, so catalog precedence, marker snapping, completion and live-target handoff
 were also checked with the campaign navigation regression fixtures in `tests/MarketAndAtlas`.
+
+### Waystone and Precursor Tablet analyzer (experimental)
+
+This feature is off by default and has only offline repo evidence so far; no live client validation
+was performed in this change. It reuses the existing hover slot (+0x4E0, validated fallback +0x4F8),
+the visible item-panel walk, and the validated `InspectItem` path (Mods `+0x240` item level and the
+implicit/explicit affix vectors). No new offsets, game files, network calls, input or release tags
+were added.
+
+Evidence used:
+- `poe2_mod_stats.json` / `poe2_stat_descriptions.json` contain the Waystone families
+  (`MapMonster*`, `MapPlayer*`, `MapSpread*`, `MapAbyss*`, `MapAdditional*`, `MapExpedition*`) and
+  the tablet families (`TowerAdd*ToMapsImplicit`, `Tower*`). The tablet implicit description renders
+  its first rolled value as `{0} use(s) remaining`; `Uses` is taken only from implicit mods whose
+  translated stat line actually contains that `use(s) remaining` signal (a `TowerAdd*`/`TowerAdditional*`
+  ID alone never implies a use count; unknown or untranslated mods stay unknown).
+- `i18n/zh-TW/items_to_en.json` and `PriceBook` name the exact bases `Waystone (Tier 1..16)` and
+  `Abyss/Temple/Ritual/Overseer/Breach/Delirium/Irradiated/Expedition Tablet`.
+- Item metadata paths for waystones and tablets are **not** present in the repo. Classification uses
+  only the displayed base name through `LocalizedItemNames.ToEnglish` (never guessed metadata or
+  offsets); the probe prints hovered metadata for later validation. A tier↔area-level table is also
+  absent, so `AreaLevel` stays null/unknown. Item level stays null when `InspectItem` cannot read it.
+  Unknown mod IDs, unknown tablet types, unknown uses and unknown tiers stay unknown.
+
+Danger/reward flag table (`WaystoneTabletAnalyzer.FlagRules`, first prefix match wins):
+
+| Direction | Flag | Mod families / conditions |
+| --- | --- | --- |
+| Reward | `ExtraPacks` | `MapMonsterAdditionalPacks*` |
+| Reward | `ExtraContent` | `MapAdditional*`, `MapAreaContains*`, `TowerAdditional*`, `TowerStoneCircle*` |
+| Reward | `Expedition` / `Breach` / `Delirium` / `Ritual` / `Abyss` / `Incursion` | matching `MapExpedition*` / `TowerExpedition*` / `TowerBreach*` / `TowerDelirium*` / `TowerRitual*` / `TowerAbyss*` / `TowerIncursion*` / `MapAbyss*` families |
+| Reward | `TabletMechanic` | `TowerAdd*` implicit (with `EmpoweredBoss` also for `TowerAddMapBosses*`) |
+| Reward | `MonsterVulnerability` | `MapMonsterLifeIncrease*` with negative roll (`PositiveDanger` family) |
+| Reward | `CritVulnerability` | `MapMonstersBaseSelfCriticalMultiplier*` with negative roll (`PositiveDanger`) |
+| Reward | `PlayerRecovery` / `FlaskCharges` / `CooldownRecovery` / `MaxResist` / `CurseEffect` | `MapPlayerRecoveryRate*` / `MapPlayerFlaskChargeGain*` / `MapPlayerCooldownRecovery*` / `MapPlayerMaximumResists*` / `MapMonstersCurseEffectOnSelf*` with non-negative roll (`PositiveReward`) |
+| Reward | `ItemQuantity` / `ItemRarity` / `Gold` / `Experience` / `PackSize` / `MonsterRarity` / `RareChests` / `MapDrops` / `MapBoss` | `TowerDroppedItemQuantityIncrease*`, `TowerDroppedItemRarityIncrease*`, `TowerDroppedGoldIncrease*`, `TowerExperienceGainIncrease*`, `TowerPackSizeIncrease*` / `TowerMagicPackIncrease*` / `TowerRarePackIncrease*`, `TowerMonsterRarityIncrease*`, `TowerRareChestCount*`, `TowerMapDroppedMapsIncrease*`, `TowerMapBoss*` |
+| Reward | `Breach` / `Expedition` / `Ritual` / `Abyss` dual flags | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*` (also carry a danger flag below) |
+| Reward | `UniqueTablet` | `UniqueBiomeTablet*` |
+| Danger | `MonsterDamage` / `MonsterPenetration` / `MonsterCrit` / `MonsterSpeed` / `MonsterProjectiles` / `MonsterArea` | `MapMonsterDamageAs*`, `MapMonsterDamageIncrease*`, `MapMonstersElementalPenetration*`, `MapMonsterCritIncrease*`, `MapMonsterSpeedIncrease*`, `MapMonsterAdditionalProjectiles*`, `MapMonsterIncreasedAreaOfEffect*` |
+| Danger | `MonsterAilments` / `MonsterStun` / `MonsterArmourBreak` / `MonsterAccuracy` / `MonsterCharges` | `MapMonsterPoisoning*`, `MapMonsterBleeding*`, `MapMonsterElementAilmentChance*`, `MapMonsterStunBuildup*`, `MapMonsterArmourBreak*`, `MapMonsterAccuracy*`, `MapMonstersStealCharges*` |
+| Danger | `MonsterToughness` / `MonsterLife` | `MapMonsterElementalResistances*`, `MapMonsterArmoured*`, `MapMonsterEvasive*`, `MapMonsterEnergyShield*`, `MapMonsterStunAilmentThreshold*`, `MapMonsterLifeIncrease*` (positive), `MapMonstersBaseSelfCriticalMultiplier*` (positive), `MapAbyssRareMonstersSoulEater*`, `MapAbyssRareMonstersAbyssalModifier*`, `TowerBreachRareMonsterPotency*` |
+| Danger | `MonsterDanger` | remaining `MapMonster*` |
+| Danger | `GroundHazard` / `Curse` | `MapSpread*`, `MapAbyssModManaSiphonGround*`; `MapPlayerEnfeeble*`, `MapPlayerTemporalChains*`, `MapPlayerElementalWeakness*` |
+| Danger | `PlayerPenalty` | `MapAbyssDamageRotation*`, `MapAbyssMarkedForDeath*`, `MapAbyssVines*`, and the negative-roll branches of the `PositiveReward` player families |
+| Danger | `AbyssDanger` | `MapAbyssalOverrun*`, `UniqueMapAbyssOverrun*` |
+| Danger | `MonsterEffectiveness` / `ExtraRareMods` / `ExtraMapMods` / `ExtraBossMods` / `ExtraMods` | `TowerMonsterEffectiveness*`, `TowerRareAdditionalModChance*`, `TowerMapAdditionalModifier*`, `TowerMapAdditionalUniqueMonsterModifier*`, `TowerAbyssExtraModifiers*` |
+| Danger | `RareMonsters` / `MagicMonsters` / `MonsterDensity` / `Difficulty` | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*`, `TowerDeliriumDifficultyIncrease*` |
+| Danger | `RitualCost` / `EmpoweredBoss` | `TowerRitualRerollCostIncrease*`, `TowerRitualDeferCostIncrease*`; `TowerAddMapBosses*` |
+
+Any mod ID not matched by the ordered table is counted under `UnknownMods`, gets no danger/reward
+flag and keeps its translated line or raw `modId [values]` fallback. Empty or unknown translations
+also keep the raw fallback. The simple heuristic is `Score = 2 × rewardMods − 3 × dangerMods`;
+hints are `Keep candidate` (no danger and reward > 0, or score ≥ 4 and reward > danger), `Avoid`
+(danger only or score ≤ −3), `Use with caution` otherwise, `Unrated (unknown mods)` when no known
+flags exist, and `No mods read` for zero affixes. It is only a reading aid, not a trade valuation.
+
+The optional price line is the existing `PriceBook` lookup by base name/art, explicitly labelled
+`Base estimate (base item only, not mod-specific)`; it is omitted when unavailable. `Copy stash
+search text` is a browser clipboard action only (no input/automation) and emits the quoted base name
+plus up to three quoted translated mod lines; its in-game stash-search syntax is **pending manual
+validation**. Profiles evaluate against the existing item-slot scan and highlight pipeline; unknown
+tier/type/uses fail closed for profiles that constrain them, avoided clauses are NOT, and a profile
+with only avoided clauses is a valid negative filter (matches anything that does not hit them).
+
+Pending manual checks:
+- Run `--waystone-probe` (not executed here) while hovering each waystone tier and each tablet type
+  in inventory, stash and vendor; verify metadata, observed base name, tier/uses, item level, mod
+  translations and flags match what the game shows.
+- Confirm the analyzer card placement beside the hover price chip, the dashboard card and match
+  list, stash/vendor highlights, and the user-click Copy button in a live client.
+- Validate whether the generated stash-search text matches the current in-game search syntax.
+- Confirm map-device slots are not intentionally supported; inventory support is hover only.
 
 ### Atlas and item panel follow-up (v0.20.2, PR #30)
 

@@ -94,7 +94,11 @@ public static class ItemHighlightEvaluator
         return false;
     }
 
-    private static bool MatchesAnyModClause(IReadOnlyList<Poe2Live.ItemModInfo>? mods, List<string> clauses)
+    /// <summary>Reuse the item-highlight mod-clause matcher (OR of AND groups, optional thresholds).</summary>
+    public static bool MatchesModClauses(IReadOnlyList<Poe2Live.ItemModInfo>? mods, IReadOnlyList<string>? clauses) =>
+        clauses is { Count: > 0 } && MatchesAnyModClause(mods, clauses);
+
+    private static bool MatchesAnyModClause(IReadOnlyList<Poe2Live.ItemModInfo>? mods, IReadOnlyList<string> clauses)
     {
         if (mods is not { Count: > 0 }) return false;
 
