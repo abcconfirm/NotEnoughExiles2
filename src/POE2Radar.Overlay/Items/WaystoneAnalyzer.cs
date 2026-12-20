@@ -4,7 +4,7 @@ using POE2Radar.Overlay.Config;
 namespace POE2Radar.Overlay.Items;
 
 public readonly record struct WaystoneProfileMatch(WaystoneProfile Profile, string Badge, string Color);
-public sealed record WaystoneHoverInfo(WaystoneTabletAnalysis Analysis, string? BaseEstimate);
+public sealed record WaystoneHoverInfo(WaystoneTabletAnalysis Analysis, string? BaseEstimate, string? ProfileName = null);
 public sealed record WaystoneMatchRow(string Panel, WaystoneTabletAnalysis Analysis, string ProfileName,
     string Badge, string Color, string? BaseEstimate);
 public sealed record WaystoneSnapshot(IReadOnlyList<WaystoneMatchRow> Matches, bool Complete)
@@ -33,7 +33,9 @@ public static class WaystoneAnalyzer
         return WaystoneTabletAnalyzer.Analyze(inspection?.Metadata, baseName, identified, inspection?.ItemLevel, affixes);
     }
 
-    /// <summary>First enabled profile matching this analysis and panel scope. Unknown fields fail closed.</summary>
+    /// <summary>First enabled profile matching this analysis and panel scope. Factual filters fail closed on
+    /// unknown fields; mod clauses require complete readable mods, so negative-only profiles never match when
+    /// mods are unidentified, missing or incomplete.</summary>
     public static WaystoneProfileMatch? Match(WaystoneTabletAnalysis analysis, WaystoneAnalyzerSettings? settings,
         UiItemPanelKind? panel = null)
     {
@@ -46,7 +48,6 @@ public static class WaystoneAnalyzer
         }
         if (settings.Profiles is not { Count: > 0 }) return null;
 
-        IReadOnlyList<Poe2Live.ItemModInfo>? mods = null;
         foreach (var profile in settings.Profiles)
         {
             if (profile is null || !profile.Enabled) continue;
@@ -74,12 +75,17 @@ public static class WaystoneAnalyzer
             }
             else continue;
 
-            mods ??= analysis.Mods.Select(m =>
-                new Poe2Live.ItemModInfo(m.Id, m.Values, m.Lines)).ToArray();
-            if (profile.RequiredModClauses is { Count: > 0 } &&
-                !ItemHighlightEvaluator.MatchesModClauses(mods, profile.RequiredModClauses)) continue;
-            if (profile.AvoidedModClauses is { Count: > 0 } &&
-                ItemHighlightEvaluator.MatchesModClauses(mods, profile.AvoidedModClauses)) continue;
+            var hasModCriteria = profile.RequiredModClauses is { Count: > 0 } || profile.AvoidedModClauses is { Count: > 0 };
+            if (hasModCriteria)
+            {
+                if (!analysis.ModsComplete) continue;
+                var mods = analysis.Mods.Select(m =>
+                    new Poe2Live.ItemModInfo(m.Id, m.Values, m.Lines)).ToArray();
+                if (profile.RequiredModClauses is { Count: > 0 } &&
+                    !ItemHighlightEvaluator.MatchesModClauses(mods, profile.RequiredModClauses)) continue;
+                if (profile.AvoidedModClauses is { Count: > 0 } &&
+                    ItemHighlightEvaluator.MatchesModClauses(mods, profile.AvoidedModClauses)) continue;
+            }
 
             var badge = string.IsNullOrWhiteSpace(profile.Badge) ? profile.Name : profile.Badge;
             var color = string.IsNullOrWhiteSpace(profile.Color) ? "#FFD926" : profile.Color;
@@ -88,45 +94,56 @@ public static class WaystoneAnalyzer
         return null;
     }
 
-    public static (string Title, string[] Lines) BuildHoverCard(WaystoneTabletAnalysis analysis, string? baseEstimate)
+    public static string BuildTitle(WaystoneTabletAnalysis analysis)
     {
-        var lines = new List<string>(10);
         var isWaystone = analysis.Kind == WaystoneTabletAnalyzer.WaystoneKind;
-        var title = isWaystone
-            ? $"Waystone · Tier {analysis.Tier?.ToString() ?? "?"} · ilvl {analysis.ItemLevel?.ToString() ?? "?"}"
-            : $"Tablet · {analysis.TabletType ?? "unknown"} · {analysis.Uses?.ToString() ?? "?"} uses · ilvl {analysis.ItemLevel?.ToString() ?? "?"}";
-        lines.Add($"Base: {analysis.BaseName}");
+        var parts = new List<string>(4) { isWaystone ? "Waystone" : "Tablet" };
         if (isWaystone)
-            lines.Add($"Area level: {analysis.AreaLevel?.ToString() ?? "unknown"} · Score {analysis.Score} · {analysis.KeepHint}");
-        else
-            lines.Add($"Uses: {analysis.Uses?.ToString() ?? "unknown"} · Score {analysis.Score} · {analysis.KeepHint}");
-
-        var danger = analysis.DangerFlags.Count > 0 ? string.Join(", ", analysis.DangerFlags) : "none";
-        var reward = analysis.RewardFlags.Count > 0 ? string.Join(", ", analysis.RewardFlags) : "none";
-        lines.Add($"Danger: {danger} · Reward: {reward}" + (analysis.UnknownMods > 0 ? $" · ? {analysis.UnknownMods}" : ""));
-        foreach (var mod in analysis.Mods)
         {
-            if (mod.IsFallback || mod.Lines.Count == 0)
+            if (analysis.Tier is { } tier) parts.Add($"Tier {tier}");
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(analysis.TabletType)) parts.Add(analysis.TabletType);
+            if (analysis.Uses is { } uses) parts.Add($"{uses} use{(uses == 1 ? "" : "s")}");
+        }
+        if (analysis.ItemLevel is { } ilvl) parts.Add($"ilvl {ilvl}");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>Compact factual overlay card: only available name/tier/type fields, translated mod lines,
+    /// explicit profile match, and the optional labelled base-item estimate. Raw technical IDs never appear.</summary>
+    public static (string Title, string[] Lines) BuildHoverCard(WaystoneTabletAnalysis analysis, string? baseEstimate,
+        string? profileName = null)
+    {
+        var title = BuildTitle(analysis);
+        var lines = new List<string>(analysis.Mods.Count + 3);
+        if (!string.IsNullOrWhiteSpace(profileName)) lines.Add($"Profile: {profileName}");
+        if (analysis.Mods.Count == 0)
+        {
+            lines.Add(analysis.Identified ? "Mods not read" : "Unidentified · mods not read");
+        }
+        else
+        {
+            foreach (var mod in analysis.Mods)
             {
-                lines.Add($"{ShortKind(mod.Kind)}? {mod.RawText}");
-                continue;
-            }
-            foreach (var rawLine in mod.Lines)
-            {
-                foreach (var part in rawLine.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    lines.Add($"{ShortKind(mod.Kind)} {part}");
+                var shown = 0;
+                foreach (var rawLine in mod.Lines)
+                {
+                    foreach (var part in rawLine.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (string.IsNullOrWhiteSpace(part)) continue;
+                        if (analysis.Uses is not null && WaystoneTabletAnalyzer.IsUseCountLine(part)) continue;
+                        lines.Add(part);
+                        shown++;
+                    }
+                }
+                if (shown == 0 && mod.IsUnknown) lines.Add("Unrecognized mod");
+                else if (mod.IsIncomplete) lines.Add("Partial mod info");
             }
         }
         if (!string.IsNullOrWhiteSpace(baseEstimate))
             lines.Add($"Base estimate: {baseEstimate} (base item only, not mod-specific)");
         return (title, lines.ToArray());
     }
-
-    private static string ShortKind(string kind) => kind.ToLowerInvariant() switch
-    {
-        "implicit" => "I",
-        "explicit" => "E",
-        "enchant" => "N",
-        _ => "?",
-    };
 }

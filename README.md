@@ -84,16 +84,18 @@ game's map.
   unknown. Optional small noninteractive in-game HUD (bottom-left, hidden over Atlas/panels while
   the tracker or HUD is disabled) shows active map time, priced ground loot seen and session rate.
   **New session** resets the tracker from the dashboard.
-- **Waystone & Precursor Tablet analyzer (experimental, off by default)** — shows a readable card
-  beside the hover price chip and in the dashboard for Waystones (Tier 1–16) and Precursor Tablets
-  in inventory, stash and vendor UIs. The card lists kind/base, tier with unknown area level or
-  tablet type/uses, item level when read, all translated implicit/explicit mods with raw ID+value
-  fallback, documented danger/reward flags, a simple score/keep hint and an optional labelled
-  base-item price estimate. Editable dashboard profiles (minimum tier, tablet type/minimum uses,
-  required AND/OR mod clauses and avoided NOT clauses) highlight visible stash/vendor matches
-  through the existing highlight pipeline. A user-click button copies simple stash search text
-  (no input automation). `--waystone-probe` in Research prints hovered metadata, mods,
-  translations and flags for later live validation.
+- **Waystone & Precursor Tablet analyzer (experimental, off by default)** — shows a compact factual
+  card beside the hover price chip and in the dashboard for Waystones (Tier 1–16) and Precursor
+  Tablets in inventory, stash and vendor UIs. The card shows only available name/tier/type/uses/ilvl
+  fields, translated implicit/explicit mod lines with their actual rolls, an optional explicit user
+  profile match and the labelled base-item price estimate (`base item only, not mod-specific`);
+  unavailable area level/uses are hidden, raw technical IDs never appear on the overlay, and there
+  are no automatic keep/avoid scores. Missing, unidentified or incomplete mods are never guessed or
+  labelled safe. Editable dashboard preferences (minimum tier, tablet type/minimum uses, required
+  AND/OR mod clauses and avoided NOT clauses) highlight visible stash/vendor matches through the
+  existing highlight pipeline and fail closed for unreadable/incomplete mods (including
+  negative-only avoided profiles). `--waystone-probe` in Research prints hovered metadata, mods
+  and translations for later live validation.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;

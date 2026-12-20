@@ -434,53 +434,37 @@ Evidence used:
   absent, so `AreaLevel` stays null/unknown. Item level stays null when `InspectItem` cannot read it.
   Unknown mod IDs, unknown tablet types, unknown uses and unknown tiers stay unknown.
 
-Danger/reward flag table (`WaystoneTabletAnalyzer.FlagRules`, first prefix match wins):
+The analyzer no longer computes automatic danger/reward flags, scores, keep/avoid hints or stash
+search text. It reports only factual item fields and translated mod lines with the actual rolls read
+from memory. Any mod whose description is unavailable is marked unknown/incomplete with an
+"Unrecognized mod" line on the card (raw internal IDs+values are retained only as probe diagnostics
+and never shown on the overlay); missing roll values are never filled with guessed zeroes.
+`ModsReadable` requires an identified item with affix entries, and `ModsComplete` requires every mod
+to have a translated line and non-empty values. The overlay card hides unavailable fields (such as
+area level or unknown uses/tier/type/ilvl), duplicate lines (base line, tablet uses line already in
+the title, verdict/flag summaries) and raw technical IDs. It shows the actual translated mod lines,
+a `Profile: <name>` line for the first explicit user profile match, and the optional labelled
+`Base estimate (base item only, not mod-specific)` from `PriceBook`; no automatic "keep" or "safe"
+verdict is emitted when mods are unidentified, missing or incomplete.
 
-| Direction | Flag | Mod families / conditions |
-| --- | --- | --- |
-| Reward | `ExtraPacks` | `MapMonsterAdditionalPacks*` |
-| Reward | `ExtraContent` | `MapAdditional*`, `MapAreaContains*`, `TowerAdditional*`, `TowerStoneCircle*` |
-| Reward | `Expedition` / `Breach` / `Delirium` / `Ritual` / `Abyss` / `Incursion` | matching `MapExpedition*` / `TowerExpedition*` / `TowerBreach*` / `TowerDelirium*` / `TowerRitual*` / `TowerAbyss*` / `TowerIncursion*` / `MapAbyss*` families |
-| Reward | `TabletMechanic` | `TowerAdd*` implicit (with `EmpoweredBoss` also for `TowerAddMapBosses*`) |
-| Reward | `MonsterVulnerability` | `MapMonsterLifeIncrease*` with negative roll (`PositiveDanger` family) |
-| Reward | `CritVulnerability` | `MapMonstersBaseSelfCriticalMultiplier*` with negative roll (`PositiveDanger`) |
-| Reward | `PlayerRecovery` / `FlaskCharges` / `CooldownRecovery` / `MaxResist` / `CurseEffect` | `MapPlayerRecoveryRate*` / `MapPlayerFlaskChargeGain*` / `MapPlayerCooldownRecovery*` / `MapPlayerMaximumResists*` / `MapMonstersCurseEffectOnSelf*` with non-negative roll (`PositiveReward`) |
-| Reward | `ItemQuantity` / `ItemRarity` / `Gold` / `Experience` / `PackSize` / `MonsterRarity` / `RareChests` / `MapDrops` / `MapBoss` | `TowerDroppedItemQuantityIncrease*`, `TowerDroppedItemRarityIncrease*`, `TowerDroppedGoldIncrease*`, `TowerExperienceGainIncrease*`, `TowerPackSizeIncrease*` / `TowerMagicPackIncrease*` / `TowerRarePackIncrease*`, `TowerMonsterRarityIncrease*`, `TowerRareChestCount*`, `TowerMapDroppedMapsIncrease*`, `TowerMapBoss*` |
-| Reward | `Breach` / `Expedition` / `Ritual` / `Abyss` dual flags | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*` (also carry a danger flag below) |
-| Reward | `UniqueTablet` | `UniqueBiomeTablet*` |
-| Danger | `MonsterDamage` / `MonsterPenetration` / `MonsterCrit` / `MonsterSpeed` / `MonsterProjectiles` / `MonsterArea` | `MapMonsterDamageAs*`, `MapMonsterDamageIncrease*`, `MapMonstersElementalPenetration*`, `MapMonsterCritIncrease*`, `MapMonsterSpeedIncrease*`, `MapMonsterAdditionalProjectiles*`, `MapMonsterIncreasedAreaOfEffect*` |
-| Danger | `MonsterAilments` / `MonsterStun` / `MonsterArmourBreak` / `MonsterAccuracy` / `MonsterCharges` | `MapMonsterPoisoning*`, `MapMonsterBleeding*`, `MapMonsterElementAilmentChance*`, `MapMonsterStunBuildup*`, `MapMonsterArmourBreak*`, `MapMonsterAccuracy*`, `MapMonstersStealCharges*` |
-| Danger | `MonsterToughness` / `MonsterLife` | `MapMonsterElementalResistances*`, `MapMonsterArmoured*`, `MapMonsterEvasive*`, `MapMonsterEnergyShield*`, `MapMonsterStunAilmentThreshold*`, `MapMonsterLifeIncrease*` (positive), `MapMonstersBaseSelfCriticalMultiplier*` (positive), `MapAbyssRareMonstersSoulEater*`, `MapAbyssRareMonstersAbyssalModifier*`, `TowerBreachRareMonsterPotency*` |
-| Danger | `MonsterDanger` | remaining `MapMonster*` |
-| Danger | `GroundHazard` / `Curse` | `MapSpread*`, `MapAbyssModManaSiphonGround*`; `MapPlayerEnfeeble*`, `MapPlayerTemporalChains*`, `MapPlayerElementalWeakness*` |
-| Danger | `PlayerPenalty` | `MapAbyssDamageRotation*`, `MapAbyssMarkedForDeath*`, `MapAbyssVines*`, and the negative-roll branches of the `PositiveReward` player families |
-| Danger | `AbyssDanger` | `MapAbyssalOverrun*`, `UniqueMapAbyssOverrun*` |
-| Danger | `MonsterEffectiveness` / `ExtraRareMods` / `ExtraMapMods` / `ExtraBossMods` / `ExtraMods` | `TowerMonsterEffectiveness*`, `TowerRareAdditionalModChance*`, `TowerMapAdditionalModifier*`, `TowerMapAdditionalUniqueMonsterModifier*`, `TowerAbyssExtraModifiers*` |
-| Danger | `RareMonsters` / `MagicMonsters` / `MonsterDensity` / `Difficulty` | `TowerBreachRareMonsterIncrease*`, `TowerBreachAdditionalRares*`, `TowerExpeditionRareMonsters*`, `TowerRitualRareMonsters*`, `TowerRitualMagicMonsters*`, `TowerAbyssMonsterIncrease*`, `TowerAbyssRareMonsterIncrease*`, `TowerAbyssEnhancedMonstersPerChasm*`, `TowerDeliriumDifficultyIncrease*` |
-| Danger | `RitualCost` / `EmpoweredBoss` | `TowerRitualRerollCostIncrease*`, `TowerRitualDeferCostIncrease*`; `TowerAddMapBosses*` |
-
-Any mod ID not matched by the ordered table is counted under `UnknownMods`, gets no danger/reward
-flag and keeps its translated line or raw `modId [values]` fallback. Empty or unknown translations
-also keep the raw fallback. The simple heuristic is `Score = 2 × rewardMods − 3 × dangerMods`;
-hints are `Keep candidate` (no danger and reward > 0, or score ≥ 4 and reward > danger), `Avoid`
-(danger only or score ≤ −3), `Use with caution` otherwise, `Unrated (unknown mods)` when no known
-flags exist, and `No mods read` for zero affixes. It is only a reading aid, not a trade valuation.
-
-The optional price line is the existing `PriceBook` lookup by base name/art, explicitly labelled
-`Base estimate (base item only, not mod-specific)`; it is omitted when unavailable. `Copy stash
-search text` is a browser clipboard action only (no input/automation) and emits the quoted base name
-plus up to three quoted translated mod lines; its in-game stash-search syntax is **pending manual
-validation**. Profiles evaluate against the existing item-slot scan and highlight pipeline; unknown
-tier/type/uses fail closed for profiles that constrain them, avoided clauses are NOT, and a profile
-with only avoided clauses is a valid negative filter (matches anything that does not hit them).
+Profiles evaluate against the existing item-slot scan and highlight pipeline and keep factual
+kind/tier/tablet-type/uses filters (unknown fields fail closed for profiles that constrain them).
+Any profile with required or avoided mod clauses requires `ModsComplete`; required clauses match
+verified rolls/thresholds via the existing AND/OR/NOT matcher, avoided clauses reject on match, and
+a negative-only profile (avoided clauses without required clauses) fails closed whenever mods are
+unreadable, missing, partial or contain unknown/untranslated mods. The copy-stash-search button was
+removed because its in-game search syntax was never validated. Hover refresh now uses the existing
+`ReadHoveredItem`/`InspectItem` readers with cheap visibility gates every world tick and a bounded
+scan cadence (~150 ms while moving or showing a chip, ~400 ms stationary refresh) instead of the old
+1.5 s initial delay / 3 s stationary back-off; no per-render-frame UI-tree scan was added.
 
 Pending manual checks:
 - Run `--waystone-probe` (not executed here) while hovering each waystone tier and each tablet type
-  in inventory, stash and vendor; verify metadata, observed base name, tier/uses, item level, mod
-  translations and flags match what the game shows.
+  in inventory, stash and vendor; verify metadata, observed base name, tier/uses, item level and mod
+  translations match what the game shows.
 - Confirm the analyzer card placement beside the hover price chip, the dashboard card and match
-  list, stash/vendor highlights, and the user-click Copy button in a live client.
-- Validate whether the generated stash-search text matches the current in-game search syntax.
+  list, stash/vendor highlights, prompt hide on map/focus/entity/cursor changes and stationary item
+  swaps in a live client.
 - Confirm map-device slots are not intentionally supported; inventory support is hover only.
 
 ### Atlas and item panel follow-up (v0.20.2, PR #30)

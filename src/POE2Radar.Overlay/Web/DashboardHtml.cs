@@ -960,7 +960,7 @@ internal static class DashboardHtml
             <div id="waHover" class="znotes" style="display:block;margin:10px 0 4px"></div>
             <div class="row"><div class="rl"><b>Visible stash / vendor matches</b><small>Profiles run on the existing item-panel scan and draw through the existing highlight pipeline.</small></div><span class="hint-row" id="waMatchInfo">&mdash;</span></div>
             <div id="waMatches"></div>
-            <div class="row"><div class="rl"><b>Profiles</b><small>Kind Any/Waystone/Tablet &middot; min tier for Waystones &middot; type and min uses for Tablets &middot; mod groups: comma = OR, + = AND, avoided = NOT. Unknown fields fail closed.</small></div></div>
+            <div class="row"><div class="rl"><b>Profiles</b><small>Kind Any/Waystone/Tablet &middot; min tier for Waystones &middot; type and min uses for Tablets &middot; mod groups: comma = OR, + = AND, avoided = NOT. Unknown fields and unreadable or incomplete mods fail closed.</small></div></div>
             <div id="waProfiles"></div>
             <button type="button" class="addbtn" id="waAddProfile">+ Add analyzer profile</button>
           </div>
@@ -1253,36 +1253,33 @@ function waGroupsHtml(p, field, title){
       <button type="button" class="chip wa-and" data-field="${field}">Add AND</button><button type="button" class="chip wa-or" data-field="${field}">Add OR</button></div>
     <input class="matchin wa-raw" data-field="${field}" value="${esc((clauses||[]).join(', '))}" placeholder="Raw clauses: comma = OR, + = AND, optional >=N / <=N">`;
 }
-function waModHtml(m){
-  const lines = (m.lines && m.lines.length && !m.isFallback) ? m.lines : [m.rawText];
-  const body = lines.flatMap(l=>String(l).split('\n')).filter(s=>s.trim()).map(l=>esc(l)).join('<br>');
+function waModHtml(m, hideUses){
+  const lines = (m.lines||[]).flatMap(l=>String(l).split('\n')).map(s=>s.trim()).filter(Boolean)
+    .filter(l=>!(hideUses && /\buses? remaining$/i.test(l)));
+  if(!lines.length) return `<div class="wa-mod" style="font-size:12px;padding:3px 0;border-top:1px solid var(--line-soft);color:var(--ink-dim)">Unrecognized mod</div>`;
   return `<div class="wa-mod" style="font-size:12px;padding:3px 0;border-top:1px solid var(--line-soft)">
-    <span class="tag" style="color:var(--ink-faint)">${esc((m.kind||'?')[0])}</span> ${body}
-    <span style="color:var(--ink-faint)"> · raw ${esc(m.rawText)}</span>
-    ${m.flags && m.flags.length ? `<span style="color:var(--ink-faint)"> · ${esc(m.flags.join(', '))}</span>` : ''}
+    ${lines.map(esc).join('<br>')}${m.isIncomplete?'<div class="hint-row">Partial mod info</div>':''}
   </div>`;
 }
 function waCardHtml(a, estimate, profileLabel){
   if(!a) return '';
   const isWay = a.kind === 'Waystone';
-  const title = isWay ? `Waystone · Tier ${a.tier ?? '?'} · ilvl ${a.itemLevel ?? '?'}`
-    : `Tablet · ${a.tabletType ?? 'unknown'} · ${a.uses ?? '?'} uses · ilvl ${a.itemLevel ?? '?'}`;
-  const detail = isWay ? `Area level: ${a.areaLevel ?? 'unknown'}` : `Type: ${a.tabletType ?? 'unknown'} · Uses: ${a.uses ?? 'unknown'}`;
-  const copy = a.searchText ? `<button type="button" class="chip wa-copy" data-copy="${esc(a.searchText)}">Copy stash search text</button>` : '';
-  const mods = (a.mods||[]).map(waModHtml).join('') || '<div class="hint-row">No mods read (unidentified or panel not inspected).</div>';
+  const parts = [isWay ? 'Waystone' : 'Tablet'];
+  if (isWay) { if (a.tier != null) parts.push(`Tier ${a.tier}`); }
+  else {
+    if (a.tabletType) parts.push(a.tabletType);
+    if (a.uses != null) parts.push(`${a.uses} use${a.uses===1?'':'s'}`);
+  }
+  if (a.itemLevel != null) parts.push(`ilvl ${a.itemLevel}`);
+  const title = parts.join(' · ');
+  const mods = (a.mods||[]).map(m=>waModHtml(m,a.uses!=null)).join('') ||
+    `<div class="hint-row">${a.identified===false?'Unidentified — mods not read':'Mods not read'}</div>`;
+  const estimateLine = estimate ? `<div style="font-size:12px;color:var(--ink-dim);margin:3px 0">Base estimate: ${esc(estimate)} (base item only, not mod-specific)</div>` : '';
   return `<div style="border:1px solid var(--line);border-radius:7px;padding:10px 12px;background:var(--panel2);margin:6px 0">
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(title)}</b>${profileLabel?`<span class="chip on" style="cursor:default">${esc(profileLabel)}</span>`:''}<span style="margin-left:auto">${copy}</span></div>
-    <div style="font-size:12px;color:var(--ink-dim);margin:3px 0">Base: ${esc(a.baseName||'')} · ${esc(detail)} · Score ${a.score} · <b>${esc(a.keepHint||'')}</b>${estimate?` · Base estimate: ${esc(estimate)} (base item only, not mod-specific)`:''}</div>
-    <div style="font-size:12px;margin:4px 0">Danger: ${esc((a.dangerFlags||[]).join(', ')||'none')} · Reward: ${esc((a.rewardFlags||[]).join(', ')||'none')}${a.unknownMods?` · unknown mods: ${a.unknownMods}`:''}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>${esc(title)}</b>${profileLabel?`<span class="chip on" style="cursor:default">${esc(profileLabel)}</span>`:''}</div>
+    ${estimateLine}
     ${mods}
   </div>`;
-}
-async function copyWaSearch(text, btn){
-  try{
-    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-    else { const ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-    const old=btn.textContent; btn.textContent='Copied'; setTimeout(()=>btn.textContent=old,1200);
-  }catch(e){ btn.textContent='Copy failed'; }
 }
 function renderWaystoneLive(){
   const hover=$('#waHover'), info=$('#waMatchInfo'), matches=$('#waMatches');
@@ -1292,13 +1289,12 @@ function renderWaystoneLive(){
     info.textContent='—'; matches.innerHTML=''; return;
   }
   const h = waLive?.hover;
-  hover.innerHTML = h?.analysis ? waCardHtml(h.analysis, h.baseEstimate, '') :
+  hover.innerHTML = h?.analysis ? waCardHtml(h.analysis, h.baseEstimate, h.profileName||'') :
     '<span class="hint-row">Hover a Waystone or Precursor Tablet in inventory, stash or vendor.</span>';
   const rows = waLive?.matches || [];
   info.textContent = rows.length ? `${rows.length} match${rows.length===1?'':'es'}${waLive?.complete===false?' · partial scan':''}` : 'no matches';
-  matches.innerHTML = rows.length ? rows.map(r=>waCardHtml(r.analysis, r.baseEstimate, `${r.badge||r.profileName||'match'} · ${r.panel}`)).join('') :
+  matches.innerHTML = rows.length ? rows.map(r=>waCardHtml(r.analysis, r.baseEstimate, `${r.profileName||r.badge||'match'} · ${r.panel}`)).join('') :
     '<span class="hint-row">No visible stash/vendor matches for the enabled profiles.</span>';
-  $$('.wa-copy').forEach(b=>b.onclick=()=>copyWaSearch(b.dataset.copy,b));
 }
 function wireWaGroups(row, p){
   row.querySelectorAll('.wa-raw').forEach(el=>el.onchange=()=>{
