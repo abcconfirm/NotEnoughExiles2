@@ -10,6 +10,10 @@ public sealed class CampaignNavigationState
     private readonly HashSet<string> _categoryAutomatic = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissed = new(StringComparer.Ordinal);
     private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
+    // Confirmed dead/completed boss entities for this instance, so overlapping static aliases stay
+    // retired after the live entity leaves the awake map. The state object is kept per area hash.
+    // shortcut: an unobserved death (entity gone before a dead/complete read) leaves the static target active; upgrade if a trusted persistent completion marker is validated live.
+    private readonly HashSet<string> _completedBosses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _knownAliases = new(StringComparer.Ordinal);
     private Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private AutoRadarSettings? _lastSettings;
@@ -21,6 +25,9 @@ public sealed class CampaignNavigationState
     {
         _aliases = enabled && deduplicateBosses ? AutoRadarMatcher.BossDuplicates(candidates) : new(StringComparer.Ordinal);
         if (!enabled) return candidates.ToList();
+        foreach (var entity in completed)
+            if (entity.IsEntity && AutoRadarMatcher.Classify(entity) == AutoRadarMatcher.TargetCategory.Boss)
+                _completedBosses.Add(entity.Id);
         var active = candidates.Where(t => t.IsEntity && !_aliases.ContainsKey(t.Id)).ToArray();
         foreach (var tile in candidates)
         {
@@ -28,7 +35,7 @@ public sealed class CampaignNavigationState
             var distance = AutoRadarMatcher.Classify(tile) == AutoRadarMatcher.TargetCategory.Boss ? 65f : 45f;
             var shadow = AutoRadarMatcher.TryGetShadowingEntityId(tile, active, distance);
             if (shadow != null) _aliases[tile.Id] = shadow;
-            else if (completed.Any(e => NumVec2.DistanceSquared(tile.Grid, e.Grid) <= distance * distance &&
+            else if (IsCompletedBossAlias(tile.Id) || completed.Any(e => NumVec2.DistanceSquared(tile.Grid, e.Grid) <= distance * distance &&
                 AutoRadarMatcher.MatchesCompletion(tile, e))) _retired.Add(tile.Id);
         }
         foreach (var (from, to) in _aliases)
@@ -38,6 +45,26 @@ public sealed class CampaignNavigationState
         }
         return candidates.Where(t => (t.UserDefined || !_retired.Contains(t.Id)) && !_aliases.ContainsKey(t.Id)).ToList();
     }
+
+    private string AliasRoot(string id)
+    {
+        for (var depth = 0; depth < 8 && _knownAliases.TryGetValue(id, out var next) &&
+            next.StartsWith("e:", StringComparison.Ordinal) && next != id; depth++)
+            id = next;
+        return id;
+    }
+
+    private bool IsCompletedBoss(string entityId)
+    {
+        if (_completedBosses.Count == 0 || !entityId.StartsWith("e:", StringComparison.Ordinal)) return false;
+        var root = AliasRoot(entityId);
+        foreach (var completed in _completedBosses)
+            if (AliasRoot(completed) == root) return true;
+        return false;
+    }
+
+    private bool IsCompletedBossAlias(string tileId) =>
+        _knownAliases.TryGetValue(tileId, out var target) && IsCompletedBoss(target);
 
     public string ActiveId(string id) => _aliases.TryGetValue(id, out var alias) ? alias : id;
 
@@ -49,14 +76,24 @@ public sealed class CampaignNavigationState
         {
             var id = selected[i];
             var replacement = clean ? ActiveId(id) : id;
+            var completedEntity = replacement.StartsWith("e:", StringComparison.Ordinal) &&
+                uint.TryParse(replacement.AsSpan(2), out var completedId) &&
+                (completedIds.Contains(completedId) || IsCompletedBoss(replacement));
+            if ((clean && IsCompletedBossAlias(replacement)) || completedEntity)
+            {
+                selected.RemoveAt(i);
+                _dismissed.Add(replacement);
+                continue;
+            }
             if (clean && replacement == id && !available.Contains(id))
             {
-                // A live entity can leave the awake list. Its known static fallback is still useful.
-                var fallback = _knownAliases.FirstOrDefault(kv => kv.Value == id && available.Contains(kv.Key));
+                // A live entity can leave the awake list. Its known static fallback is still useful
+                // unless that entity or alias is a completed boss encounter.
+                var fallback = _knownAliases.FirstOrDefault(kv => kv.Value == id && available.Contains(kv.Key) &&
+                    !IsCompletedBossAlias(kv.Key));
                 if (!string.IsNullOrEmpty(fallback.Key)) replacement = fallback.Key;
             }
-            if ((clean && _retired.Contains(replacement) && !available.Contains(replacement)) ||
-                (replacement.StartsWith("e:", StringComparison.Ordinal) && uint.TryParse(replacement.AsSpan(2), out var completedId) && completedIds.Contains(completedId)))
+            if (clean && _retired.Contains(replacement) && !available.Contains(replacement))
             {
                 selected.RemoveAt(i);
                 _dismissed.Add(replacement);

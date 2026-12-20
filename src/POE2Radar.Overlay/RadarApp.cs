@@ -2764,8 +2764,9 @@ public sealed class RadarApp : IDisposable
             if (!AutoRadarMatcher.IsCompleted(e) && !clearedRitual) continue;
             completedIds.Add(e.Id);
             if (!clean || clearedRitual) continue;
-            // Ordinary dead monsters never represent a static campaign objective.
-            if (e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
+            // Ordinary dead monsters never represent a static campaign objective; completed POIs
+            // still can (e.g. a boss-room minimap marker carrying CompletedState).
+            if (e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique && !e.Poi) continue;
             if (!e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
             var community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
             completed.Add(EntityNavTarget(e, community, eligible: false));

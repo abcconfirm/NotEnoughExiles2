@@ -138,7 +138,15 @@ public static class AutoRadarMatcher
     public static bool MatchesCompletion(NavTarget tile, NavTarget completed)
     {
         var category = Classify(tile);
-        return category is not (TargetCategory.None or TargetCategory.Transition) && SameObjective(tile, completed);
+        if (category is TargetCategory.None or TargetCategory.Transition || !SameObjective(tile, completed)) return false;
+        if (category != TargetCategory.Boss) return true;
+        // Generic room/arena markers retire only through a known live-boss alias (CampaignNavigationState),
+        // so an unrelated unique completing nearby cannot retire the boss encounter.
+        var tileName = BaseLabel(Label(tile));
+        var entityName = BaseLabel(Label(completed));
+        return entityName.Length >= 5 && Contains(tileName, entityName) &&
+            !tileName.Equals("Boss Room", StringComparison.OrdinalIgnoreCase) &&
+            !tileName.Equals("Boss Arena", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsCompleted(Poe2Live.EntityDot entity) => entity.IconComplete || !entity.IsAlive ||
