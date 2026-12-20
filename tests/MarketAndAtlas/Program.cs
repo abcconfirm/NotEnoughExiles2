@@ -452,6 +452,7 @@ MapGrindTests.Run(Check);
 
 RitualAdvisorTests.Run();
 PanelMapRegression.Run();
+BossRoomRoutingChecks.Run();
 
 WaystoneTabletFixtures.Run(Check);
 Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");

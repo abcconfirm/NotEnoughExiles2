@@ -1821,8 +1821,10 @@ public sealed class RadarApp : IDisposable
         // unless it changed (and triggers a re-fetch only while auto-detecting).
         _priceBook.SetDetectedLeague(_live.LeagueName(areaInstance));
         var autoRadar = _settings.AutoRadar;
-        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || autoRadar.Enabled,
-            _settings.ShowCommunityLandmarks || autoRadar.Enabled), player);
+        // Ritual Grind selects boss-room/community targets too, so it needs the same landmark sources.
+        var includeObjectiveLandmarks = autoRadar.Enabled || autoRadar.RitualGrind;
+        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || includeObjectiveLandmarks,
+            _settings.ShowCommunityLandmarks || includeObjectiveLandmarks), player);
 
         // Decide which mobs get an HP bar + their style ONCE here (rule resolve + colour parse) —
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
@@ -2698,7 +2700,7 @@ public sealed class RadarApp : IDisposable
 
         // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
         // AutoPath true only when the matched rule's Auto-path flag is set.
-        var includeCommunity = _settings.ShowCommunityLandmarks || autoRadar.Enabled;
+        var includeCommunity = _settings.ShowCommunityLandmarks || autoRadar.Enabled || autoRadar.RitualGrind;
         var entityTargets = new List<NavTarget>();
         var communityByMeta = includeCommunity ? new Dictionary<string, string?>(StringComparer.Ordinal) : null;
         foreach (var e in _entities)

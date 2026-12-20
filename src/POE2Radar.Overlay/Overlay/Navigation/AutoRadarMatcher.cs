@@ -66,7 +66,7 @@ public static class AutoRadarMatcher
         if (target.IsTransitionEntity || Contains(path, "areatransition") ||
             Contains(path, "/rooms/unique/exit") || Contains(path, "/rooms/unique/entrance") ||
             ZoneGuide.Shared.IsKnownAreaName(name) || ContainsAny(name, ExitAliases) ||
-            name.Equals("Entrance", StringComparison.OrdinalIgnoreCase) || name.Equals("Exit", StringComparison.OrdinalIgnoreCase))
+            ContainsAny(name, TransitionTerms))
             return TargetCategory.Transition;
 
         if (target.IsUniqueBoss || ContainsAny(name, BossTerms) || Contains(path, "boss") || Contains(path, "arena"))
