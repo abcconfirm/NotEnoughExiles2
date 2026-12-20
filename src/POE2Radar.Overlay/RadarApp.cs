@@ -38,6 +38,12 @@ public sealed class RadarApp : IDisposable
     private readonly Poe2CurrencyExchange _exchange; // world thread (reads the currency-exchange order book)
     private readonly Poe2Expedition _expedition;     // world thread (reads classic Expedition / Logbook encounters)
     private readonly ItemPanelScanner _itemPanels;
+    private readonly GamePanelMonitor _gamePanelMonitor;
+    private sealed record GamePanelRender(GamePanelKind Open)
+    {
+        public static readonly GamePanelRender None = new(GamePanelKind.None);
+    }
+    private volatile GamePanelRender _gamePanels = GamePanelRender.None;
     private readonly AbyssMarkerMemory _abyssMarkers = new();
     private readonly OverlayWindow _window;
     private readonly OverlayRenderer _renderer;
@@ -232,7 +238,7 @@ public sealed class RadarApp : IDisposable
     private NumVec2 _worldPlayer;          // the world tick's current player grid (for off-thread replans)
     private volatile float _worldMs, _renderMs;  // last world-pass / render-frame durations (ms) — /state timers
     private volatile float _fps;                  // measured render FPS (effective, over a rolling window) — /state
-    private volatile bool _mapVisible;            // render thread publishes big-map visibility for world-thread hover gate
+    private volatile bool _mapVisible;            // render thread publishes effective big-map visibility (panel-aware) for world-thread hover gate
     // Auto FPS cap matches the monitor but is bounded at 60: the layered-window blit is full-window and
     // scales with refresh rate; a user can still set an explicit FpsCap above 60 in settings.
     private int _autoHz = 60;
@@ -334,6 +340,7 @@ public sealed class RadarApp : IDisposable
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
         _expedition = new Poe2Expedition(reader);     // world-thread reader stack (classic Expedition / Logbooks)
         _itemPanels = new ItemPanelScanner(process, gameStateSlot);
+        _gamePanelMonitor = new GamePanelMonitor(_live, _runeforge, _exchange);
         _gameHwnd = OverlayNative.FindWindowForProcess(_process.ProcessId);
         var initW = 800; var initH = 600;
         if (_gameHwnd != 0 && OverlayNative.GetWindowRect(_gameHwnd, out var initialRect))
@@ -828,6 +835,7 @@ public sealed class RadarApp : IDisposable
         ResetExpedition();
         _abyssMarkers.Reset();
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
+        if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
     }
 
     /// <summary>Read the open "Runeshape Combinations" panel (cheap when closed) and publish a priced label
@@ -1228,7 +1236,6 @@ public sealed class RadarApp : IDisposable
                 playerWorld = playerWorldPos;
             }
             map = _liveRender.ReadMap(inGameState, areaInstance);
-            _mapVisible = map.IsVisible;
             // Player name reads a StdWString (allocates a string) — read it only when the local-player
             // pointer changes (i.e. once per session), not every render frame.
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
@@ -1346,6 +1353,14 @@ public sealed class RadarApp : IDisposable
         var monoliths = worldFresh && mr.AreaHash == _areaHash
             ? mr.Markers : (IReadOnlyList<MonolithMarker>)Array.Empty<MonolithMarker>();
 
+        // Panel-aware map visibility: suppress the map bundle over open GUI panels (or while the
+        // atlas replaces it) without touching non-map overlays; Tab changes apply on this live read.
+        var mapOverlay = inGame
+            ? MapPanelPolicy.Decide(map.IsVisible, ar.Open, _gamePanels.Open,
+                _settings.ExperimentalFollowPanelMapShift, gameMapTransformAvailable: true)
+            : new MapOverlayDecision(MapOverlayMode.Hidden, GamePanelKind.None, GamePanelKind.None, false);
+        _mapVisible = mapOverlay.DrawMap;
+
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
@@ -1453,7 +1468,8 @@ public sealed class RadarApp : IDisposable
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
                 _window.Width, _window.Height, _settings.StashValue), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
-            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
+            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
+            MapOverlay: mapOverlay.Mode);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1637,6 +1653,11 @@ public sealed class RadarApp : IDisposable
                 if (_ritualTour.Order.Contains(_selectedSnapshot[i])) _selectedSnapshot[i] = _ritualTour.Order[next++];
         }
         _legend = BuildLegend(_selectedSnapshot);
+
+        // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
+        _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
+            inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
+            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded));
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,

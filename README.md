@@ -14,6 +14,14 @@ game's map.
 
 - **Map overlay** — when the in-game map is open, draws the walkable-terrain mask + entity dots,
   projected player-centered onto the game's map.
+- **Panel-aware map visibility** — hides the radar map layers (terrain, dots, landmarks, paths,
+  monoliths, player blip) while the Tab map sits over an open Ritual rewards / War Spoils / War
+  Provisions window, Runeforge, Currency Exchange, or side item panel (inventory, stash, vendor,
+  including both sides). Non-map overlays (reward price labels, hover cards, stash/vendor
+  highlights, Exchange depth card, atlas) are preserved. Side panels use conservative hiding by
+  default; the experimental `ExperimentalFollowPanelMapShift` setting (default off) instead keeps
+  the map visible using the live `MapUi.Shift` unchanged when the game reflects the panel shift —
+  no extra panel offset is added. See **Panel-aware map overlay** below.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
   **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
@@ -71,6 +79,39 @@ game's map.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
   Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+
+## Panel-aware map overlay
+
+The Tab map overlay follows the game's panels without new offsets, guessed pixel shifts or
+additional reads beyond the existing UI visibility/panel signals. `MapPanelPolicy` combines the
+live map visibility/Tab state with cached panel signals; the renderer suppresses only the map
+bundle (`MapOverlayMode.Hidden`), leaving non-map overlays and the Atlas branch intact.
+
+| Panel | Signal reused | Default Tab map behavior | Experimental follow |
+| --- | --- | --- | --- |
+| Ritual rewards / War Spoils / War Provisions | Existing visible-tree signature text scan (`ReadRitualRewards` signatures), cached signature anchors | Map layers hidden | Never followed (fullscreen rewarded panel) |
+| Runeforge (`Runeshape Combinations`) | Existing `Poe2Runeforge.PanelOpen` probe | Map layers hidden | Never followed |
+| Currency Exchange | Existing structural `Poe2CurrencyExchange` panel resolve, cached panel element | Map layers hidden | Never followed |
+| Inventory / Stash / Vendor (either or both sides) | Existing `ScanOpenItemPanels` / `UiItemPanelClassifier` classification, cached slot elements | Map layers hidden (fallback) | `ExperimentalFollowPanelMapShift` (default off) draws using the game's live `MapUi.Shift` unchanged; missing map transform still falls back to hiding |
+| Atlas | Existing `AtlasOpen`/World panel state | Radar map suppressed; Atlas overlay unchanged | n/a |
+
+Assumptions and behavior:
+- Panel anchors are validated for live UI hierarchy visibility every world tick (existing
+  `UiElement` flags/parent chain), so closing a panel, switching panels, changing areas or
+  toggling Tab restores the right layer immediately at the next tick/frame.
+- The background panel scan is throttled and single-flight, reusing the existing item-panel
+  background reader; no per-frame full UI tree walk is added.
+- `MapUi.Shift` remains the only alignment source (`MapPanelPolicy.MapCenter`), so any shift the
+  game already reflects is never double-applied. The experimental setting defaults off until
+  manual testing confirms the game updates `MapUi.Shift` for side-panel layout changes.
+- Unsupported / limits: panels with no readable item slot (for example an empty backpack/stash
+  tab) may not be classified by the existing item-slot classifier; other game windows not listed
+  above (login, settings, non-item fullscreen dialogs) are not detected. Covered paths are
+  synthetic fixture-tested only; live game testing and the experimental follow path remain manual
+  validation items.
+- Offline regression fixtures: `tests/MarketAndAtlas/PanelMapRegression.cs` (normal Tab,
+  Ritual+Tab, inventory shift/fallback, other side/fullscreen panels, close/restoration, Tab/area
+  transitions and conflicting signals).
 
 ## Download (no build required)
 
