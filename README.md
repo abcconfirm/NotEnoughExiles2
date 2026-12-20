@@ -26,6 +26,8 @@ game's map.
   auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
   Static markers snap to nearby walkable terrain, confirmed room targets take precedence over
   decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
+  Boss routing ignores boss-transition, entrance and stairs tiles as boss objectives, so the arena room or
+  tile target remains available before the boss spawns; Ritual Grind uses the same room/community targets.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state. Batched reads and

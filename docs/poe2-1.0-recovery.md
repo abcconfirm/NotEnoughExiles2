@@ -129,6 +129,32 @@ limited rate and do not edit the offset table.
 If Steam installs another executable before first login, rerun the root check against the
 running client and record the new build and hash before using these offsets.
 
+### Boss-room routing validation (2026-12-20)
+
+Offline review of the tracked catalog and navigation code found two pre-spawn routing defects. The
+global catalog labels short-name tiles `boss_transition` / `bosstransition` as "Boss Transition"
+and `entrancedownboss` as "Entrance Down to the Boss", so the label can contain the transition
+wording while the tile path does not. Those labels were classified as Boss targets, and the room
+merger's coverage check only inspected tile paths, letting a transition/entrance tile suppress the
+AreaGraph "Boss Room" marker. Ritual Grind also did not enable room/community landmark sources
+unless Auto-Radar was separately enabled, so map bosses were missing before spawn while the live
+unique boss entity still appeared after spawn.
+
+The routing now classifies transition/entrance/stairs labels as transitions before boss terms,
+keeps them from covering a room boss target (including by label), and loads room/community
+landmark sources when Ritual Grind is enabled. Live unique boss shadowing is unchanged. No
+checkpoint-based pre-spawn target was added: the entity-name table distinguishes
+`checkpoint_endgame_boss`, `checkpoint_endgame`, `checkpoint_incursion` and `checkpointbase`, but
+all map to plain "Checkpoint", the reader does not observe icon colour or activation before
+approach, and sleeping-map reads only surface monsters, chests and Abyss markers. Those checkpoint
+types therefore remain untrusted as boss-room signals.
+
+Pending manual checks with a map open before and after boss spawn: confirm the Boss Room/Boss Arena
+target sits inside the arena rather than at a transition/entrance tile; confirm Ritual Grind (with
+Auto-Radar off) routes to the arena before spawn; confirm the live unique boss still replaces the
+static marker after spawn; and confirm checkpoint markers outside the arena remain Checkpoint
+targets. Maps with only generic "Boss"/"Bosses" markers keep their existing behavior.
+
 ### Campaign navigation validation (2026-12-19)
 
 The v0.20.1 campaign marker work reuses the existing read-only AreaGraph and terrain readers.
