@@ -140,9 +140,6 @@ public sealed class OverlayRenderer : IDisposable
                     DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
                 // Hidden: a panel suppresses the map bundle; non-map overlays below still draw.
 
-                // Optional noninteractive map-grind HUD: small bottom-left panel, hidden over panels/Atlas.
-                DrawGrindHud(rt, ctx);
-
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
                 DrawNavMenu(rt, ctx);
@@ -1526,29 +1523,28 @@ public sealed class OverlayRenderer : IDisposable
     /// <summary>Small noninteractive map-grind HUD (bottom-left, nav-panel styling): active map
     /// title/time, priced ground loot seen and session rate. Immutable preformatted snapshot from
     /// the world thread; adds no clickable rects and draws nothing when ctx.GrindHud is null.</summary>
-    private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx)
+    private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx, float navX, float navBottom)
     {
         if (ctx.GrindHud is not { HasActiveMap: true } hud) return;
-        if (ctx.WindowWidth < 40f || ctx.WindowHeight < 40f) return;
-        const float pad = 6f, lineH = 15f, margin = 8f;
-        var width = MathF.Min(NavPanelW, MathF.Max(60f, ctx.WindowWidth - margin * 2f));
-        var height = pad * 2f + lineH * 3f;
-        var x = margin;
-        var y = MathF.Max(4f, ctx.WindowHeight - height - margin);
+        const float pad = 6f, lineH = 15f, margin = 8f, width = 280f;
+        const float height = pad * 2f + lineH * 3f;
+        var y = ctx.WindowHeight - height - margin;
+        var x = navX < margin + width && navBottom > y ? navX + NavPanelW + margin : margin;
+        if (y < margin || x + width + margin > ctx.WindowWidth) return;
         var panel = new Vortice.RawRectF(x, y, x + width, y + height);
         rt.FillRectangle(panel, _bPanel!);
         var left = x + pad;
-        var right = x + width - pad;
+        const float textWidth = width - pad * 2f;
         var cy = y + pad;
-        rt.DrawText($"{hud.Title}  {hud.TimeText}", _tf!, new Rect(left, cy, right, cy + lineH),
+        rt.DrawText($"{hud.TimeText}  {hud.Title}", _tf!, new Rect(left, cy, textWidth, lineH),
             _bText!, DrawTextOptions.Clip);
         cy += lineH;
         _bStyle!.Color = hud.ValueColor != 0 ? ColorFromU(hud.ValueColor) : ColItemText;
         rt.DrawText($"{MapGrindTracker.GroundLootSeenLabel} {hud.ValueSeenText}", _tf!,
-            new Rect(left, cy, right, cy + lineH), _bStyle, DrawTextOptions.Clip);
+            new Rect(left, cy, textWidth, lineH), _bStyle, DrawTextOptions.Clip);
         cy += lineH;
         _bStyle.Color = hud.RateColor != 0 ? ColorFromU(hud.RateColor) : ColItemText;
-        rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, right, cy + lineH),
+        rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, textWidth, lineH),
             _bStyle, DrawTextOptions.Clip);
     }
 
@@ -1589,6 +1585,7 @@ public sealed class OverlayRenderer : IDisposable
         left = Math.Clamp(left, NavMargin, Math.Max(NavMargin, ctx.WindowWidth  - NavMargin - panelW));
         top  = Math.Clamp(top,  NavMargin, Math.Max(NavMargin, ctx.WindowHeight - NavMargin - panelH));
 
+        DrawGrindHud(rt, ctx, left, top + panelH);
         rt.FillRectangle(new Vortice.RawRectF(left, top, left + panelW, top + panelH), _bPanel!);
 
         // Header row: when pinned to a Bottom corner the dropdown grows UPWARD, so the chip sits at
