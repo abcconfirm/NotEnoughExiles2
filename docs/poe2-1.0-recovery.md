@@ -102,46 +102,9 @@ Offsets below are hexadecimal. RVAs are relative to the executable image.
 | Loot, pricing, and vitals | Ground item names and art resolved on live drops. The league string at ServerData `+22E0` matched the poe.ninja ID and the overlay loaded prices. Life, mana, and energy shield matched the game UI. |
 | Remaining samples | In-game placement of loot value chips, league reward panels, Atlas nodes/routes, and a second zone transition still need verification. |
 
-## Run at launch
+## Feature checks
 
-On the user's in-game signal, run from the repo root in PowerShell:
-
-```powershell
-& './recover-launch.ps1' -Action GoLive -WaitSeconds 120 -DurationSeconds 1800
-```
-
-GoLive fingerprints the running executable, waits for a loaded character, and starts a
-30-minute area watcher. It then requires a usable player position, an entity tree containing
-that player, and map projection data. It reports terrain and tiles separately so entity radar
-can start while those reads are being repaired. The overlay starts with shared candidate settings.
-GoLive checks the managed process's local `/health` response and records its first published `/state` snapshot.
-
-| Go-live evidence | What to look for |
-| --- | --- |
-| `run.json` | The local client's PID, executable SHA-256, and exact staged build. A new hash means recheck root and field shapes against that executable. |
-| `wait-area.log`, `root.log`, `chain.log` | The first confirms a loaded character. The root and chain probes are collected if the wait fails. |
-| `core-*.log`, `fields.log`, `entities.log` | Core reports player position, terrain dimensions, tile paths, map projection, and entity/POI counts. Failed core checks trigger the field, entity, and map probes. |
-| `overlay-baseline.json`, `map.log`, `area-watch.log` | The baseline confirms a published world and records counts. The map probe captures UI element properties. The watcher records changes as the player enters new areas. |
-| `overlay.log`, `overlay-error.log` | Attach, startup, and rendering diagnostics. Reload preserves the previous build for rollback. |
-
-After the world snapshot, inspect the actual game window with the Windows Computer Use skill.
-Use the window returned by `list_windows` and capture the current view. When the full map is
-open, compare walkable terrain, player position, and a known entity or waypoint with the game
-map. Check a second area when the player gets there. If the window capture omits the separate
-overlay layer, use the dashboard's entity and map readouts plus the player's view to confirm
-alignment. Run `-Action Probe -Feature Map` while Tab is toggled if visibility or projection
-needs investigation.
-
-For an independent capture window while playing, run:
-
-```powershell
-& './recover-launch.ps1' -Action Watch -DurationSeconds 1800
-```
-
-### Feature checks
-
-Run `& './recover-launch.ps1' -Action Probe -Feature <name>` in the relevant area or with the
-panel open. Logs are grouped by run under `publish/1.0-candidate/logs/`.
+Run the POE2Radar.Research probes in the relevant area or with the panel open.
 
 | Name | Capture |
 | --- | --- |
@@ -153,16 +116,6 @@ panel open. Logs are grouped by run under `publish/1.0-candidate/logs/`.
 | Atlas | `--atlas-probe` and `--atlas-graph` with the Atlas open. |
 | Ritual / Monolith / Runeforge | Use with the corresponding reward panel visible. |
 | Vitals | `--vitals` with known life, mana, and energy shield values. |
-
-### Replacing the candidate
-
-Use `-Action Stage` to build fresh binaries into a separate directory. Once the relevant probe
-and core checks pass, run `-Action Launch` to activate that staged build. `-Action Reload` stages
-then activates in one call. The runner stops the overlay instance it recorded and restores the
-previous binary if the replacement fails its startup check. A successful reload also updates
-the managed watcher. `-Action Status` reports the managed processes and health. `-Action Stop`
-stops the managed overlay and watcher. `-Action Preflight` checks the staged files and captures
-the signature at login.
 
 ### Automatic recovery
 

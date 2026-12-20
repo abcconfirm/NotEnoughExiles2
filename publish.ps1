@@ -1,8 +1,4 @@
-# Builds a self-contained, single-file Windows x64 release of the overlay and zips it.
-# Usage:  ./publish.ps1            (version defaults to 'dev')
-#         ./publish.ps1 v0.1.0
-param([string]$Version = "dev")
-
+# Publish a self-contained Windows x64 executable with .\publish.ps1
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
@@ -50,7 +46,4 @@ if (!(Test-Path -LiteralPath $builtExe)) {
 }
 
 Copy-Item "$root/README.md", "$root/LICENSE" "$publishDir/" -Force
-$zip = "$root/POE2Radar-$Version-win-x64.zip"
-$releaseFiles = @($exeName, 'README.md', 'LICENSE') | ForEach-Object { Join-Path $publishDir $_ }
-Compress-Archive -LiteralPath $releaseFiles -DestinationPath $zip -Force
-Write-Host "Built: $zip (exe: $exeName)"
+Write-Host "Built: $builtExe"

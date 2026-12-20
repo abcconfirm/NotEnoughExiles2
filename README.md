@@ -93,6 +93,8 @@ dotnet build POE2Radar.slnx
 src\POE2Radar.Overlay\bin\Debug\net10.0-windows\POE2Radar.Overlay.exe
 ```
 
+Run `.\publish.ps1` in PowerShell to build a self-contained executable in `publish/`.
+
 Reading another process generally requires running the overlay **as Administrator**.
 
 To **exit**: right-click the **POE2Radar system-tray icon → Exit**, or press **F9** (or close the
