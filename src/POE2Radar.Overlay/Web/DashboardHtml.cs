@@ -618,21 +618,15 @@ internal static class DashboardHtml
 
           <div class="card" data-page="exchange" hidden>
             <h3>Currency Exchange <span class="tag">&middot; Kalguur market</span></h3>
-            <div class="row"><div class="rl">Enabled<small>show the order-book depth panel when the exchange is open</small></div>
+            <div class="row"><div class="rl">Enabled<small>show the compact live ladder/fill card while the exchange is open</small></div>
               <label class="sw"><input type="checkbox" data-ce="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Max rows<small>ladder rows to show per side</small></div>
+            <div class="row"><div class="rl">Max rows<small>displayed ladder rows per side; fill and depth use the untrimmed ladder (up to 64 tiers)</small></div>
               <input class="numin" type="number" step="1" min="1" max="64" data-ce="maxRows"></div>
-            <div class="row"><div class="rl">Cross-rate helper (experimental)<small>compare offered rows and the whole-lot fill with the shared-league PriceBook cross-rate; off until validated live</small></div>
-              <label class="sw"><input type="checkbox" data-ce="arbitrageEnabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Minimum favorable spread %<small>flag/annotate at or above this edge (default 4; 3&ndash;5 is the initial range)</small></div>
-              <input class="numin" type="number" step="0.5" min="0" max="100" data-ce="minSpreadPct"></div>
-            <div class="row"><div class="rl">Shared pricing league<small>same PriceBook league as Item Value; blank = auto-detect from the game league</small></div>
-              <input class="numin" type="text" id="ceLeague" placeholder="auto-detect" style="width:180px"></div>
-            <div class="row"><div class="rl hint-row">The exchange guide shows I Want per I Have, available stock and an estimated fill for whole lots. Reference, spread and gain are indicative only &mdash; they exclude market fees and gold costs.</div></div>
+            <div class="row"><div class="rl hint-row">Shows the actual offered ladder and a whole-lot fill for the in-game I Have quantity. Reverse wanted rows are reference only and never executable. No direction is guessed; no manual pair/quantity input or fee/gold estimate is used.</div></div>
           </div>
           <div class="card" data-page="exchange" hidden>
-            <h3>Exchange Cross-Rate Helper <span class="tag">&middot; indicative only</span></h3>
-            <div id="ceLive"><div class="hint-row">Open the Currency Exchange to inspect the live pair.</div></div>
+            <h3>Exchange Guide <span class="tag">&middot; neutral live</span></h3>
+            <div id="ceLive"><div class="hint-row">Open the Currency Exchange to inspect the live ladder, fill and depth.</div></div>
           </div>
           <div class="card" data-page="ritual" hidden>
             <h3>Ritual Reward Advisor <span class="tag">&middot; experimental &middot; read-only</span></h3>
@@ -1068,7 +1062,7 @@ function selectPage(id,title){
   }
   $('.view:not([hidden])').scrollTop=0;
   if(id==='settings'||id==='value'||economyCard||terms) loadSettings();
-  if(id==='value'||id==='exchange') pollPrices();
+  if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
   if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
@@ -1396,7 +1390,6 @@ async function pollPrices(){
         : (p.status||'loading…');
       st.style.color = p.loaded && !p.stale ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
     }
-    const cl=$('#ceLeague'); if(cl && p.league) cl.placeholder = p.league + ' (auto)';
   }catch(e){}
 }
 /* ── monolith (expedition) rewards (nested object: POST the whole {monoliths}) ── */
@@ -1417,7 +1410,7 @@ function wireMono(){
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ mono=mono||{}; mono[k]=v; saveMono(); } };
   });
 }
-/* ── currency exchange depth panel (nested object: POST the whole {currencyExchange}) ── */
+/* ── currency exchange guide (nested object: POST the whole {currencyExchange}) ── */
 let ce = null;
 function renderExchange(){
   if(!ce) return;
@@ -1426,7 +1419,6 @@ function renderExchange(){
     if(el.type==='checkbox') el.checked=!!ce[k];
     else if(ce[k]!==undefined && ce[k]!==null) el.value=ce[k];
   });
-  const lg=$('#ceLeague'); if(lg) lg.value=(gi&&gi.league)||'';
   renderExchangeLive();
 }
 function saveExchange(){ if(ce) saveSetting('currencyExchange', ce); }
@@ -1436,38 +1428,49 @@ function wireExchange(){
     if(el.type==='checkbox') el.onchange=()=>{ ce=ce||{}; ce[k]=el.checked; saveExchange(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ ce=ce||{}; ce[k]=v; saveExchange(); } };
   });
-  const lg=$('#ceLeague');
-  if(lg) lg.onchange=()=>{ gi=gi||{}; gi.league=lg.value.trim(); saveSetting('groundItems', gi); };
 }
 function renderExchangeLive(){
   const box=$('#ceLive'); if(!box) return;
   const ec=state&&state.currencyExchange;
   if(!ec||!ec.open){
-    box.innerHTML='<div class="hint-row">Open the Currency Exchange in game to see the pair, effective fill, depth and cross-rate comparison.</div>';
+    box.innerHTML='<div class="hint-row">Open the Currency Exchange in game to see the offered ladder, whole-lot fill and reverse reference.</div>';
     return;
   }
-  const a=ec.arbitrage;
-  if(!a){
-    box.innerHTML='<div class="hint-row">'+esc(ec.summary||'Exchange open')+(ec.fillNote?' &middot; '+esc(ec.fillNote):'')+'</div>';
-    return;
-  }
+  const g=ec.guide;
   const num=v=>(v||0).toLocaleString();
-  const refNote=a.referenceStatus==='stale'?' <span style="opacity:.7">(stale)</span>':a.referenceStatus==='missing'?' <span style="opacity:.7">(missing)</span>':a.referenceStatus==='disabled'?' <span style="opacity:.7">(helper off)</span>':'';
-  const rows=[
-    ['Pair', esc(a.pair||'I Have → I Want')],
-    ['Side', 'Offered (executable) &middot; Wanted reverse (not executable)'],
-    ['Best effective rate', esc(a.bestRateText||'—')+' &middot; depth '+num(a.depth)+' want'],
-    ['Lot average / fill', esc(a.fill&&a.fill.avgRateText||'—')+' &middot; '+esc(a.fill&&a.fill.text||'—')],
-    ['Reference rate', esc(a.referenceRateText||'—')+refNote],
-    ['Spread', esc(a.fillSpreadText||'—')+' (best row '+esc(a.bestSpreadText||'—')+')'],
-    ['Estimated gain/loss', esc(a.gainText||'—')],
-    ['Flags', esc(a.flags||'—')],
-  ];
-  let html=rows.map(([k,v])=>'<div class="kv"><span>'+k+'</span><span>'+v+'</span></div>').join('');
-  if((a.wantedBestRate||0)>0)
-    html+='<div class="kv"><span>Wanted reverse (reference only)</span><span>'+esc(a.wantedBestRateText||'—')+' &middot; depth '+num(a.wantedDepth)+'</span></div>';
-  html+='<div class="hint-row" style="margin-top:8px">'+esc(a.caveat||'Indicative only — excludes market fees and gold costs; stale pricing may be wrong.')+'</div>';
-  if(!a.enabled) html+='<div class="hint-row">Enable the experimental cross-rate helper in settings to show reference, spread, gain and row annotations.</div>';
+  const line=(k,v)=>'<div class="kv" style="gap:8px;flex-wrap:wrap"><span>'+k+'</span><span>'+v+'</span></div>';
+  const rows=[];
+  if(g){
+    rows.push(['I Have quantity (in-game)', ec.haveQty>0?num(ec.haveQty):'not entered']);
+    rows.push(['Best offered rate', esc(g.bestRateText||'—')+' &middot; depth '+num(g.depth)]);
+    if(g.fill&&g.fill.text)
+      rows.push(['Whole-lot fill', esc(g.fill.avgRateText||'—')+' &middot; '+esc(g.fill.text)]);
+    if((g.wantedBestRate||0)>0)
+      rows.push(['Wanted reverse (reference only)', esc(g.wantedBestRateText||'—')+' &middot; depth '+num(g.wantedDepth)+' &middot; not executable']);
+    if(g.flags) rows.push(['Status', esc(g.flags)]);
+  } else if(ec.summary||ec.fillNote){
+    rows.push(['Summary', esc(ec.summary||'Exchange open')+(ec.fillNote?' &middot; '+esc(ec.fillNote):'')]);
+  }
+  let html=rows.map(([k,v])=>line(k,v)).join('');
+  const ladder=(list,label)=>{
+    if(!list||!list.length) return '';
+    let h='<div class="hint-row" style="margin:8px 0 2px">'+label+'</div>';
+    for(const r of list)
+      h+=line(esc((r.get||0)+':'+(r.give||0)),'stock '+num(r.stock)+' &middot; cum '+num(r.cum));
+    return h;
+  };
+  html+=ladder(ec.offered,'Offered ladder (executable) — rate want:have');
+  html+=ladder(ec.wanted,'Wanted reverse (reference only, not executable) — rate want:have');
+  if(g&&g.history&&g.history.length){
+    html+='<div class="hint-row" style="margin:8px 0 2px">Recent observations (UTC, newest first)</div>';
+    for(const h of g.history.slice().reverse()){
+      const t=esc((h.atUtc||'').replace('T',' ').slice(11,19));
+      const fill=esc(h.fillText||h.fillStatus||'—');
+      const rev=(h.wantedBestRateText&&h.wantedBestRateText!=='—')?' &middot; rev '+esc(h.wantedBestRateText)+' (depth '+num(h.wantedDepth)+')':'';
+      html+=line(t+' &middot; '+fill,'Best '+esc(h.bestRateText||'—')+' &middot; depth '+num(h.depth)+rev);
+    }
+  }
+  if(g&&g.caveat) html+='<div class="hint-row" style="margin-top:8px">'+esc(g.caveat)+'</div>';
   box.innerHTML=html;
 }
 /* ── Ritual Reward Advisor (settings only; live advice is computed and drawn by the overlay) ── */

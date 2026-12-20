@@ -947,8 +947,9 @@ public sealed class OverlayRenderer : IDisposable
     private static readonly Color4 ColExchangeGold = ColorFromU(0xFFC8A24Du);  // Kalguur gold — title accent rule
     private static readonly Color4 ColExchangeBar = ColorFromU(0xFF6E5A30u);   // muted bronze — depth bars
 
-    /// <summary>Show available tiers in the same order as Market Ratio. Bars show the stock
-    /// at each rate and the right column accumulates it in units of the requested currency.</summary>
+    /// <summary>Neutral live exchange card: offered ladder tiers best-first with marginal-stock bars
+    /// and cumulative stock, plus the whole-lot fill for the actual in-game quantity. No direction
+    /// guess, profit estimate or favorable-row marker is drawn.</summary>
     private void DrawCurrencyExchange(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (!ctx.ExchangeOpen) return;
@@ -960,7 +961,7 @@ public sealed class OverlayRenderer : IDisposable
         // Pin to the exchange window: the card/tab sits just LEFT of the panel, top-aligned (fall back to the
         // top-right corner when the panel screen rect isn't available).
         bool pinned = ctx.ExchangePanelX > 1f;
-        float anchorY = pinned ? ctx.ExchangePanelY : 10f;
+        float anchorY = Math.Clamp(pinned ? ctx.ExchangePanelY : 10f, 4f, Math.Max(4f, ctx.WindowHeight - tabH - 4f));
 
         // Collapsed → a small "expand" tab; clicking it reopens (action "exchange-collapse").
         if (ctx.ExchangeCollapsed)
@@ -971,58 +972,61 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ColExchangeGold;
             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText("+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText("+ Exchange", _tf!, new Rect(tx + 7f, anchorY + 2f, tabW - 11f, tabH - 2f), _bStyle, DrawTextOptions.Clip);
             _legendRowRects.Add((tab, "exchange-collapse"));
             return;
         }
 
-        var rowsShown = sell.Count;
+
         var hasFill = ctx.ExchangeHaveQty > 0 && !string.IsNullOrEmpty(ctx.ExchangeFillNote);
+        var headerHeight = pad * 2f + titleH + 4f + subH + (hasFill ? heroH + sepH : 0f) + sepH + headH;
+        var rowsShown = Math.Min(sell.Count, (int)((ctx.WindowHeight - headerHeight - 8f) / rowH));
+        if (rowsShown < 1) return;
         // The deepest tier (max marginal volume) gets the amber bar; scale all bars to the largest tier.
         var deepIdx = 0; long maxStock = 1;
         for (var i = 0; i < rowsShown; i++) if (sell[i].Stock > maxStock) { maxStock = sell[i].Stock; deepIdx = i; }
 
-        float h = pad * 2f + titleH + subH + (hasFill ? heroH + sepH : 0f) + sepH + headH + rowH * rowsShown;
+        float h = headerHeight + rowH * rowsShown;
         float x = pinned ? Math.Max(4f, ctx.ExchangePanelX - w - 8f) : ctx.WindowWidth - w - 10f;
         // Keep the order inputs accessible on narrow screens.
         float y = pinned && ctx.ExchangePanelX < w + 12f
-            ? Math.Min(anchorY + 260f, ctx.WindowHeight - h - 4f) : anchorY;
+            ? Math.Min(anchorY + 260f, ctx.WindowHeight - h - 4f) : Math.Min(anchorY, ctx.WindowHeight - h - 4f);
         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
         float lx = x + pad, rx = x + w - pad, cy = y + pad;
 
         // X close button (collapses to the tab), top-right of the card.
         float bx = x + w - 17f;
         _bStyle!.Color = ColExchangeDim;
-        rt.DrawText("X", _tf!, new Rect(bx, y + 2f, x + w, y + 18f), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText("X", _tf!, new Rect(bx, y + 2f, 17f, 16f), _bStyle, DrawTextOptions.Clip);
         _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - lx - 4f, titleH), _bText!, DrawTextOptions.Clip);
         cy += titleH;
         _bStyle.Color = ColExchangeGold;
         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
         cy += 4f;
 
-        // Subtitle: best sell/buy ratios + spread, at a glance (warm grey).
+        // Subtitle: best offered rate + separate reverse reference (warm grey). No net gain/flags.
         _bStyle.Color = ColExchangeDim;
         var sub = ctx.ExchangeSummary ?? "";
-        rt.DrawText(sub, _tf!, new Rect(lx, cy, rx, cy + subH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(sub, _tf!, new Rect(lx, cy, rx - lx, subH), _bStyle, DrawTextOptions.Clip);
         cy += subH;
 
-        // Hero — the recommended sale ratio for the user's quantity (cyan, the one bold element).
+        // Hero — whole-lot fill for the actual in-game "I Have" quantity (cyan, the one bold element).
         if (hasFill)
         {
             cy += sepH;
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText(ctx.ExchangeFillNote!, _tf!, new Rect(lx, cy, rx, cy + heroH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(ctx.ExchangeFillNote!, _tf!, new Rect(lx, cy, rx - lx, heroH), _bStyle, DrawTextOptions.Clip);
             cy += heroH;
         }
 
         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
         cy += sepH;
         _bStyle.Color = ColExchangeDim;
-        rt.DrawText("want:have", _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText("stock (total)", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText("want:have", _tf!, new Rect(lx, cy, 76f, headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText("cum. stock", _tf!, new Rect(rx - 96f, cy, 96f, headH), _bStyle, DrawTextOptions.Clip);
         cy += headH;
 
         const float ratioW = 76f, cumW = 74f, barGap = 6f;
@@ -1030,20 +1034,14 @@ public sealed class OverlayRenderer : IDisposable
         for (var i = 0; i < rowsShown; i++)
         {
             var r = sell[i];
-            var rowCol = r.Favorable ? ColExchangeRec : i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
+            var rowCol = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
             // bar ∝ this tier's marginal volume; best=green, deepest=amber, else bronze.
             var bw = Math.Max(2f, (float)r.Stock / maxStock * barMaxW);
             _bStyle.Color = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColExchangeBar;
             rt.FillRectangle(new Vortice.RawRectF(barX, cy + 2f, barX + bw, cy + rowH - 2f), _bStyle);
-            // Minimal favorable-row annotation (cross-rate helper toggle); reverse rows never reach here.
-            if (r.Favorable)
-            {
-                _bStyle.Color = ColExchangeRec;
-                rt.DrawText("▲", _tf!, new Rect(lx, cy, lx + 12f, cy + rowH), _bStyle, DrawTextOptions.Clip);
-            }
             _bStyle.Color = rowCol;
-            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx + (r.Favorable ? 12f : 0f), cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
-            rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, rx, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx, cy, ratioW, rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, cumW, rowH), _bStyle, DrawTextOptions.Clip);
             cy += rowH;
         }
     }

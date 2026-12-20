@@ -107,11 +107,12 @@ public sealed class RadarApp : IDisposable
     //    ExchangeRow is defined in RenderContext.cs so the ctx can carry it directly. ──
     private sealed record ExchangeRender(bool Open, IReadOnlyList<ExchangeRow> Offered, IReadOnlyList<ExchangeRow> Wanted,
         string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed,
-        ExchangeAnalysis? Analysis = null)
+        ExchangeAnalysis? Analysis = null) // Offered/Wanted are display-capped; Analysis holds full-ladder fill/depth/history
     {
         public static readonly ExchangeRender Closed = new(false, Array.Empty<ExchangeRow>(), Array.Empty<ExchangeRow>(), "", 0, "", 0f, 0f, false);
     }
     private volatile ExchangeRender _exchangeRender = ExchangeRender.Closed;
+    private IReadOnlyList<ExchangeHistoryEntry> _exchangeHistory = Array.Empty<ExchangeHistoryEntry>(); // world thread only
     private sealed record BattlefieldRender(uint AreaHash, BattlefieldAdvisor.Plan Plan);
     private volatile BattlefieldRender? _battlefieldRender;
     private long _nextBattlefieldRead;
@@ -791,23 +792,6 @@ public sealed class RadarApp : IDisposable
         _grindHud = null;
     }
 
-    /// <summary>Currency names are read only from PriceBook's shared-league Currency entries. Exalted is
-    /// the pivot; Exalted/Divine public rates cover the pivot orbs when a name row is absent.</summary>
-    private ExchangeMarketQuote? TryMarketQuote(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name) || !_priceBook.IsLoaded) return null;
-        var trimmed = name.Trim();
-        if (_priceBook.TryByName(trimmed) is { } p && double.IsFinite(p.Exalted) && p.Exalted > 0 &&
-            string.Equals(p.Category, "Currency", StringComparison.OrdinalIgnoreCase))
-            return new ExchangeMarketQuote(p.Name, p.Exalted, p.Category);
-        if (string.Equals(trimmed, "Exalted Orb", StringComparison.OrdinalIgnoreCase))
-            return new ExchangeMarketQuote("Exalted Orb", 1.0, "Currency");
-        if (string.Equals(trimmed, "Divine Orb", StringComparison.OrdinalIgnoreCase) &&
-            double.IsFinite(_priceBook.ExPerDivine) && _priceBook.ExPerDivine > 1)
-            return new ExchangeMarketQuote("Divine Orb", _priceBook.ExPerDivine, "Currency");
-        return null;
-    }
-
     /// <summary>API (/api/waystone): hovered waystone/tablet analysis plus visible stash/vendor matches.</summary>
     private object WaystoneJson()
     {
@@ -944,6 +928,7 @@ public sealed class RadarApp : IDisposable
         _ritualShop = null;
         _nextRitualScanUtc = DateTime.MinValue;
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
+        _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
         ResetExpedition();
@@ -996,6 +981,7 @@ public sealed class RadarApp : IDisposable
         var cfg = _settings.CurrencyExchange;
         if (!cfg.Enabled)
         {
+            _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
             return (false, 0);
         }
@@ -1005,63 +991,34 @@ public sealed class RadarApp : IDisposable
         var book = _exchange.Read(inGameState);
         if (!book.Open)
         {
+            _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
             return (true, 0);
         }
 
+        // Untrimmed ladders (64-tier cap) feed fill/depth; MaxRows caps only displayed rows per side.
         var offered = ExchangeGuide.Ladder(book.Offered, reverse: false, 64);
-        var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, cfg.MaxRows);
+        var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, 64);
         var summary = ExchangeGuide.Summary(offered, wanted);
         var haveQty = book.HaveQty;
-
-        string haveName = "", wantName = "";
-        List<string>? names = null;
-        var reference = ExchangeReference.Disabled;
-        if (cfg.ArbitrageEnabled)
-        {
-            var now = DateTime.UtcNow;
-            var fetched = _priceBook.LastFetchUtc;
-            // Match PriceBook.IsStale: one refresh interval (two hours by default), not twice.
-            var maxAge = TimeSpan.FromMinutes(Math.Max(1, _priceBook.RefreshIntervalMinutes));
-            ExchangeMarketQuote? Quote(string name) => TryMarketQuote(name);
-            names = ExchangeArbitrage.FindCurrencyNames(_exchange.ReadPanelTexts(book.PanelAddr), Quote);
-            var bestRate = offered.Count > 0 ? offered[0].Ratio : 0;
-            reference = ExchangeArbitrage.ResolvePair(names, Quote, fetched, now, maxAge, bestRate);
-            if (reference.Valid)
-            {
-                haveName = reference.HaveName;
-                wantName = reference.WantName;
-            }
-        }
-        var minSpread = double.IsFinite(cfg.MinSpreadPct) ? Math.Clamp(cfg.MinSpreadPct, 0, 100) : 4.0;
-        var pairText = names is { Count: 2 } && reference.Valid ? $"{haveName} → {wantName}"
-            : names is { Count: 2 } ? $"{names[0]} ↔ {names[1]}"
-            : names is { Count: > 0 } ? "Pair unresolved"
-            : null;
-        var analysis = ExchangeArbitrage.Analyze(offered, wanted, haveQty, cfg.ArbitrageEnabled, minSpread,
-            reference, haveName, wantName, pairText);
+        // No reliable ordered Have/Want name fields are recorded, so no directional reference is resolved;
+        // legacy cross-rate settings stay loadable but never drive live guesses, spreads, profit or markers.
+        var analysis = ExchangeArbitrage.Analyze(offered, wanted, haveQty, arbitrageEnabled: false, minSpreadPct: 0,
+            reference: ExchangeReference.Disabled);
+        var historyEntry = new ExchangeHistoryEntry(scanNow, haveQty, analysis.FillText, analysis.Fill.Status,
+            analysis.BestRate, analysis.BestStock, analysis.OfferedDepth, analysis.WantedBestRate, analysis.WantedDepth);
+        _exchangeHistory = ExchangeGuide.Remember(_exchangeHistory, historyEntry);
+        analysis = analysis with { History = _exchangeHistory };
         var fillNote = analysis.FillText;
-        // Limit only the visible rows. The user's display setting must not change fill estimates.
-        var visibleRows = Math.Clamp(cfg.MaxRows, 1, 64);
-        var visibleOffered = new List<ExchangeRow>(Math.Min(offered.Count, visibleRows));
-        for (var i = 0; i < offered.Count && i < visibleRows; i++)
-        {
-            var row = offered[i];
-            if (cfg.ArbitrageEnabled && reference.Valid)
-            {
-                var verdict = ExchangeArbitrage.EvaluateRow(row, reference, minSpread);
-                row = row with { Favorable = verdict.Favorable, SpreadPct = verdict.SpreadPct };
-            }
-            visibleOffered.Add(row);
-        }
-        if (offered.Count > visibleRows) offered.RemoveRange(visibleRows, offered.Count - visibleRows);
+        var visibleOffered = ExchangeGuide.Visible(offered, cfg.MaxRows);
+        var visibleWanted = ExchangeGuide.Visible(wanted, cfg.MaxRows);
         // Pin anchor: the exchange panel's screen rect (read live on its own element) so the renderer can
         // place the card at the panel's top-left. Falls back to (0,0) → renderer uses its default corner.
         float panelX = 0f, panelY = 0f;
         if (book.PanelAddr != 0 && _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var px, out var py, out _, out _))
         { panelX = px; panelY = py; }
 
-        _exchangeRender = new ExchangeRender(true, visibleOffered, wanted, summary, haveQty, fillNote,
+        _exchangeRender = new ExchangeRender(true, visibleOffered, visibleWanted, summary, haveQty, fillNote,
             panelX, panelY, _settings.CurrencyExchange.Collapsed, analysis);
         return (true, book.PanelAddr);
     }

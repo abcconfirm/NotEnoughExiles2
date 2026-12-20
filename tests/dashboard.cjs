@@ -1,4 +1,4 @@
-﻿// Run from the repository root with Node, playwright-core and Microsoft Edge installed.
+// Run from the repository root with Node, playwright-core and Microsoft Edge installed.
 // All network requests are intercepted. No game or overlay process is needed.
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -17,6 +17,14 @@ async function check(browser) {
   const responses = {
     '/api/display-rules': { rules },
     '/api/icons': [],
+    '/state': { currencyExchange: {
+      open: true, haveQty: 7,
+      offered: [{ get: 3, give: 2, stock: 15, cum: 15 }],
+      wanted: [{ get: 2, give: 1, stock: 20, cum: 20 }],
+      guide: { bestRateText: '1.5', depth: 15, wantedBestRate: 2, wantedBestRateText: '2', wantedDepth: 20,
+        fill: { avgRateText: '1.5', text: 'Spend 6 → get 9 · 1 left' },
+        history: [{ atUtc: '2026-01-01T12:34:56Z', bestRateText: '1.5', depth: 15, fillStatus: 'partial' }] }
+    } },
     '/api/settings': { groundItems: { categories: ['Abyss'] }, autoRadar: {} }
   };
   const posts = [];
@@ -43,6 +51,13 @@ async function check(browser) {
       if (id === 'abyss') {
         assert.equal(await page.locator('.drrow:visible').count(), 1);
         assert(await page.isChecked('#lootToggle'));
+      }
+      if (id === 'exchange') {
+        const card = await page.locator('#ceLive').innerText();
+        assert.match(card, /Spend 6 .*get 9 .*1 left/);
+        assert.match(card, /Wanted reverse .*not executable/);
+        assert.match(card, /12:34:56/);
+        assert.doesNotMatch(card, /profit|favorable|▲/i);
       }
       if (id === 'expedition') assert(await page.isVisible('#expStart'));
     }

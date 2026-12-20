@@ -47,18 +47,17 @@ game's map.
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
   bounded canvas scans reduce memory-read load during Atlas panning.
-- **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
-  **I Want / I Have** order. Empty reverse markets are supported; wanted-side rows are shown only
-  as reverse reference and are never treated as executable. An optional experimental
-  **cross-rate helper** (off by default in the Exchange tab) compares offered rows and the
-  effective average fill for the entered quantity with the shared-league PriceBook cross-rate
-  (Exalted/Divine pivot). The dashboard Exchange card shows pair, side, effective rate, depth,
-  reference rate, spread, estimated gain/loss in Exalted and flags, and favorable offered rows
-  get a small ▲ on the overlay. Missing, stale or mismatched pricing, or an ambiguous inferred
-  pair direction, produces no reference, gain or favorable marker. Reference quotes older than
-  the shared two-hour PriceBook refresh interval are stale. Results are indicative and exclude
-  market fees and gold costs. Configure its enable toggle, minimum favorable spread (default 4%)
-  and shared pricing league.
+- **Currency Exchange** — shows the neutral actual offered ladder (want:have, marginal-stock bars,
+  cumulative depth) and a whole-lot fill estimate for the actual in-game **I Have** quantity in a
+  compact overlay card. Wanted-side rows are kept separate as a reference only and are never
+  executable or used by fill math. No ordered currency-name fields are validated in repository
+  evidence, so Have/Want direction is not guessed from panel text or rate proximity; directional
+  recommendations, ▲ markers, spreads, profit/gain and fee/gold estimates are omitted. Maximum
+  rows per side caps only the displayed rows — fill and depth use the untrimmed ladder (up to 64
+  tiers). Legacy
+  cross-rate settings fields stay loadable for config compatibility. The Exchange dashboard tab
+  shows settings (enabled, max rows), the neutral live ladder/fill/depth, the separate reverse
+  reference and a bounded recent-observation history; there is no manual pair or quantity input.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
   when available; thin supply is flagged with `?`. Values use compact invariant units (`20ex`,
@@ -143,8 +142,9 @@ game's map.
   dedicated controls. Reorder rules in the full list. New blank and mechanic rules start disabled.
   **Item Value** controls global pricing. On smaller screens, open **Session** for zone and character
   stats. Served same-origin only. Setting and navigation writes are loopback-gated.
-  Read endpoints: `GET /state` (includes the live exchange ladder, fill and optional cross-rate
-  analysis under `currencyExchange`), `/entities`, `/landmarks`, `/api/icons`, `/api/grind`,
+  Read endpoints: `GET /state` (includes the neutral live exchange ladder, whole-lot fill,
+  separate reverse reference, guide stats and bounded recent history under `currencyExchange`),
+  `/entities`, `/landmarks`, `/api/icons`, `/api/grind`,
   `/api/waystone`.
   `POST /api/grind` with `{"action":"reset"}` clears the current grind session (loopback-gated).
   The Ritual advisor has no advice POST endpoint; its live snapshot and plan are computed on the

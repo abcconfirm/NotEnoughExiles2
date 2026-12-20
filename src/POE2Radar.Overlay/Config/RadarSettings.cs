@@ -505,17 +505,19 @@ public sealed class MonolithSettings
 
 /// <summary>
 /// Currency Exchange (Kalguur market) order-book overlay: when the exchange panel is open, draws a
-/// top-right depth panel listing the best offered + wanted ratios and stock. <see cref="MaxRows"/> caps
-/// how many ladder rows each side shows. Mirrors <see cref="GroundItemSettings"/>/<see cref="MonolithSettings"/>.
+/// compact neutral card with the offered ladder depth and whole-lot fill for the actual in-game
+/// quantity; the reverse wanted side is reference only. <see cref="MaxRows"/> caps how many ladder
+/// rows each side shows without changing fill/depth math.
 /// </summary>
 public sealed class CurrencyExchangeSettings
 {
     public bool Enabled { get; set; } = true;
-    public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
+    public int MaxRows { get; set; } = 8;        // displayed rows per side (fill/depth use untrimmed ladder, 64-tier cap)
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
-    // Experimental cross-rate/arbitrage helper: off until validated live. Uses the shared PriceBook league.
+    // Legacy cross-rate fields kept for existing config JSON compatibility. No validated ordered
+    // currency-name fields exist, so they do not drive live direction, spreads, profit or markers.
     public bool ArbitrageEnabled { get; set; } = false;
-    public double MinSpreadPct { get; set; } = 4.0; // favorable when fill spread >= this % (3-5 default range)
+    public double MinSpreadPct { get; set; } = 4.0;
 }
 
 /// <summary>
