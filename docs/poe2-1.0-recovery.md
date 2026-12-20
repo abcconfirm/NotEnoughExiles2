@@ -141,54 +141,64 @@ snapshot if anything changed mid-read, so a reroll or mode switch never publishe
 pages. `Research --ritual-shop` returned all seven purchase prices without hovering and prints
 `Balance=… Reroll=… Left=…` plus each reward's `purchase=` and `defer=` values.
 
-`RitualShopSnapshot` in `/state` now carries `balance`, `rerollCost`, `rerollsRemaining` and
-per-reward `tributeCost`/`deferCost`; the page fingerprint includes them. The dashboard prefers
-live values and shows the old manual fields only for values the live read missed (manual value
-overrides remain for unpriced rewards). `POST /api/ritual/advice` uses the live snapshot first and
-falls back to manual inputs only where a field is null; stale page keys are rejected. When a
-valuable reward cannot be taken/deferred and its defer fee is still unknown, the planner holds a
-"Keep" banner ("Open Defer in game to check fees before rerolling.") and suppresses reroll and
-King-offer advice until the fee is known. When `rerollsRemaining` reads 0, the API treats the page
-as final (reserve 0, no deferral, no reroll recommendation).
+`RitualShopSnapshot` in `/state` carries `balance`, `rerollCost`, `rerollsRemaining` and
+per-reward `tributeCost`/`deferCost`; the page fingerprint includes them. The world thread computes
+the pure `RitualShopSnapshot.Plan` and immutable overlay render data from the same coherent live
+read; no browser or network request is required for advice. `POST /api/ritual/advice` and all manual
+game-state inputs (balance, reroll cost/count, final page, reward cost/fee/value overrides) are
+removed. The dashboard Ritual tab only edits preferences and saves via `/api/settings`. `PageKey`
+still changes on area/page/grid/balance/reroll changes, and overlay data is dropped on close,
+page/area change or stale capture time (2 s).
 
-The pure planner is `RitualAdvisor.Plan` (`src/POE2Radar.Core/Game/RitualAdvisor.cs`) with a
-configurable `RitualAdvisorConfig` and `RitualAdvisorSettings` (off by default):
+The pure planner is `RitualAdvisor.Plan`/`PlanShop` (`src/POE2Radar.Core/Game/RitualAdvisor.cs`) with
+a configurable `RitualAdvisorConfig` and `RitualAdvisorSettings` (off by default):
 
-- **ReserveTribute** (default 1200): held back from Takes for future deferrals unless the page is
-  final / has no defer risk (then the reserve becomes 0 and deferral is disabled).
+- **ReserveTribute** (default 0): optional preference, not a mandatory or invented reserve. When
+  configured above 0 the planner prefers keeping that much tribute for future deferrals, but a
+  default zero reserve never blocks an otherwise good Take.
 - **MinValuePerTributeEx** (default 0.005 Ex/tribute): minimum value per tribute for a Take and the
   benchmark for judging a page's taken value against the reroll cost.
 - **ValuableMinEx** (default 5 Ex): minimum absolute value for an unaffordable or reserve-breaking
   reward to be deferred.
 
 Planning uses one tribute budget. Good-ratio affordable rewards are taken best density first while
-preserving the reserve. Valuable rewards that are unaffordable or reserve-breaking are deferred if
-the defer cost (live read or manual fallback) fits the same balance (paying it may dip below
-reserve and triggers the future defer shortfall warning); otherwise they are passed with a reason.
-The page banner recommends Reroll when the taken value is below
-`RerollCost × MinValuePerTributeEx`, rerolls remain after actions, and the reroll cost fits after
-actions and reserve; it shows the post-reroll tribute. When no reroll is recommended or affordable,
-leftover tribute above the reserve is offered to the King for an Audience. The UI shows tribute
-after actions, reserve, page warning, per-reward Take/Defer/Pass, reasons, affordability and value
-per tribute. The overlay value chips are unchanged (no new overlay tags); all actions are manual in
-game.
+preferring the configured reserve. Valuable rewards that are unaffordable or reserve-breaking are
+deferred if the defer cost fits the same balance (paying it may dip below the configured preference
+and reports a below-preference warning); otherwise they are passed with a reason. Unknown prices or
+costs, low-confidence quotes, stale quotes and missing defer fees on valuable blocked rewards
+produce action CHECK rather than Pass or a confident spend; the missing-fee reason includes the
+exact hint `Open Defer to check fees`. The page recommendation also becomes Check while any reward
+needs CHECK. The banner recommends Reroll only when the taken value is below
+`RerollCost × MinValuePerTributeEx`, the reroll cost fits after actions and the reserve preference,
+and rerolls are confirmed positive. Zero rerolls declines reroll only (deferral and the reserve
+preference still apply); unknown rerolls never enable reroll. No King/Audience recommendation is
+made because availability is not confirmed by the live read. The overlay keeps the existing
+price-only chips on actual reward rectangles, adds color-coded TAKE/DEFER/PASS/CHECK labels on the
+matching reward tiles (slot-anchored, so unpriced or filtered rewards never shift labels), and draws
+a compact noninteractive panel-local summary of known tribute, planned remaining, rerolls and
+recommendation that fits the screen, avoids covering rewards and disappears on close, page/area
+change or stale data. The render thread only draws the published world-thread snapshot and adds no
+expensive memory reads. Price chips and advisor advice are independently toggleable; all actions
+are manual in game.
 
 Synthetic fixtures in `tests/MarketAndAtlas/RitualAdvisorTests.cs` cover stack pricing, affordable
-Take, unaffordable Defer, reserve-breaking Defer plus shortfall warning, single-budget allocation,
-low-value Reroll with post-reroll tribute, leftover King offer, zero/low tribute, final page,
-unknown-cost/manual fallback, configurable thresholds, known-value text parsing (including the
-observed "3.501 Tribute" and "1,000" reroll formats), offer byte decoding and purchase/defer fee
-merging, and the missing-defer-fee hold on reroll/King advice. `dotnet run --project
+Take, unaffordable Defer, configured-reserve preference/warning, single-budget allocation,
+low-value Reroll with post-reroll tribute, zero/low tribute and insufficient funds, unknown
+cost/value/low-confidence/stale quotes as CHECK, unknown balance CHECK, missing-defer-fee CHECK with
+the Open Defer hint, unknown and zero rerolls (including deferral still possible with zero
+rerolls), absence of King recommendations, configurable thresholds, mixed unknown items and
+slot/order mapping of tile labels, summary formatting/layout/freshness/toggle gates, page
+fingerprint invalidation, known-value text parsing (including the observed "3.501 Tribute" and
+"1,000" reroll formats), offer byte decoding and purchase/defer fee merging. `dotnet run --project
 tests/MarketAndAtlas -c Release` was executed after these changes and passed.
 
 What remains unvalidated live:
 
 - No purchase, defer or reroll was clicked; the cache reset expected when balance/rerolls change
-  (page fingerprint) was not observed across a real reroll.
+  (page fingerprint) and the 2 s stale-overlay timeout were not observed across a real reroll.
 - Tooltip wording/number formats outside the captured English sample, and rewards whose displayed
   cost exceeds the uint16 copy check (65,535), are unverified.
-- Treating `rerollsRemaining == 0` as "final page / no defer risk" is a planning inference, not a
-  game-verified rule; the manual final-page checkbox remains only when rerolls are unread.
+- The overlay verdict layout/summary placement is fixture-tested offline only (no live overlay run).
 - War Spoils/Provisions panels share the grid reader but have no Ritual balance fields, so the
   advisor snapshot stays null there.
 - The advisor only recommends; the overlay/dashboard never click, type or send input to the game.

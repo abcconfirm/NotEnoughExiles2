@@ -285,7 +285,7 @@ public sealed class RadarSettings
             loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
             loaded.RitualAdvisor ??= new RitualAdvisorSettings();
-            loaded.RitualAdvisor.ReserveTribute = double.IsFinite(loaded.RitualAdvisor.ReserveTribute) ? Math.Clamp(loaded.RitualAdvisor.ReserveTribute, 0, 1_000_000) : 1200;
+            loaded.RitualAdvisor.ReserveTribute = double.IsFinite(loaded.RitualAdvisor.ReserveTribute) ? Math.Clamp(loaded.RitualAdvisor.ReserveTribute, 0, 1_000_000) : 0;
             loaded.RitualAdvisor.MinValuePerTributeEx = double.IsFinite(loaded.RitualAdvisor.MinValuePerTributeEx) ? Math.Clamp(loaded.RitualAdvisor.MinValuePerTributeEx, 0, 1000) : 0.005;
             loaded.RitualAdvisor.ValuableMinEx = double.IsFinite(loaded.RitualAdvisor.ValuableMinEx) ? Math.Clamp(loaded.RitualAdvisor.ValuableMinEx, 0, 1_000_000) : 5;
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
@@ -520,13 +520,14 @@ public sealed class CurrencyExchangeSettings
 
 /// <summary>
 /// Ritual Reward Advisor (experimental, off by default). The pure <see cref="Core.Game.RitualAdvisor"/>
-/// uses these thresholds; the dashboard card edits them live. ReserveTribute is kept for future deferrals
-/// unless the page is marked final page / no defer risk.
+/// uses these thresholds; the dashboard card edits preferences only and the overlay computes/shows advice
+/// from the open Favours page on the world thread. ReserveTribute is an optional preference (default 0),
+/// not a mandatory or invented reserve.
 /// </summary>
 public sealed class RitualAdvisorSettings
 {
     public bool Enabled { get; set; }
-    public double ReserveTribute { get; set; } = 1200;
+    public double ReserveTribute { get; set; } = 0;
     public double MinValuePerTributeEx { get; set; } = 0.005;
     public double ValuableMinEx { get; set; } = 5;
 }

@@ -89,18 +89,23 @@ game's map.
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
   saved settings are respected. Unresolved anchors produce no recipe predictions.
-- **Ritual Reward Advisor** (experimental, off by default) — the Ritual tab reads the open Favours
+- **Ritual Reward Advisor** (experimental, off by default) — the world thread reads the open Favours
   panel's reward grid, PriceBook values, Tribute balance, reroll cost, rerolls remaining and each
-  reward's purchase cost automatically (live-validated offsets). Open Defer mode in game once per
-  page to also read each reward's displayed defer fee; purchase prices and defer fees are kept
-  apart while the panel switches modes. It shows Take / Defer / Pass per reward with affordability,
-  value per tribute and reasons, plans against a single budget, keeps a configurable reserve
-  (default 1200 tribute) for future deferrals, shows a Keep vs Reroll banner with post-reroll
-  tribute (held while a valuable blocked reward's defer fee is still unknown), warns about future
-  defer shortfalls, and suggests offering leftover tribute to the King for an Audience when no
-  reroll is useful or affordable. Zero rerolls remaining is treated as the final page. Manual
-  fallback inputs remain for any value the live read misses and clear on shop page changes; stale
-  page requests are rejected. Read-only; you still perform all actions in game.
+  reward's purchase cost automatically (live-validated offsets), computes advice from that one coherent
+  snapshot, and publishes immutable overlay data. Open Defer mode in game once per page to also read
+  each reward's displayed defer fee; purchase prices and defer fees are kept apart while the panel
+  switches modes. Existing price chips stay on the actual reward tiles; each reward gets a concise
+  color-coded TAKE / DEFER / PASS / CHECK label on its own tile, plus a compact noninteractive
+  panel-local summary of known tribute, planned remaining, rerolls and the Keep/Reroll/Check
+  recommendation that fits the screen, avoids covering rewards, and disappears when the shop closes,
+  the page/area changes or the data is stale. The advisor is independently toggleable from the price
+  chips. Unknown prices/costs, low-confidence quotes and stale quotes produce CHECK rather than Pass or
+  a confident spend; missing defer fees hint "Open Defer to check fees" instead of fabricating a fee.
+  Zero rerolls disables reroll but still allows deferral; unknown rerolls never enable reroll; no
+  King/Audience recommendation is made without confirmed availability. Plans use one shared tribute
+  budget and an optional reserve preference (default 0, not a mandatory reserve). The dashboard Ritual
+  tab only stores preferences (enable, reserve preference, value-per-tribute and valuable thresholds);
+  no browser/network request is needed for advice. Read-only; you still perform all actions in game.
 - **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
@@ -131,9 +136,8 @@ game's map.
   analysis under `currencyExchange`), `/entities`, `/landmarks`, `/api/icons`, `/api/grind`,
   `/api/waystone`.
   `POST /api/grind` with `{"action":"reset"}` clears the current grind session (loopback-gated).
-  `POST /api/ritual/advice` is a loopback-gated pure Ritual advisor calculation from the live shop
-  snapshot (balance, reroll data, per-reward purchase/defer costs) plus optional manual fallback
-  values for missing fields; it performs no game action and rejects stale page keys.
+  The Ritual advisor has no advice POST endpoint; its live snapshot and plan are computed on the
+  world thread and published under `ritualShop` in `GET /state`.
 
 ## Panel-aware map overlay
 

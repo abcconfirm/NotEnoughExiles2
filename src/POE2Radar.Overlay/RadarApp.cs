@@ -129,15 +129,24 @@ public sealed class RadarApp : IDisposable
     private Poe2Live.TerrainData? _expTerrain;
     private ExpeditionSettings? _expSettings;
 
-    // ── Ritual tribute-shop priced-reward labels: same lock-free published-record idiom. Built on the world
-    //    thread (read the 5 reward tiles' item entities + price each), drawn by the render thread on each tile.
-    private sealed record RitualRender(bool Open, IReadOnlyList<RitualLabel> Labels)
+    // ── Ritual tribute-shop overlay: world thread reads the reward tiles once, prices each, computes the
+    //    advisor plan from that same coherent snapshot, and publishes immutable render data (price chips,
+    //    tile verdict labels, compact summary) for the render thread. Render thread only draws it.
+    private sealed record RitualRender(
+        bool Open,
+        uint AreaHash,
+        string PageKey,
+        DateTime CapturedUtc,
+        IReadOnlyList<RitualLabel> Labels,
+        IReadOnlyList<RitualDecisionLabel> Decisions,
+        RitualSummaryLabel? Summary)
     {
-        public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
+        public static readonly RitualRender Closed = new(false, 0, "", DateTime.MinValue,
+            Array.Empty<RitualLabel>(), Array.Empty<RitualDecisionLabel>(), null);
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
-    // Ritual advisor: priced live shop grid + page fingerprint for the dashboard card. Null when closed or
-    // when the experimental advisor is off.
+    // Ritual advisor: live shop grid + world-thread plan + page fingerprint for /state. Null when closed
+    // or when the experimental advisor is off.
     private volatile RitualShopSnapshot? _ritualShop;
     private DateTime _nextRitualScanUtc = DateTime.MinValue;     // world-thread scan throttle
     private DateTime _nextExchangeScanUtc = DateTime.MinValue;   // world-thread exchange panel scan throttle
@@ -925,6 +934,7 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
         if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
         _ritualShop = null;
+        _nextRitualScanUtc = DateTime.MinValue;
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
@@ -1045,9 +1055,10 @@ public sealed class RadarApp : IDisposable
     }
 
     /// <summary>Read the open ritual tribute shop (cheap when closed — gated on a shop-signature text element)
-    /// and publish a priced value label per offered reward for the renderer to draw on each tile. Uniques
-    /// price by 2D-art basename, everything else by base-type name (same rule as ground items). Shares the
-    /// ground-item pricing toggle + league + value floor. World thread.</summary>
+    /// and publish immutable render data from ONE coherent read: priced value chips per priced reward, advisor
+    /// TAKE/DEFER/PASS/CHECK labels on the exact reward tiles, and a compact panel-local summary. Uniques price
+    /// by 2D-art basename, everything else by base-type name (same rule as ground items). The ground-item
+    /// pricing toggle controls price chips; the advisor setting independently controls advice. World thread.</summary>
     private void UpdateRitualRewards(nint inGameState, uint areaHash)
     {
         var cfg = _settings.GroundItems;   // shares the ground-item pricing toggle + league + thresholds
@@ -1058,19 +1069,31 @@ public sealed class RadarApp : IDisposable
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
             _ritualShop = null;
+            _nextRitualScanUtc = DateTime.MinValue;
             return;
+        }
+        // Area change: drop the previous area's page immediately so it can never draw or serve stale advice.
+        if ((_ritualRender.Open && _ritualRender.AreaHash != areaHash) ||
+            (_ritualShop is { } oldShop && oldShop.AreaHash != areaHash))
+        {
+            if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
+            _ritualShop = null;
+            _nextRitualScanUtc = DateTime.MinValue;
         }
         var now = DateTime.UtcNow;
         if (now < _nextRitualScanUtc) return;
         _nextRitualScanUtc = now.AddMilliseconds(advisorEnabled && _ritualShop != null ? 450 : 3000);
         var rewards = _live.ReadRitualRewards(inGameState, _window.Width, _window.Height, out var tribute, advisorEnabled);
-        if (tribute != null) _nextRitualScanUtc = now.AddMilliseconds(450);
+        if (tribute != null) _nextRitualScanUtc = DateTime.UtcNow.AddMilliseconds(450);
         if (rewards.Count == 0)
         {
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
             _ritualShop = null;
             return;
         }
+        var capturedUtc = DateTime.UtcNow;
+        var pricesLoaded = _priceBook.IsLoaded;
+        var staleQuotes = pricesLoaded && _priceBook.IsStale;
         var labels = labelsEnabled ? new List<RitualLabel>(rewards.Count) : null;
         var shopRewards = tribute != null ? new List<RitualShopReward>(rewards.Count) : null;
         for (var i = 0; i < rewards.Count; i++)
@@ -1078,7 +1101,7 @@ public sealed class RadarApp : IDisposable
             var r = rewards[i];
             var stack = Math.Max(1, r.Stack);
             Pricing.PriceResult? price = null;
-            if (_priceBook.IsLoaded)
+            if (pricesLoaded)
             {
                 // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
                 // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
@@ -1094,7 +1117,7 @@ public sealed class RadarApp : IDisposable
                 var text = _priceBook.Format(total) + (thin ? " ?" : "");
                 // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
                 var color = thin ? 0xFF9A9488u : total >= 5.0 ? 0xFF66E066u : total < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
-                labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin));
+                labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(total, thin, color), total >= cfg.HighlightMinEx && !thin, i));
             }
             if (shopRewards is not null)
             {
@@ -1108,40 +1131,34 @@ public sealed class RadarApp : IDisposable
                     thin, r.TributeCost, r.DeferCost));
             }
         }
-        _ritualRender = labels is { Count: > 0 } ? new RitualRender(true, labels) : RitualRender.Closed;
-        _ritualShop = tribute != null && shopRewards is { Count: > 0 }
-            ? new RitualShopSnapshot(RitualPageKey(areaHash, rewards, tribute), shopRewards,
-                tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining)
-            : null;
-    }
 
-    /// <summary>Stable fingerprint for the open Ritual shop page (area + ordered reward grid). Changes when
-    /// rewards appear/disappear or are rerolled so manual browser inputs from an old page are rejected.</summary>
-    private static string RitualPageKey(uint areaHash, List<Poe2Live.RitualReward> rewards, RitualTribute tribute)
-    {
-        ulong h = 14695981039346656037UL;
-        void Mix(string? s)
+        List<RitualDecisionLabel>? decisions = null;
+        RitualSummaryLabel? summary = null;
+        RitualShopSnapshot? shop = null;
+        if (tribute != null && shopRewards is { Count: > 0 })
         {
-            if (!string.IsNullOrEmpty(s))
-                foreach (var ch in s)
-                {
-                    h ^= (byte)ch; h *= 1099511628211UL;
-                    h ^= (byte)(ch >> 8); h *= 1099511628211UL;
-                }
-            h ^= 0x1F; h *= 1099511628211UL;
+            var pageKey = RitualAdvisor.BuildPageKey(areaHash, rewards, tribute);
+            RitualPagePlan? plan = null;
+            if (advisorEnabled)
+            {
+                var config = new RitualAdvisorConfig(advisorCfg.ReserveTribute, advisorCfg.MinValuePerTributeEx, advisorCfg.ValuableMinEx);
+                plan = RitualAdvisor.PlanShop(shopRewards, tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining, staleQuotes, config);
+                decisions = new List<RitualDecisionLabel>(RitualOverlayLayout.BuildDecisionLabels(plan, rewards));
+                summary = RitualOverlayLayout.BuildSummary(plan, rewards, _window.Width, _window.Height);
+            }
+            shop = new RitualShopSnapshot(pageKey, shopRewards, tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining,
+                plan, areaHash, staleQuotes, capturedUtc);
         }
-        Mix(areaHash.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Mix($"{tribute.Balance}/{tribute.RerollCost}/{tribute.RerollsRemaining}");
-        foreach (var r in rewards)
-        {
-            Mix($"{r.TributeCost}/{r.DeferCost}");
-            Mix(r.Name);
-            Mix(r.Art);
-            Mix(r.Stack.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            Mix(r.Rarity.ToString());
-            Mix(r.Identified ? "1" : "0");
-        }
-        return h.ToString("X16", System.Globalization.CultureInfo.InvariantCulture);
+
+        IReadOnlyList<RitualLabel> labelList = labels is { Count: > 0 }
+            ? (IReadOnlyList<RitualLabel>)labels : Array.Empty<RitualLabel>();
+        IReadOnlyList<RitualDecisionLabel> decisionList = decisions is { Count: > 0 }
+            ? (IReadOnlyList<RitualDecisionLabel>)decisions : Array.Empty<RitualDecisionLabel>();
+        var open = labelList.Count > 0 || decisionList.Count > 0 || summary is not null;
+        _ritualRender = open
+            ? new RitualRender(true, areaHash, shop?.PageKey ?? "", capturedUtc, labelList, decisionList, summary)
+            : RitualRender.Closed;
+        _ritualShop = shop;
     }
 
     /// <summary>Scan the visible UI tree for loot-tag text (world thread, THROTTLED + invisible-subtree
@@ -1571,6 +1588,16 @@ public sealed class RadarApp : IDisposable
         }
         else { _mapVisible = false; if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
 
+        // Ritual snapshot freshness: drop the overlay advice/labels on close, page/area change or stale data.
+        // The flags/lists are already built on the world thread from one coherent read; this only gates drawing.
+        var ritualNow = DateTime.UtcNow;
+        var ritualFresh = RitualOverlayPolicy.IsFresh(rit.Open, inGame, _areaHash, rit.AreaHash, rit.CapturedUtc, ritualNow);
+        var ritualShowPrice = RitualOverlayPolicy.ShowPriceChips(_settings.GroundItems.Enabled, ritualFresh);
+        var ritualShowAdvice = RitualOverlayPolicy.ShowAdvice(_settings.RitualAdvisor.Enabled, ritualFresh);
+        var ritualShopLive = ritualShop is { } shopSnap && _settings.RitualAdvisor.Enabled &&
+            RitualOverlayPolicy.IsFresh(true, inGame, _areaHash, shopSnap.AreaHash, shopSnap.CapturedUtc, ritualNow)
+            ? shopSnap : null;
+
         // Zone-load guard: the world snapshot lags the live chain by up to one world pass, so right after a
         // zone change its entities/terrain/route still belong to the PREVIOUS area. Only draw them once the
         // snapshot's area hash matches the live one; otherwise draw none this frame (player blip + map still
@@ -1610,7 +1637,7 @@ public sealed class RadarApp : IDisposable
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
             PresentMs: _window.LastPresentMs,
             GpuOverlay: _window.IsGpu,
-            RitualShop: ritualShop);
+            RitualShop: ritualShopLive);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
@@ -1681,8 +1708,11 @@ public sealed class RadarApp : IDisposable
             AtlasDrawAll: _settings.AtlasDrawAll,
             // Rune-crafting reward prices (screen-space; only when the panel is open).
             RuneLabels: rr.Open ? rr.Labels : null,
-            // Ritual tribute-shop reward prices (screen-space; only when the shop is open).
-            RitualRewards: rit.Open ? rit.Labels : null,
+            // Ritual tribute-shop reward prices (screen-space; gated by the price-chip toggle and freshness).
+            RitualRewards: ritualShowPrice && rit.Labels.Count > 0 ? rit.Labels : null,
+            // Advisor verdict labels + compact summary (independent of price chips; gone when off/stale/closed).
+            RitualDecisions: ritualShowAdvice && rit.Decisions.Count > 0 ? rit.Decisions : null,
+            RitualSummary: ritualShowAdvice ? rit.Summary : null,
             // Loot-tag value chips (screen-space; rects re-read live each frame, so no zone-load gate needed —
             // a stale element just fails the rect read and drops out).
             LootTags: _lootTagFrame.Count > 0 ? _lootTagFrame : null,

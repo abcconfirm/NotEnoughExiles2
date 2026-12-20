@@ -1,3 +1,4 @@
+using System.Globalization;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 using NumVec2 = System.Numerics.Vector2;
@@ -69,7 +70,152 @@ public readonly record struct RuneLabel(float X, float Y, float W, float H, stri
 /// the renderer draws <see cref="Text"/> (e.g. "12 ex") in <see cref="Color"/> (packed 0xAARRGGBB) on the
 /// tile, with a border when <see cref="Highlight"/>. Built at world rate in RadarApp; the renderer positions
 /// + draws. Drawn whenever the tribute shop is open.</summary>
-public readonly record struct RitualLabel(float X, float Y, float W, float H, string Text, uint Color, bool Highlight);
+public readonly record struct RitualLabel(float X, float Y, float W, float H, string Text, uint Color, bool Highlight, int Slot = -1);
+
+/// <summary>One concise advisor verdict drawn on its own reward tile. <see cref="X"/>..<see cref="H"/> are
+/// the exact reward tile rect from the same live read, and <see cref="Slot"/> ties it to that reward even
+/// when other rewards are unpriced or filtered out.</summary>
+public readonly record struct RitualDecisionLabel(float X, float Y, float W, float H, int Slot, string Text, uint Color);
+
+/// <summary>Compact noninteractive panel-local summary (known tribute, planned remaining, rerolls and
+/// recommendation) placed outside the reward grid and clamped to the screen by the world thread.</summary>
+public readonly record struct RitualSummaryLabel(float X, float Y, float W, float H, string Line1, string Line2, uint Color);
+
+/// <summary>Freshness and independent-toggle gates shared by the overlay render path and offline tests.</summary>
+public static class RitualOverlayPolicy
+{
+    public const int StaleMs = 2000;
+
+    public static bool IsFresh(bool open, bool inGame, uint liveAreaHash, uint snapshotAreaHash,
+        DateTime capturedUtc, DateTime nowUtc)
+    {
+        if (!open || !inGame || liveAreaHash != snapshotAreaHash || capturedUtc == default) return false;
+        if (nowUtc < capturedUtc) return false;
+        return (nowUtc - capturedUtc).TotalMilliseconds <= StaleMs;
+    }
+
+    public static bool ShowPriceChips(bool priceChipsEnabled, bool snapshotFresh) =>
+        priceChipsEnabled && snapshotFresh;
+
+    public static bool ShowAdvice(bool advisorEnabled, bool snapshotFresh) =>
+        advisorEnabled && snapshotFresh;
+}
+
+/// <summary>Pure layout/formatting helpers for the Ritual overlay's tile labels and summary panel.</summary>
+public static class RitualOverlayLayout
+{
+    private const float Margin = 4f;
+    private const float Gap = 8f;
+    private const float SummaryHeight = 36f;
+    private const float CharWidth = 7.3f;
+
+    public static bool Intersects(float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh) =>
+        ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+
+    public static bool FitsScreen(float x, float y, float w, float h, float screenW, float screenH) =>
+        x >= Margin - 0.01f && y >= Margin - 0.01f &&
+        x + w <= screenW - Margin + 0.01f && y + h <= screenH - Margin + 0.01f;
+
+    public static (float X, float Y, float W, float H) PlaceSummary(
+        IReadOnlyList<(float X, float Y, float W, float H)>? rewards,
+        float screenW, float screenH, float desiredW, float desiredH)
+    {
+        var w = MathF.Min(MathF.Max(1f, desiredW), MathF.Max(1f, screenW - 2f * Margin));
+        var h = MathF.Min(MathF.Max(1f, desiredH), MathF.Max(1f, screenH - 2f * Margin));
+        var rects = new List<(float X, float Y, float W, float H)>();
+        if (rewards != null)
+            foreach (var r in rewards)
+                if (float.IsFinite(r.X) && float.IsFinite(r.Y) && float.IsFinite(r.W) && float.IsFinite(r.H) &&
+                    r.W > 0 && r.H > 0)
+                    rects.Add(r);
+        bool Clear(float x, float y) =>
+            FitsScreen(x, y, w, h, screenW, screenH) &&
+            !rects.Any(r => Intersects(x, y, w, h, r.X, r.Y, r.W, r.H));
+        float ClampX(float v) => Math.Clamp(v, Margin, MathF.Max(Margin, screenW - w - Margin));
+        float ClampY(float v) => Math.Clamp(v, Margin, MathF.Max(Margin, screenH - h - Margin));
+
+        if (rects.Count > 0)
+        {
+            var minX = rects.Min(r => r.X);
+            var minY = rects.Min(r => r.Y);
+            var maxX = rects.Max(r => r.X + r.W);
+            var maxY = rects.Max(r => r.Y + r.H);
+            var cx = (minX + maxX) / 2f;
+            var cy = (minY + maxY) / 2f;
+            var candidates = new (float X, float Y)[]
+            {
+                (ClampX(cx - w / 2f), minY - h - Gap),          // above the reward grid
+                (ClampX(cx - w / 2f), maxY + Gap),              // below the reward grid
+                (minX - w - Gap, ClampY(cy - h / 2f)),          // left of the reward grid
+                (maxX + Gap, ClampY(cy - h / 2f)),              // right of the reward grid
+                (Margin, Margin), (screenW - w - Margin, Margin),
+                (Margin, screenH - h - Margin), (screenW - w - Margin, screenH - h - Margin),
+            };
+            foreach (var c in candidates)
+                if (Clear(c.X, c.Y)) return (c.X, c.Y, w, h);
+        }
+        var fallbacks = new (float X, float Y)[]
+        {
+            (Margin, Margin), (screenW - w - Margin, Margin),
+            (Margin, screenH - h - Margin), (screenW - w - Margin, screenH - h - Margin),
+        };
+        foreach (var c in fallbacks)
+            if (Clear(c.X, c.Y)) return (c.X, c.Y, w, h);
+        // Last resort on a tiny screen where no free region remains.
+        return (ClampX(Margin), ClampY(Margin), w, h);
+    }
+
+    public static IReadOnlyList<RitualDecisionLabel> BuildDecisionLabels(
+        RitualPagePlan plan, IReadOnlyList<Poe2Live.RitualReward> rewards)
+    {
+        var labels = new List<RitualDecisionLabel>(plan.Rewards.Count);
+        foreach (var d in plan.Rewards)
+        {
+            if (d.Slot < 0 || d.Slot >= rewards.Count) continue;
+            var r = rewards[d.Slot];
+            labels.Add(new RitualDecisionLabel(r.X, r.Y, r.W, r.H, d.Slot,
+                DecisionText(d.Action), DecisionColor(d.Action)));
+        }
+        return labels;
+    }
+
+    public static string DecisionText(RitualRewardAction action) => action switch
+    {
+        RitualRewardAction.Take => "TAKE",
+        RitualRewardAction.Defer => "DEFER",
+        RitualRewardAction.Pass => "PASS",
+        _ => "CHECK",
+    };
+
+    public static uint DecisionColor(RitualRewardAction action) => action switch
+    {
+        RitualRewardAction.Take => 0xFF66E066u,
+        RitualRewardAction.Defer => 0xFFE6C84Du,
+        RitualRewardAction.Pass => 0xFFE06666u,
+        _ => 0xFF8FE3FFu,
+    };
+
+    public static RitualSummaryLabel BuildSummary(
+        RitualPagePlan plan, IReadOnlyList<Poe2Live.RitualReward> rewards, int screenWidth, int screenHeight)
+    {
+        static string Number(double? value) => value is { } v && double.IsFinite(v)
+            ? v.ToString("0.##", CultureInfo.InvariantCulture) : "?";
+        var before = plan.TributeBefore is null ? "?" : Number(plan.TributeBefore);
+        var after = plan.TributeAfterActions is null ? "?" : Number(plan.TributeAfterActions);
+        var rerolls = plan.RerollsRemaining?.ToString(CultureInfo.InvariantCulture) ?? "?";
+        var line1 = $"Tribute {before} -> {after}  Rerolls {rerolls}";
+        var recommendation = string.IsNullOrWhiteSpace(plan.Banner) ? "Check" : plan.Banner.Trim();
+        var line2 = $"Recommendation: {recommendation.ToUpperInvariant()}";
+        var color = recommendation.Equals("Reroll", StringComparison.OrdinalIgnoreCase) ? 0xFFE6C84Du
+            : recommendation.Equals("Keep", StringComparison.OrdinalIgnoreCase) ? 0xFF66E066u
+            : 0xFF8FE3FFu;
+        var desiredW = MathF.Max(150f, MathF.Max(line1.Length, line2.Length) * CharWidth + 16f);
+        var rects = new List<(float X, float Y, float W, float H)>(rewards.Count);
+        foreach (var r in rewards) rects.Add((r.X, r.Y, r.W, r.H));
+        var (x, y, w, h) = PlaceSummary(rects, screenWidth, screenHeight, desiredW, SummaryHeight);
+        return new RitualSummaryLabel(x, y, w, h, line1, line2, color);
+    }
+}
 
 /// <summary>A value chip drawn ON the game's own loot-tag UI element. <see cref="X"/>/<see cref="Y"/>/
 /// <see cref="W"/>/<see cref="H"/> are the tag's live SCREEN rect (game-computed via
@@ -239,6 +385,9 @@ public sealed record RenderContext(
     IReadOnlyList<RuneLabel>? RuneLabels = null,
     // Priced ritual tribute-shop reward labels (screen-space; drawn whenever the shop is open).
     IReadOnlyList<RitualLabel>? RitualRewards = null,
+    // Advisor verdict labels on their own reward tiles and the compact panel-local summary (null when off/stale).
+    IReadOnlyList<RitualDecisionLabel>? RitualDecisions = null,
+    RitualSummaryLabel? RitualSummary = null,
     // Value chips drawn ON the game's own loot tags (screen-space rects, re-read live each frame). Covers
     // items the game already names; unidentified uniques use the world-projected ItemLabels instead.
     IReadOnlyList<LootTagLabel>? LootTags = null,

@@ -19,8 +19,10 @@ async function check(browser) {
     '/api/icons': [],
     '/api/settings': { groundItems: { categories: ['Abyss'] }, autoRadar: {} }
   };
+  const posts = [];
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === 'POST') posts.push(path);
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     return route.fulfill({ json: responses[path] || {} });
   });
@@ -46,6 +48,9 @@ async function check(browser) {
     }
   }
   await page.selectOption('#mobileNav', 'ritual');
+  assert.equal(await page.locator('#ritualBalance, #ritualRerollCost, #ritualRerolls, #ritualFinalPage, #ritualRewards, #ritualPlan, #ritualManual').count(), 0);
+  assert.equal(await page.locator('[data-ra="enabled"]').count(), 1);
+  assert(!posts.includes('/api/ritual/advice'));
   await page.click('.drcaret');
   const save = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');
   await page.click('.dr-en');
