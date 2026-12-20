@@ -718,7 +718,7 @@ public sealed class RadarApp : IDisposable
     private object GrindJson()
     {
         var snap = _grind.Snapshot(Environment.TickCount64);
-        string Format(double ex, bool thin) => _priceBook.Format(ex) + (thin ? " ?" : "");
+        string Format(double ex, bool thin) => MapGrindTracker.FormatLootValue(_priceBook, ex, thin);
         string Color(double ex, bool thin)
         {
             var color = ValueTierColor(ex, thin, 0);
@@ -752,9 +752,9 @@ public sealed class RadarApp : IDisposable
             totalLoot = Format(snap.TotalLootExalted, false),
             totalLootColor = Color(snap.TotalLootExalted, false),
             exPerHourMap = Math.Round(snap.ExPerHourMap, 2),
-            exPerHourMapText = _priceBook.Format(snap.ExPerHourMap) + "/h",
+            exPerHourMapText = MapGrindTracker.FormatExPerHour(_priceBook, snap.ExPerHourMap),
             exPerHourOverall = Math.Round(snap.ExPerHourOverall, 2),
-            exPerHourOverallText = _priceBook.Format(snap.ExPerHourOverall) + "/h",
+            exPerHourOverallText = MapGrindTracker.FormatExPerHour(_priceBook, snap.ExPerHourOverall),
             active = Map(snap.ActiveMap),
             maps = snap.Maps.Select(m => Map(m)!).ToArray(),
             lastMap = Map(snap.LastMap),
@@ -976,37 +976,16 @@ public sealed class RadarApp : IDisposable
         {
             var now = DateTime.UtcNow;
             var fetched = _priceBook.LastFetchUtc;
-            var maxAge = TimeSpan.FromMinutes(Math.Max(1, _priceBook.RefreshIntervalMinutes) * 2);
+            // Match PriceBook.IsStale: one refresh interval (two hours by default), not twice.
+            var maxAge = TimeSpan.FromMinutes(Math.Max(1, _priceBook.RefreshIntervalMinutes));
             ExchangeMarketQuote? Quote(string name) => TryMarketQuote(name);
             names = ExchangeArbitrage.FindCurrencyNames(_exchange.ReadPanelTexts(book.PanelAddr), Quote);
-            if (names.Count == 2)
+            var bestRate = offered.Count > 0 ? offered[0].Ratio : 0;
+            reference = ExchangeArbitrage.ResolvePair(names, Quote, fetched, now, maxAge, bestRate);
+            if (reference.Valid)
             {
-                var a = names[0]; var b = names[1];
-                var ab = ExchangeArbitrage.ResolveReference(a, b, Quote, fetched, now, maxAge);
-                var ba = ExchangeArbitrage.ResolveReference(b, a, Quote, fetched, now, maxAge);
-                if (ab.Valid && ba.Valid)
-                {
-                    // Both labels resolved; nearest side to the displayed best rate picks Have/Want.
-                    var bestRate = offered.Count > 0 ? offered[0].Ratio : 0;
-                    var useAb = true;
-                    if (double.IsFinite(bestRate) && bestRate > 0)
-                    {
-                        var dab = Math.Abs(Math.Log(ab.Rate / bestRate));
-                        var dba = Math.Abs(Math.Log(ba.Rate / bestRate));
-                        useAb = dab <= dba;
-                    }
-                    reference = useAb ? ab : ba;
-                    haveName = useAb ? a : b;
-                    wantName = useAb ? b : a;
-                }
-                else
-                {
-                    reference = ab; // carries missing/stale status
-                }
-            }
-            else
-            {
-                reference = ExchangeReference.Missing;
+                haveName = reference.HaveName;
+                wantName = reference.WantName;
             }
         }
         var minSpread = double.IsFinite(cfg.MinSpreadPct) ? Math.Clamp(cfg.MinSpreadPct, 0, 100) : 4.0;

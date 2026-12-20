@@ -37,9 +37,11 @@ game's map.
   effective average fill for the entered quantity with the shared-league PriceBook cross-rate
   (Exalted/Divine pivot). The dashboard Exchange card shows pair, side, effective rate, depth,
   reference rate, spread, estimated gain/loss in Exalted and flags, and favorable offered rows
-  get a small ▲ on the overlay. Missing or stale pricing produces no reference or NaN; results
-  are indicative and exclude market fees and gold costs. Configure its enable toggle, minimum
-  favorable spread (default 4%) and shared pricing league.
+  get a small ▲ on the overlay. Missing, stale or mismatched pricing, or an ambiguous inferred
+  pair direction, produces no reference, gain or favorable marker. Reference quotes older than
+  the shared two-hour PriceBook refresh interval are stale. Results are indicative and exclude
+  market fees and gold costs. Configure its enable toggle, minimum favorable spread (default 4%)
+  and shared pricing league.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
   when available; thin supply is flagged with `?`. Values use compact invariant units (`20ex`,
@@ -59,6 +61,7 @@ game's map.
   seen on the ground (distinct ground entity ids priced by the existing ground-value pipeline and
   configured value floors) — not stash delta or sold items. Towns, hideouts and campaign zones are
   excluded from map rows; revisiting the same map hash does not double-count drops or completions.
+  True-zero totals and hourly rates show `0ex` / `0ex/h`, while unpriced drops stay excluded.
   **New session** resets the tracker from the dashboard.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing

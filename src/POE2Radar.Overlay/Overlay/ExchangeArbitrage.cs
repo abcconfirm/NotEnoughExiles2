@@ -18,7 +18,8 @@ public readonly record struct ExchangeFill(
 
 public readonly record struct ExchangeMarketQuote(string Name, double Exalted, string Category);
 
-/// <summary>Reference rate from the shared PriceBook: WANT units per 1 HAVE unit. Rate is 0 unless Ok.</summary>
+/// <summary>Reference rate from the shared PriceBook: WANT units per 1 HAVE unit. Ok is fresh and usable;
+/// Missing/Stale/Disabled are never valid and must not produce gains or favorable markers.</summary>
 public sealed record ExchangeReference(
     string HaveName, string WantName, double HaveEx, double WantEx,
     double Rate, ExchangeReferenceStatus Status, DateTime FetchedUtc)
@@ -113,11 +114,16 @@ public static class ExchangeArbitrage
 
     public static bool IsStale(DateTime fetchedUtc, DateTime nowUtc, TimeSpan maxAge)
     {
-        if (fetchedUtc == DateTime.MinValue) return true;
-        if (maxAge <= TimeSpan.Zero) maxAge = TimeSpan.FromMinutes(60);
-        if (fetchedUtc > nowUtc.AddMinutes(5)) return true;
-        return nowUtc - fetchedUtc > maxAge;
+        if (fetchedUtc == DateTime.MinValue || fetchedUtc > nowUtc) return true;
+        if (maxAge <= TimeSpan.Zero) maxAge = TimeSpan.FromMinutes(120);
+        return nowUtc - fetchedUtc >= maxAge;
     }
+
+    private static bool UsableQuote(ExchangeMarketQuote quote, string requestedName) =>
+        !string.IsNullOrWhiteSpace(quote.Name) &&
+        string.Equals(quote.Name.Trim(), requestedName, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(quote.Category, "Currency", StringComparison.OrdinalIgnoreCase) &&
+        double.IsFinite(quote.Exalted) && quote.Exalted > 0;
 
     public static ExchangeReference ResolveReference(
         string? haveName, string? wantName,
@@ -131,11 +137,10 @@ public static class ExchangeArbitrage
             return new ExchangeReference(have, want, 0, 0, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
         var hq = lookup(have); var wq = lookup(want);
         if (hq is not { } h || wq is not { } w ||
-            !double.IsFinite(h.Exalted) || h.Exalted <= 0 ||
-            !double.IsFinite(w.Exalted) || w.Exalted <= 0)
+            !UsableQuote(h, have) || !UsableQuote(w, want))
             return new ExchangeReference(have, want, 0, 0, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
-        var hName = string.IsNullOrWhiteSpace(h.Name) ? have : h.Name;
-        var wName = string.IsNullOrWhiteSpace(w.Name) ? want : w.Name;
+        var hName = h.Name.Trim();
+        var wName = w.Name.Trim();
         var rate = h.Exalted / w.Exalted;
         if (!double.IsFinite(rate) || rate <= 0)
             return new ExchangeReference(hName, wName, h.Exalted, w.Exalted, 0, ExchangeReferenceStatus.Missing, fetchedUtc);
@@ -143,6 +148,49 @@ public static class ExchangeArbitrage
         return new ExchangeReference(hName, wName, h.Exalted, w.Exalted, rate,
             stale ? ExchangeReferenceStatus.Stale : ExchangeReferenceStatus.Ok, fetchedUtc);
     }
+
+    /// <summary>Experimental pair-direction inference: try both Have→Want orders for the two Currency
+    /// names found in the panel text, and keep one only when the displayed best offered rate clearly
+    /// singles out that direction (not near 1:1) and its cross-rate is plausibly close (within 2x).
+    /// Stale/missing/mismatched quotes or an ambiguous/unavailable observed rate produce no valid
+    /// reference, so no gain or favorable marker is emitted.</summary>
+    public static ExchangeReference ResolvePair(
+        IReadOnlyList<string>? names,
+        Func<string, ExchangeMarketQuote?> lookup,
+        DateTime fetchedUtc, DateTime nowUtc, TimeSpan maxAge,
+        double observedBestRate)
+    {
+        if (names is not { Count: 2 }) return ExchangeReference.Missing;
+        var a = names[0]?.Trim() ?? "";
+        var b = names[1]?.Trim() ?? "";
+        var ab = ResolveReference(a, b, lookup, fetchedUtc, nowUtc, maxAge);
+        var ba = ResolveReference(b, a, lookup, fetchedUtc, nowUtc, maxAge);
+        if (!ab.Valid && !ba.Valid)
+            return ab.Status == ExchangeReferenceStatus.Stale ? ab :
+                ba.Status == ExchangeReferenceStatus.Stale ? ba : ExchangeReference.Missing;
+        if (!ab.Valid) return ba;
+        if (!ba.Valid) return ab;
+        if (!double.IsFinite(observedBestRate) || observedBestRate <= 0)
+            return ExchangeReference.Missing;
+
+        var logObserved = Math.Log(observedBestRate);
+        var forwardDistance = Math.Abs(Math.Log(ab.Rate) - logObserved);
+        var reverseDistance = Math.Abs(Math.Log(ba.Rate) - logObserved);
+        if (!double.IsFinite(forwardDistance) || !double.IsFinite(reverseDistance))
+            return ExchangeReference.Missing;
+        // Reciprocal cross-rates are equally near a 1:1 displayed rate; require a clear factor-of-two
+        // preference before choosing a direction so ambiguous inference cannot invent a favorable spread.
+        if (Math.Abs(forwardDistance - reverseDistance) < DirectionGap)
+            return ExchangeReference.Missing;
+        var chosen = forwardDistance < reverseDistance ? ab : ba;
+        // Reject a near match picked from unrelated panel text or mismatched quotes.
+        if (Math.Min(forwardDistance, reverseDistance) > MaxDirectionMismatch)
+            return ExchangeReference.Missing;
+        return chosen;
+    }
+
+    private static readonly double DirectionGap = Math.Log(2.0);
+    private static readonly double MaxDirectionMismatch = Math.Log(2.0);
 
     /// <summary>Find a PriceBook currency name inside a panel text line (exact, after/before a colon,
     /// or a whitespace-token suffix such as "Divine Orb" inside "I Want: Divine Orb").</summary>

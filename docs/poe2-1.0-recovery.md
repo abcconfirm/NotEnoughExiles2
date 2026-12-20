@@ -17,15 +17,17 @@ no live game validation was performed for this feature. It reuses existing reade
 - Ground loot is observed from world entities by entity id and priced with the same resolution as the
   ground-value overlay (`TryByArt` for uniques, `TryByName` otherwise, `PriceBook.Format` and value
   floors from `GroundItems.UniqueMinEx` / `CurrencyMinEx` / `OtherMinEx`). Entries are re-priced on
-  later ticks so late price loads, price/stack/floor changes update the same entry. Stack counts use
-  the existing validated `StackComponent.Count` on the inner WorldItem entity (`Poe2Live.GroundItemStack`).
+  later ticks so late price loads, price/stack/floor changes update the same entry. True-zero map /
+  session totals and hourly rates are formatted explicitly as `0ex` / `0ex/h`; unpriced drops stay
+  excluded and invalid/non-finite values stay unknown (not zero). Stack counts use the existing
+  validated `StackComponent.Count` on the inner WorldItem entity (`Poe2Live.GroundItemStack`).
 - `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
   under the tracker lock. The Session aside toggle persists `grind.enabled` through `/api/settings`.
 - Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and cover
   duplicate entity ids, unpriced items, changing price/stack/floor, zone changes, repeated town and
-  hideout visits, same-hash re-entry, zero-drop finalization, reset mid-map, disabled-gap pausing and
-  concurrent snapshots/resets. Builds via `dotnet build POE2Radar.slnx -c Release` and
-  `dotnet build tests/MarketAndAtlas -c Release`.
+  hideout visits, same-hash re-entry, zero-drop finalization, zero-value/hourly formatting, reset
+  mid-map, disabled-gap pausing and concurrent snapshots/resets. Builds via
+  `dotnet build POE2Radar.slnx -c Release` and `dotnet build tests/MarketAndAtlas -c Release`.
 
 Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
 ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
@@ -246,21 +248,24 @@ panel structurally and exposes `HaveQty` from child 8, but there is no repo-vali
 the pair's currency names. The new helper therefore keeps that reader unchanged in the default
 mode and, only when the experimental toggle is enabled, performs a bounded text walk of the
 already-resolved panel subtree using validated `UiElement` fields. It accepts a pair only when
-exactly two PriceBook `Currency` names resolve from that text; direction is inferred by matching
-the nearer side of the displayed best rate to the Exalted-pivot cross-rate. Missing or stale
-reference data yields no reference, spread or gain.
+exactly two PriceBook `Currency` names resolve from that text; pair direction is inferred
+experimentally by matching the displayed best offered rate to the Exalted-pivot cross-rate only
+when one orientation clearly wins (not near 1:1) and its rate is within 2x of the displayed best
+offered rate. Ambiguous direction, mismatched quote identity/category, and missing or stale
+reference data yield no reference, spread, gain or favorable marker.
 
 Settings are off by default (`CurrencyExchangeSettings.ArbitrageEnabled = false`, default
 `MinSpreadPct = 4`) and reuse the shared `GroundItemSettings.League` PriceBook. Reference prices
-are read through the shared PriceBook; a fetch older than two refresh intervals (60 minutes by
-default) is stale. Wanted-side rows are normalized for comparison only and are never used by
-the offered fill simulation or overlay row annotation. The pure logic and synthetic fixtures
-live in `src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` and
+are read through the shared PriceBook; a fetch is stale at one PriceBook refresh interval
+(120 minutes / two hours by default, matching `PriceBook.IsStale`). Wanted-side rows are
+normalized for comparison only and are never used by the offered fill simulation or overlay row
+annotation. The pure logic and synthetic fixtures live in
+`src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` and
 `tests/MarketAndAtlas/ExchangeArbitrageTests.cs`
 (depth, insufficient stock, reverse/one-row/empty markets, inverted/missing/stale reference,
-threshold filtering, gain rounding/formatting, and a temp-file PriceBook league fixture).
-Only offline compilation was performed for this change; no live game, probe, API, UI or test
-execution was performed.
+two-hour freshness alignment, mismatched/ambiguous pair inference, threshold filtering, gain
+rounding/formatting, and a temp-file PriceBook league fixture). Only offline compilation was
+performed for this change; no live game, probe, API, UI or test execution was performed.
 
 Pending manual checks: open the exchange on a known pair and compare the dashboard pair labels,
 reference rate, spread and gain with the in-game Market Ratio and poe.ninja prices; confirm the

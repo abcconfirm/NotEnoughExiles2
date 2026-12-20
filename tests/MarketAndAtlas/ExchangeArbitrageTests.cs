@@ -20,7 +20,7 @@ internal static class ExchangeArbitrageTests
     {
         var now = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
         var fresh = now.AddMinutes(-5);
-        var maxAge = TimeSpan.FromMinutes(60);
+        var maxAge = TimeSpan.FromMinutes(120);
 
         var quotes = new Dictionary<string, ExchangeMarketQuote>(StringComparer.OrdinalIgnoreCase)
         {
@@ -127,13 +127,60 @@ internal static class ExchangeArbitrageTests
               ExchangeArbitrage.ResolveReference("Divine Orb", "Divine Orb", Lookup, fresh, now, maxAge).Status == ExchangeReferenceStatus.Missing &&
               ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", _ => new ExchangeMarketQuote("Bad", double.NaN, "Currency"), fresh, now, maxAge).Status == ExchangeReferenceStatus.Missing,
             "Blank, same-currency and non-finite quotes yield no reference");
-        var staleQuote = ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(-61), now, maxAge);
+        var staleQuote = ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(-121), now, maxAge);
         Check(staleQuote.Status == ExchangeReferenceStatus.Stale && !staleQuote.Valid &&
               staleQuote.Rate > 0 && ExchangeArbitrage.FormatRate(staleQuote.Rate) == "1:400" && staleQuote.Status != ExchangeReferenceStatus.Ok,
             "Stale pricing is flagged and not a valid reference");
-        Check(ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(-60), now, maxAge).Valid &&
+        Check(ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(-120).AddTicks(1), now, maxAge).Valid &&
+              ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(-120), now, maxAge).Status == ExchangeReferenceStatus.Stale &&
+              ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, now.AddMinutes(1), now, maxAge).Status == ExchangeReferenceStatus.Stale &&
               ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", Lookup, DateTime.MinValue, now, maxAge).Status == ExchangeReferenceStatus.Stale,
-            "Reference freshness boundary and MinValue handling");
+            "Reference freshness boundary matches PriceBook.IsStale (two-hour TTL, future/MinValue stale)");
+
+        // Mismatched quote identity/category is rejected instead of producing a reference.
+        ExchangeMarketQuote? MismatchLookup(string name) => name switch
+        {
+            "Chaos Orb" => new ExchangeMarketQuote("Chaos Orb", 0.5, "Currency"),
+            "Divine Orb" => new ExchangeMarketQuote("Wrong Orb", 200, "Currency"),
+            _ => null,
+        };
+        ExchangeMarketQuote? NonCurrencyLookup(string name) => name switch
+        {
+            "Chaos Orb" => new ExchangeMarketQuote("Chaos Orb", 0.5, "UniqueWeapons"),
+            "Divine Orb" => new ExchangeMarketQuote("Divine Orb", 200, "Currency"),
+            _ => null,
+        };
+        Check(ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", MismatchLookup, fresh, now, maxAge).Status == ExchangeReferenceStatus.Missing &&
+              ExchangeArbitrage.ResolveReference("Chaos Orb", "Divine Orb", NonCurrencyLookup, fresh, now, maxAge).Status == ExchangeReferenceStatus.Missing,
+            "Mismatched quote name/category yields no reference");
+
+        // Experimental pair-direction inference: only a clear, plausible match picks a direction.
+        var inferredForward = ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 400);
+        Check(inferredForward.Valid && inferredForward.HaveName == "Divine Orb" && inferredForward.WantName == "Chaos Orb" &&
+              Near(inferredForward.Rate, 400),
+            "Observed best rate clearly singles out the matching pair direction");
+        var inferredReverse = ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 0.0025);
+        Check(inferredReverse.Valid && inferredReverse.HaveName == "Chaos Orb" && inferredReverse.WantName == "Divine Orb" &&
+              Near(inferredReverse.Rate, 0.0025),
+            "Reverse observed rate selects the inverted pair direction");
+        Check(!ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 1.0).Valid &&
+              !ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 1.2).Valid &&
+              !ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 0).Valid &&
+              !ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 2.0).Valid &&
+              !ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], MismatchLookup, fresh, now, maxAge, 400).Valid &&
+              ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, now.AddMinutes(-121), now, maxAge, 400).Status == ExchangeReferenceStatus.Stale,
+            "Ambiguous direction, implausible rate match, mismatched or stale quotes yield no valid reference");
+        var ambiguousPair = ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, fresh, now, maxAge, 1.0);
+        var stalePairOffer = ExchangeGuide.Ladder(new[] { new Entry(400, 1, 400) }, false, 8);
+        var stalePairAnalysis = ExchangeArbitrage.Analyze(stalePairOffer, Array.Empty<ExchangeRow>(), 1, true, 4,
+            ExchangeArbitrage.ResolvePair(["Chaos Orb", "Divine Orb"], Lookup, now.AddMinutes(-121), now, maxAge, 400));
+        Check(!ambiguousPair.Valid && ambiguousPair.Status == ExchangeReferenceStatus.Missing &&
+              stalePairAnalysis.Reference.Status == ExchangeReferenceStatus.Stale &&
+              stalePairAnalysis.GainEx is null && stalePairAnalysis.BestSpreadPct is null && stalePairAnalysis.FillSpreadPct is null &&
+              !stalePairAnalysis.BestRowGood && !stalePairAnalysis.Good &&
+              !ExchangeArbitrage.EvaluateRow(stalePairOffer[0], stalePairAnalysis.Reference, 4).Favorable &&
+              stalePairAnalysis.Flags.Contains("stale pricing", StringComparison.Ordinal),
+            "Stale or ambiguous pair references emit no gain, spread or favorable marker");
 
         var offeredAna = ExchangeGuide.Ladder(new[] { new Entry(400, 1, 400) }, false, 8);
         var aMissing = ExchangeArbitrage.Analyze(offeredAna, Array.Empty<ExchangeRow>(), 1, true, 4, missingQuote);
@@ -219,7 +266,8 @@ internal static class ExchangeArbitrageTests
             File.WriteAllText(cache, """
                 {"Version":3,"League":"Synthetic","FetchedUtc":"2026-12-20T11:55:00Z","ExPerDivine":200,"ExPerChaos":0.5,"ByName":{"Chaos Orb":{"Name":"Chaos Orb","Exalted":0.5,"Quantity":100,"Category":"Currency"},"Divine Orb":{"Name":"Divine Orb","Exalted":200,"Quantity":50,"Category":"Currency"},"Exalted Orb":{"Name":"Exalted Orb","Exalted":1,"Quantity":1000,"Category":"Currency"}},"ByArt":{}}
                 """);
-            var pb = new PriceBook(cache, "Synthetic");
+            var clock = now;
+            var pb = new PriceBook(cache, "Synthetic", () => clock);
             Check(pb.IsLoaded && pb.League == "Synthetic" && pb.LastFetchUtc == new DateTime(2026, 12, 20, 11, 55, 0, DateTimeKind.Utc),
                 "Shared-league PriceBook fixture loads");
             ExchangeMarketQuote? PbQuote(string name) => pb.TryByName(name) is { } p &&
@@ -232,6 +280,17 @@ internal static class ExchangeArbitrageTests
                 pb.LastFetchUtc, now.AddMinutes(120), maxAge);
             Check(stalePb.Status == ExchangeReferenceStatus.Stale && !stalePb.Valid,
                 "Old PriceBook fetch becomes a stale reference");
+            var pbMaxAge = TimeSpan.FromMinutes(pb.RefreshIntervalMinutes);
+            var expiry = pb.LastFetchUtc.Add(pbMaxAge);
+            Check(pb.RefreshIntervalMinutes == 120 && pbMaxAge == TimeSpan.FromHours(2) && !pb.IsStale &&
+                  !ExchangeArbitrage.IsStale(pb.LastFetchUtc, clock, pbMaxAge),
+                "Exchange freshness uses the PriceBook two-hour refresh interval (not twice it)");
+            clock = expiry.AddTicks(-1);
+            Check(!pb.IsStale && !ExchangeArbitrage.IsStale(pb.LastFetchUtc, clock, pbMaxAge),
+                "Exchange and PriceBook stay fresh just before the two-hour expiry");
+            clock = expiry;
+            Check(pb.IsStale && ExchangeArbitrage.IsStale(pb.LastFetchUtc, clock, pbMaxAge),
+                "Exchange and PriceBook both mark stale at the two-hour expiry");
             var wrongLeague = new PriceBook(cache, "Other");
             Check(!wrongLeague.IsLoaded, "Different shared pricing league cache is not reused");
         }

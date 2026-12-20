@@ -379,6 +379,22 @@ public sealed class MapGrindTracker
             .ToArray();
     }
 
+    /// <summary>Compact Exalted text for grind rows/totals: a true zero is "0ex", while unavailable
+    /// or invalid prices stay empty (PriceBook.Format returns empty for non-positive values).</summary>
+    public static string FormatLootValue(PriceBook prices, double exalted, bool thin = false)
+    {
+        var text = double.IsFinite(exalted) && exalted == 0 ? "0ex" : prices.Format(exalted);
+        if (text.Length == 0) return "";
+        return thin ? text + " ?" : text;
+    }
+
+    /// <summary>Hourly rate text: a true zero is "0ex/h" (never a blank "/h").</summary>
+    public static string FormatExPerHour(PriceBook prices, double exalted)
+    {
+        var text = FormatLootValue(prices, exalted);
+        return text.Length == 0 ? "" : text + "/h";
+    }
+
     private static double PerHour(double exalted, long ms) =>
         ms > 0 && double.IsFinite(exalted) ? exalted * 3_600_000.0 / ms : 0;
 }

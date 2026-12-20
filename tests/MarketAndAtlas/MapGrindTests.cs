@@ -181,5 +181,26 @@ internal static class MapGrindTests
             else _ = threaded.Snapshot(i * 1000);
         });
         check(threaded.Snapshot(64_000).CompletedMaps >= 0, "Concurrent snapshots and resets complete safely");
+
+        // Offline formatting fixture: PriceBook.Format(0) stays empty for unpriced items, while
+        // true-zero session/map/hourly aggregates render explicit 0ex / 0ex/h.
+        var absentCache = Path.Combine(Path.GetTempPath(), $"poe2radar-grind-{Guid.NewGuid():N}.json");
+        var book = new PriceBook(absentCache, "Synthetic");
+        check(!book.IsLoaded && book.Format(0) == "" && book.Format(double.NaN) == "" && book.TryByName("Unknown") == null,
+            "Unpriced/unknown PriceBook values stay unknown instead of rendering as 0ex");
+        check(MapGrindTracker.FormatLootValue(book, 0) == "0ex" &&
+              MapGrindTracker.FormatLootValue(book, 0, true) == "0ex ?" &&
+              MapGrindTracker.FormatExPerHour(book, 0) == "0ex/h",
+            "True-zero grind totals and hourly rates display explicit 0ex / 0ex/h");
+        check(MapGrindTracker.FormatLootValue(book, 20) == "20ex" &&
+              MapGrindTracker.FormatLootValue(book, 20, true) == "20ex ?" &&
+              MapGrindTracker.FormatExPerHour(book, 20) == "20ex/h",
+            "Positive grind values keep compact PriceBook formatting and thin markers");
+        check(MapGrindTracker.FormatLootValue(book, double.NaN) == "" &&
+              MapGrindTracker.FormatLootValue(book, -1) == "" &&
+              MapGrindTracker.FormatLootValue(book, double.NaN, true) == "" &&
+              MapGrindTracker.FormatExPerHour(book, double.NaN) == "" &&
+              MapGrindTracker.FormatExPerHour(book, -1) == "",
+            "Invalid/non-finite grind values stay empty, never blank /h or invented 0ex");
     }
 }
