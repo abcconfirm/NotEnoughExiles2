@@ -266,4 +266,6 @@ public sealed record RenderContext(
     AutoRadarSettings? AutoRadar = null,
     CampaignMapMarkers? CampaignMarkers = null,
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
-    StashValueSettings? StashValueConfig = null);
+    StashValueSettings? StashValueConfig = null,
+    // Panel-aware map bundle mode; null keeps the legacy Map.IsVisible -> Map / WorldPaths switch.
+    MapOverlayMode? MapOverlay = null);

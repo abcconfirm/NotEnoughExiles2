@@ -131,10 +131,13 @@ public sealed class OverlayRenderer : IDisposable
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
-                if (ctx.Map.IsVisible)
+                var mapOverlay = ctx.MapOverlay ??
+                    (ctx.Map.IsVisible ? MapOverlayMode.Map : MapOverlayMode.WorldPaths);
+                if (mapOverlay == MapOverlayMode.Map)
                     DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
-                else
+                else if (mapOverlay == MapOverlayMode.WorldPaths)
                     DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
+                // Hidden: a panel suppresses the map bundle; non-map overlays below still draw.
 
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
@@ -1352,10 +1355,10 @@ public sealed class OverlayRenderer : IDisposable
 
     private void DrawMap(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        // MapCenter = window center + DefaultShift(0,-20) + Shift + manual offset.
-        var center = new NumVec2(
-            ctx.WindowWidth  * 0.5f + ctx.Map.ShiftX + ctx.OffsetX,
-            ctx.WindowHeight * 0.5f + ctx.Map.ShiftY - 20f + ctx.OffsetY);
+        // MapCenter = window center + DefaultShift(0,-20) + Shift + manual offset (no panel offset added).
+        var centerTuple = MapPanelPolicy.MapCenter(
+            ctx.WindowWidth, ctx.WindowHeight, ctx.Map, ctx.OffsetX, ctx.OffsetY);
+        var center = new NumVec2(centerTuple.X, centerTuple.Y);
         var scale = ctx.Map.Zoom * (ctx.WindowHeight / 677f) * ctx.ScaleMul;
         var player = ctx.PlayerGrid;
 

@@ -22,6 +22,40 @@ The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot
 gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
 need a corresponding loaded encounter for independent confirmation on this build.
 
+## Panel-aware map visibility (2026-12-20)
+
+The Tab map overlay now reacts to already-detectable game GUI panels using only validated reads
+and existing panel signals (no new offsets, speculative reads, pixel shifts or dependencies).
+
+- **Coverage:** Ritual rewards / War Spoils / War Provisions (visible-tree signature text, cached
+  signature anchors), Runeforge (`Poe2Runeforge.PanelOpen`), Currency Exchange (structural
+  `Poe2CurrencyExchange` panel with cached element validation), Inventory / Stash / Vendor
+  (existing `ScanOpenItemPanels` / `UiItemPanelClassifier` labels and geometry; both sides
+  supported) and Atlas (existing Atlas branch; radar map already replaced by atlas marks/routes).
+- **Behavior:** fullscreen/reward/exchange panels hide the radar map bundle while open; side item
+  panels conservatively hide it by default because the game's inventory/panel map shift is not
+  available through a validated field. Non-map overlays (Ritual/War price labels, Runeforge
+  prices, hover cards, stash/vendor highlights, Exchange depth card, loot tags, Atlas) remain
+  drawn. `MapPanelPolicy.MapCenter` uses only `MapUi.Shift` (+ existing DefaultShift/manual
+  calibration), so game-reflected shifts are never double-applied.
+- **Experimental path (default off):** `RadarSettings.ExperimentalFollowPanelMapShift` allows
+  pure side-panel states to keep the map drawn against the live `MapUi.Shift`, falling back to
+  hide when the map transform is unavailable or any fullscreen panel is open. This remains
+  unvalidated live until manual testing shows whether `MapUi.Shift` includes the side-panel shift.
+- **Detection/recovery:** panel detection uses the existing throttled single-flight background
+  item-panel scan plus cached element visibility checks each world tick. Cached anchors are
+  hierarchy-validated against live `UiElement` flags/self/parent chain, so close, panel-to-panel
+  transitions, Tab changes and area changes clear/restore without waiting for the next full scan.
+- **Unsupported / assumptions:** the item-panel classifier needs readable item slots (an empty
+  stash/inventory tab may not classify); other non-item fullscreen dialogs are not covered.
+  Detection assumes existing validated offsets (`UiElement.Flags +0x168`, `Parent +0xB8`,
+  `Self +0x08`, `Children +0x10/+0x18`, `Text +0x358`, `MapUiElement.Shift +0x350`) remain
+  correct. Synthetic offline fixtures live in `tests/MarketAndAtlas/PanelMapRegression.cs`.
+- **Pending manual validation:** live-verify Ritual rewards + Tab hiding and close restoration,
+  inventory/stash/vendor/both-side hiding, Exchange/Runeforge/Atlas coexistence, transitions
+  between panels, Tab toggle and area change, and decide whether to keep the experimental follow
+  setting off for release.
+
 ## v0.20.0 feature integration
 
 - PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info

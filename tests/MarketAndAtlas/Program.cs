@@ -448,4 +448,6 @@ Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Valu
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 PriceBookRegression.Run();
 
+PanelMapRegression.Run();
+
 Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
