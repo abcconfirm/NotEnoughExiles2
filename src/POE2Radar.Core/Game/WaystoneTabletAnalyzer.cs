@@ -104,10 +104,10 @@ public static class WaystoneTabletAnalyzer
                     mods.Add(new WaystoneAnalyzedMod(modKind, "", values, Array.Empty<string>(), true, true, ""));
                     continue;
                 }
-                if (values.Length == 0)
+                if (values.Length == 0 || ItemModTranslator.Shared.StatIdsFor(id)?.Length > values.Length)
                 {
-                    // Never fabricate zero rolls when the values vector was unreadable.
-                    mods.Add(new WaystoneAnalyzedMod(modKind, id, values, Array.Empty<string>(), true, true, $"{id} []"));
+                    // Never fabricate zero rolls when the values vector was missing or truncated.
+                    mods.Add(new WaystoneAnalyzedMod(modKind, id, values, Array.Empty<string>(), true, true, $"{id} [{string.Join(", ", values)}]"));
                     continue;
                 }
 

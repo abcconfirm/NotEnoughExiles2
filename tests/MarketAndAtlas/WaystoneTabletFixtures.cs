@@ -35,9 +35,9 @@ internal static class WaystoneTabletFixtures
         var waystone = WaystoneTabletAnalyzer.Analyze(
             "Metadata/Items/Map/TestWaystone", "Waystone (Tier 15)", true, 80,
             [
-                new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
-                new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
-                new WaystoneInputMod("Explicit", "MapPlayerRecoveryRate1", [-20]),
+                new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2]),
+                new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1, 5, 2]),
+                new WaystoneInputMod("Explicit", "MapPlayerRecoveryRate1", [-20, 5, 2]),
                 new WaystoneInputMod("Explicit", "MysteryWaystoneMod", [7]),
             ]);
         check(waystone.Kind == WaystoneTabletAnalyzer.WaystoneKind && waystone.Tier == 15 && waystone.AreaLevel == null &&
@@ -115,9 +115,14 @@ internal static class WaystoneTabletFixtures
         check(!WaystoneAnalyzer.BuildHoverCard(missingValues, null).Lines.Any(l => l.Contains("0%")),
             "Missing roll values do not display guessed zeroes");
 
+        var truncated = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
+            [new WaystoneInputMod("Explicit", "MapDroppedItemQuantityIncrease1", [12])]);
+        check(!truncated.ModsComplete && truncated.Mods.Single().Lines.Count == 0,
+            "Missing rarity roll on a quantity/rarity mod must not become a zero roll");
+
         // Unidentified/missing/partial mod reads stay explicitly unavailable.
         var unidentified = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", false, 80,
-            [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30])]);
+            [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2])]);
         check(!unidentified.ModsReadable && !unidentified.ModsComplete && unidentified.Mods.Count == 0 &&
             unidentified.Uses == null, "Unidentified item exposes no mods or uses");
         check(WaystoneAnalyzer.BuildHoverCard(unidentified, null).Lines.Any(l => l.Contains("Unidentified")),
@@ -128,7 +133,7 @@ internal static class WaystoneTabletFixtures
             "Missing mods read fails closed and card says mods not read");
         var partialMods = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
             [
-                new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
+                new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2]),
                 new WaystoneInputMod("Explicit", "", [0]),
             ]);
         check(partialMods.ModsReadable && !partialMods.ModsComplete && partialMods.UnknownMods == 1 &&
@@ -167,19 +172,19 @@ internal static class WaystoneTabletFixtures
         settings.Sanitize();
         var goodWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
         [
-            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
-            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
+            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2]),
+            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1, 5, 2]),
         ]);
         var lowRollWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
         [
-            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [10]),
-            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
+            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [10, 5, 2]),
+            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1, 5, 2]),
         ]);
         var avoidedWaystone = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
         [
-            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30]),
-            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1]),
-            new WaystoneInputMod("Explicit", "MapPlayerRecoveryRate1", [-20]),
+            new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2]),
+            new WaystoneInputMod("Explicit", "MapAdditionalStrongbox1", [1, 5, 2]),
+            new WaystoneInputMod("Explicit", "MapPlayerRecoveryRate1", [-20, 5, 2]),
         ]);
         var lowTier = goodWaystone with { Tier = 13 };
         var unknownTier = goodWaystone with { Tier = null };
@@ -309,7 +314,7 @@ internal static class WaystoneTabletFixtures
             clean.AvoidedModClauses.SequenceEqual(["Y"]), "Settings sanitize clamps and trims");
         var details = new Poe2Live.ItemDetails(1, Poe2Live.Rarity.Magic, true, "Metadata/Items/Tablet/Test",
             "Waystone (Tier 10)", 0,
-            [new Poe2Live.ItemModInfo("MapMonsterDamageIncrease1", [20], ["20% increased Monster Damage"], Poe2Live.AffixKind.Explicit)],
+            [new Poe2Live.ItemModInfo("MapMonsterDamageIncrease1", [20, 5, 2], ["20% increased Monster Damage"], Poe2Live.AffixKind.Explicit)],
             ItemLevel: 72);
         var adapted = WaystoneAnalyzer.Analyze(details);
         check(adapted.Kind == WaystoneTabletAnalyzer.WaystoneKind && adapted.Tier == 10 && adapted.ItemLevel == 72 &&
