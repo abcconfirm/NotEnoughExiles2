@@ -10,6 +10,14 @@ no hooking, no packet manipulation, no input sending, no memory writes. Read-onl
 access (`OpenProcess` + `ReadProcessMemory`) is the only allowed game access. This rule is
 non-negotiable and overrides everything else.
 
+## RULE 2 — NO PERSONAL DATA IN TRACKED FILES
+
+Never commit personal data from a developer PC or account: machine, host, or user names; emails or
+real names; absolute personal paths; Path of Exile 2 or Path of Exile account/character names;
+personal IDs; or raw logs and screenshots. Use anonymous placeholders, synthetic fixtures, relative
+paths, or runtime lookup. Check staged artifacts before every commit. Keep legitimate upstream
+credits and functional repository links.
+
 ## Every new chat starts with Ponytail
 
 At the start of every project chat, read and apply the bundled
