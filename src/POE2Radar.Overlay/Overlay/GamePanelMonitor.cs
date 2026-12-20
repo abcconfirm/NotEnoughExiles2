@@ -63,35 +63,20 @@ internal sealed class GamePanelMonitor
         }
         if (_runeforgePanel != 0) kind |= GamePanelKind.Runeforge;
 
-        // Currency Exchange: reuse UpdateCurrencyExchange's same-tick read when it ran; otherwise
-        // fast-validate the cached panel element and keep the throttled structural probe.
-        if (_exchangePanel != 0)
+        // An empty order book can still have a visible panel. Keep its validated anchor.
+        if (exchangeReadThisTick)
         {
-            if (_live.IsUiElementLive(_exchangePanel)) kind |= GamePanelKind.CurrencyExchange;
-            else _exchangePanel = 0;
+            _nextExchangeProbe = now + ProbeIntervalMs;
+            if (exchangePanelThisTick != 0) _exchangePanel = exchangePanelThisTick;
         }
-        if (_exchangePanel == 0)
+        if (_exchangePanel != 0 && !_live.IsUiElementLive(_exchangePanel))
+            _exchangePanel = 0;
+        if (_exchangePanel == 0 && now >= _nextExchangeProbe)
         {
-            if (exchangeReadThisTick)
-            {
-                _nextExchangeProbe = now + ProbeIntervalMs;
-                if (exchangePanelThisTick != 0)
-                {
-                    _exchangePanel = exchangePanelThisTick;
-                    kind |= GamePanelKind.CurrencyExchange;
-                }
-            }
-            else if (now >= _nextExchangeProbe)
-            {
-                _nextExchangeProbe = now + ProbeIntervalMs;
-                var book = _exchange.Read(inGameState);
-                if (book.Open && book.PanelAddr != 0)
-                {
-                    _exchangePanel = book.PanelAddr;
-                    kind |= GamePanelKind.CurrencyExchange;
-                }
-            }
+            _nextExchangeProbe = now + ProbeIntervalMs;
+            _exchangePanel = _exchange.Read(inGameState).PanelAddr;
         }
+        if (_exchangePanel != 0) kind |= GamePanelKind.CurrencyExchange;
         return kind;
     }
 }
