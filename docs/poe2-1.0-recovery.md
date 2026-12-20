@@ -333,36 +333,56 @@ moved the selection back to that static tile. Generic "Boss Room"/"Boss Arena" m
 be retired by any dead unique close by, even when unrelated.
 
 The lifecycle now remembers confirmed completed boss entity ids in the per-instance
-`CampaignNavigationState`, resolves known static aliases through duplicate-boss alias chains, and
-retires every matching static alias for that encounter even after the live entity leaves the awake
-map. Completed generic boss markers no longer rely on a same-tick generic label match; named boss
-markers still retire by matching name, and transitions/altars/other manual or automatic objectives
-are preserved. Selecting the next valid objective (or clearing the auto route when none remains)
-removes the old target from `_navTargets`, so the tick's `ReconcileTrackers`/`MaintainRoutes`
-drop its route tracker and invalidate the cached Ritual tour. The state is kept per area hash and
-restored by the existing same-hash zone-selection memory, while a new map instance hash starts
-fresh. RadarApp also allows a completed non-unique POI monster (such as a completed boss-room
-marker entity) into the completion list.
+`CampaignNavigationState`, retires known static aliases without conflating duplicate boss entity
+ids, and removes completed live routes even after the live entity leaves the awake map. Completion
+is exact-id only: one dead duplicate/multi-boss entity never marks another live boss complete.
+Named boss markers retire by normalized name equality (full label, stripped `Boss - `/`Boss: `
+label, or short name before a comma) rather than substring containment, so a partial-name
+unrelated unique cannot shadow or retire them. Completed generic Boss Room/Boss Arena markers
+require a known live-boss alias to a unique/marker entity whose metadata path explicitly carries a
+`boss`/`arena` token; an unrelated unique with a generic metadata path does not retire a generic
+marker even if it shadowed it while alive. Transitions, altars, manual destinations and other
+automatic objectives are preserved. Selecting the next valid objective (or clearing the auto route
+when none remains) removes the old target from `_navTargets`, so the tick's
+`ReconcileTrackers`/`MaintainRoutes` drop its route tracker and invalidate the cached Ritual tour.
+The state is kept per area hash and restored by the existing same-hash zone-selection memory, while
+a new map instance hash starts fresh. RadarApp also allows a completed non-unique POI monster (such
+as a completed boss-room marker entity) into the completion list.
 
 Trusted evidence remains the existing read-only signals only: `Poe2Live.EntityDot.IconComplete`
 (`MinimapIcon.CompletedState != 0`), `!IsAlive` on a monster with `HpMax > 0 && HpCur <= 0`, and
-opened chests for chest objectives. No new offsets, heuristics, proximity or arrival completion
-were added. If a killed boss's dead/complete state is never observed before the entity unloads
+opened chests for chest objectives. No new offsets, icon-colour/activation reads or arrival
+completion were added. If a killed boss's dead/complete state is never observed before the entity unloads
 (missing entity or `HpMax <= 0`/unread Life), no completion is recorded and the static marker
 remains available as the fallback for a later observation; the same applies to a transient
-phase-change disappearance.
+phase-change disappearance and a phased boss returning under a new entity id. Checkpoint metadata
+variants (`checkpoint_endgame_boss`, `checkpoint_endgame`, `checkpoint_incursion`,
+`checkpointbase`) all map to plain "Checkpoint"; icon colour (including any orange boss checkpoint
+icon) and activation before approach are not read, so they cannot identify a boss room.
+
+Remaining identity limitation: unnamed generic Boss Room/Boss Arena markers have no boss name to
+match. Their completion retirement still relies on the existing proximity alias plus the explicit
+`boss`/`arena` metadata token above. A real map boss whose metadata lacks that token will leave
+the generic marker as fallback after death, while an unrelated unique whose metadata contains that
+token and that previously shadowed the marker could still retire it. Without a validated live
+boss-identity signal (for example a distinguishable minimap icon state) this cannot be resolved
+offline without guessing; no checkpoint colour, proximity-only, disappearance or speculative offset
+logic was added.
 
 Synthetic offline fixtures in `tests/MarketAndAtlas/BossRoomRoutingChecks.cs` cover pre-spawn room
 and arena selection (Ritual Grind and Auto-Radar), live boss alias handoff, confirmed dead/completed
-observation, overlapping static alias retirement, persistence after the entity disappears and on
-same-instance refresh, new-instance reset, same-hash state reuse, unobserved disappearance
-fallback, unrelated unique protection, named boss markers, transitions, altars, manual destination
-preservation, and clearing when no objective remains. Pending manual checks: confirm in a live map
-that the dead unique boss or its boss-room minimap marker supplies `IconComplete` or zero HP for
-at least one world tick, that the route disappears promptly after the kill with both Ritual Grind
-and Auto-Radar, that a same-hash portal return keeps it retired, and that a new map instance
-restores pre-spawn routing. Also confirm which live signal (if any) remains available when the
-client removes a boss entity immediately on death.
+observation, overlapping static alias retirement, exact-id duplicate/multi-boss completion, distinct
+multi-boss retention, persistence after the entity disappears and on same-instance refresh,
+new-instance reset, same-hash state reuse, unobserved/phase-change disappearance fallback and new-id
+return, unrelated unique protection (including a previously shadowing unrelated unique and
+partial-name named markers), named and short-name boss markers, transitions, altars, manual
+destination preservation, clearing when no objective remains, and checkpoint metadata variants.
+Pending manual checks: confirm in a live map that the dead unique boss or its boss-room minimap
+marker supplies `IconComplete` or zero HP for at least one world tick, that the route disappears
+promptly after the kill with both Ritual Grind and Auto-Radar, that a same-hash portal return keeps
+it retired, and that a new map instance restores pre-spawn routing. Also confirm which live signal
+(if any) remains available when the client removes a boss entity immediately on death, and whether
+real map-boss metadata paths carry an explicit `boss`/`arena` token for generic marker retirement.
 
 ### Campaign navigation validation (2026-12-19)
 

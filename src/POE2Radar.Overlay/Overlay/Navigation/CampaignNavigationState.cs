@@ -12,8 +12,9 @@ public sealed class CampaignNavigationState
     private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
     // Confirmed dead/completed boss entities for this instance, so overlapping static aliases stay
     // retired after the live entity leaves the awake map. The state object is kept per area hash.
-    // shortcut: an unobserved death (entity gone before a dead/complete read) leaves the static target active; upgrade if a trusted persistent completion marker is validated live.
+    // shortcut: an unobserved death (entity gone before a dead/complete read) leaves the static target active; generic unnamed markers also require an explicit boss entity path; upgrade if a trusted persistent completion marker is validated live.
     private readonly HashSet<string> _completedBosses = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _completedMapBosses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _knownAliases = new(StringComparer.Ordinal);
     private Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private AutoRadarSettings? _lastSettings;
@@ -27,7 +28,10 @@ public sealed class CampaignNavigationState
         if (!enabled) return candidates.ToList();
         foreach (var entity in completed)
             if (entity.IsEntity && AutoRadarMatcher.Classify(entity) == AutoRadarMatcher.TargetCategory.Boss)
+            {
                 _completedBosses.Add(entity.Id);
+                if (AutoRadarMatcher.HasBossEntityIdentity(entity)) _completedMapBosses.Add(entity.Id);
+            }
         var active = candidates.Where(t => t.IsEntity && !_aliases.ContainsKey(t.Id)).ToArray();
         foreach (var tile in candidates)
         {
@@ -46,25 +50,12 @@ public sealed class CampaignNavigationState
         return candidates.Where(t => (t.UserDefined || !_retired.Contains(t.Id)) && !_aliases.ContainsKey(t.Id)).ToList();
     }
 
-    private string AliasRoot(string id)
-    {
-        for (var depth = 0; depth < 8 && _knownAliases.TryGetValue(id, out var next) &&
-            next.StartsWith("e:", StringComparison.Ordinal) && next != id; depth++)
-            id = next;
-        return id;
-    }
-
-    private bool IsCompletedBoss(string entityId)
-    {
-        if (_completedBosses.Count == 0 || !entityId.StartsWith("e:", StringComparison.Ordinal)) return false;
-        var root = AliasRoot(entityId);
-        foreach (var completed in _completedBosses)
-            if (AliasRoot(completed) == root) return true;
-        return false;
-    }
+    // Exact IDs only: completing one duplicate/multi-boss entity never marks another live entity complete.
+    private bool IsCompletedBoss(string entityId) =>
+        _completedBosses.Count > 0 && _completedBosses.Contains(entityId);
 
     private bool IsCompletedBossAlias(string tileId) =>
-        _knownAliases.TryGetValue(tileId, out var target) && IsCompletedBoss(target);
+        _knownAliases.TryGetValue(tileId, out var target) && _completedMapBosses.Contains(target);
 
     public string ActiveId(string id) => _aliases.TryGetValue(id, out var alias) ? alias : id;
 

@@ -16,7 +16,7 @@ internal static class BossRoomRoutingChecks
         var bossRoom = new Poe2Live.Landmark("boss_01", "Metadata/Terrain/Rooms/Unique/boss_01.arm",
             new(20, 20), 100, "Boss Room", Community: true);
         var room = new RoomLandmarkMerger.Candidate(bossRoom, 0, 0, 45, 45, "Boss Room", 1);
-        foreach (var label in new[] { "Boss Transition", "Entrance Down to the Boss", "Boss Stairs" })
+        foreach (var label in new[] { "Boss Transition", "Entrance Down to the Boss", "Boss Stairs", "Boss Entrance" })
         {
             var decoy = new Poe2Live.Landmark("edge", "Metadata/Terrain/Maps/Test/Arena_Edge_01.tdt",
                 new(12, 12), 1, label, Community: true);
@@ -212,5 +212,120 @@ internal static class BossRoomRoutingChecks
         var namedActive = namedNav.CleanTargets([namedBossTile, transition], [namedDead], true);
         Check(namedActive.Any(t => t.Id == transition.Id) && namedActive.All(t => t.Id != namedBossTile.Id),
             "Named boss marker retires on matching completion without removing transitions");
+        Check(namedNav.CleanTargets([namedBossTile, transition], [], true).All(t => t.Id != namedBossTile.Id),
+            "Retired named boss marker stays retired after a same-instance refresh");
+
+        // A partial name from an unrelated unique must not shadow or retire a named boss marker.
+        var partialNav = new CampaignNavigationState();
+        var partial = new NavTarget("e:703", "Warden", new(31, 30),
+            "Metadata/Monsters/Unrelated", true, IsUniqueBoss: true);
+        Check(partialNav.CleanTargets([namedBossTile, transition, partial], [], true)
+                .Any(t => t.Id == namedBossTile.Id),
+            "Partial-name unrelated unique does not shadow a named boss marker");
+        Check(partialNav.CleanTargets([namedBossTile, transition], [partial], true)
+                .Any(t => t.Id == namedBossTile.Id),
+            "Partial-name unrelated unique completion does not retire a named boss marker");
+        var doryaniTile = Tile("Boss - Doryani, the Prodigium", "Metadata/Terrain/Maps/Test/BossArena_Doryani.tdt");
+        var doryaniDead = new NavTarget("e:707", "Doryani", new(30, 30),
+            "Metadata/Monsters/DoryaniBoss", true, IsUniqueBoss: true);
+        var doryaniActive = new CampaignNavigationState().CleanTargets([doryaniTile, transition], [doryaniDead], true);
+        Check(doryaniActive.All(t => t.Id != doryaniTile.Id) && doryaniActive.Any(t => t.Id == transition.Id),
+            "Short boss name retires its matching named boss marker");
+
+        // An unrelated unique that shadowed generic markers before completing must not retire them.
+        var shadowNav = new CampaignNavigationState();
+        var shadowActive = shadowNav.CleanTargets([roomTarget, arenaTarget, unrelated], [], true);
+        Check(shadowActive.Any(t => t.Id == unrelated.Id),
+            "Unrelated unique temporarily shadows generic markers while alive");
+        var shadowAfter = shadowNav.CleanTargets([roomTarget, arenaTarget], [unrelated], true);
+        Check(shadowAfter.Any(t => t.Id == roomTarget.Id) && shadowAfter.Any(t => t.Id == arenaTarget.Id),
+            "Unrelated unique completion does not retire generic markers it previously shadowed");
+
+        // A boss-room minimap marker with explicit metadata retires the overlapped generic room.
+        var roomIcon = new NavTarget("e:910", "Mighty Silverfist (+2 Passive Skill Points)", new(21, 20),
+            "Metadata/Monsters/Quadrilla/Objects/BossRoomMinimapIcon", true);
+        var iconNav = new CampaignNavigationState();
+        iconNav.CleanTargets([roomTarget, roomIcon], [], true);
+        Check(iconNav.CleanTargets([roomTarget], [roomIcon], true).Count == 0,
+            "Completed boss-room minimap marker with boss metadata retires the generic room alias");
+
+        // Multiple duplicate boss entities: completing one must not mark the live other complete.
+        var statueRoot = new NavTarget("e:720", "Twin Statue", new(14, 14),
+            "Metadata/Monsters/StatuePair/StatuePairBoss", true, IsUniqueBoss: true);
+        var statueAlias = statueRoot with { Id = "e:820", Grid = new(16, 16) };
+        var multiNav = new CampaignNavigationState();
+        var multiSel = new List<string>();
+        var multiActive = Step(multiNav, multiSel, [roomTarget, ritualAltar, statueRoot, statueAlias], [], grind);
+        Check(multiActive.Any(t => t.Id == statueRoot.Id) && multiActive.All(t => t.Id != statueAlias.Id) &&
+              multiSel.ToHashSet().SetEquals([statueRoot.Id, ritualAltar.Id]),
+            "Duplicate boss statues deduplicate to the lowest stable entity id");
+        var afterAliasDeath = Step(multiNav, multiSel, [roomTarget, ritualAltar, statueRoot], [statueAlias], grind);
+        Check(multiSel.ToHashSet().SetEquals([statueRoot.Id, ritualAltar.Id]) &&
+              afterAliasDeath.Any(t => t.Id == statueRoot.Id),
+            "Completing one duplicate entity leaves the other live boss route intact");
+        Step(multiNav, multiSel, [roomTarget, ritualAltar], [statueRoot], grind);
+        Check(multiSel.SequenceEqual([ritualAltar.Id]) &&
+              multiNav.CleanTargets([roomTarget, ritualAltar], [], true).All(t => t.Id != roomTarget.Id),
+            "After all duplicate boss entities complete, the room alias retires");
+
+        // Distinct bosses: killing one keeps the other live boss and its shadowed room target.
+        var secondBoss = new NavTarget("e:721", "Second Boss", new(18, 18),
+            "Metadata/Monsters/Second/SecondBoss", true, IsUniqueBoss: true);
+        var dualNav = new CampaignNavigationState();
+        var dualSel = new List<string>();
+        Step(dualNav, dualSel, [roomTarget, ritualAltar, liveBoss, secondBoss], [], grind);
+        Check(dualSel.ToHashSet().SetEquals([liveBoss.Id, secondBoss.Id, ritualAltar.Id]),
+            "Both live bosses and the altar are selected");
+        var afterFirstDeath = Step(dualNav, dualSel, [roomTarget, ritualAltar, secondBoss], [liveBoss], grind);
+        Check(dualSel.ToHashSet().SetEquals([secondBoss.Id, ritualAltar.Id]) &&
+              afterFirstDeath.Any(t => t.Id == secondBoss.Id) && afterFirstDeath.All(t => t.Id != roomTarget.Id),
+            "Completing one distinct boss keeps the other boss and shadowed room");
+        var afterSecondDeath = Step(dualNav, dualSel, [roomTarget, ritualAltar], [secondBoss], grind);
+        Check(dualSel.SequenceEqual([ritualAltar.Id]) && afterSecondDeath.All(t => t.Id != roomTarget.Id),
+            "Completing the remaining distinct boss retires the room alias");
+
+        // Phased boss disappearance is not completion; fallback transfers to a returned/new phase id.
+        var phaseNav = new CampaignNavigationState();
+        var phaseSel = new List<string>();
+        Step(phaseNav, phaseSel, [roomTarget, transition, ritualAltar], [], grind);
+        Step(phaseNav, phaseSel, [roomTarget, transition, ritualAltar, liveBoss], [], grind);
+        Check(phaseSel.ToHashSet().SetEquals([liveBoss.Id, ritualAltar.Id]), "Live boss takes over before a phase change");
+        var phaseGone = Step(phaseNav, phaseSel, [roomTarget, transition, ritualAltar], [], grind);
+        Check(phaseSel.ToHashSet().SetEquals([roomTarget.Id, ritualAltar.Id]) &&
+              phaseGone.Any(t => t.Id == roomTarget.Id),
+            "Boss disappearance without a completion observation falls back to the static room");
+        Step(phaseNav, phaseSel, [roomTarget, transition, ritualAltar, liveBoss], [], grind);
+        Check(phaseSel.ToHashSet().SetEquals([liveBoss.Id, ritualAltar.Id]),
+            "Returning boss entity retakes the fallback route");
+        var nextPhase = liveBoss with { Id = "e:708", Grid = new(16, 16) };
+        var phaseNext = Step(phaseNav, phaseSel, [roomTarget, transition, ritualAltar, nextPhase], [], grind);
+        Check(phaseSel.ToHashSet().SetEquals([nextPhase.Id, ritualAltar.Id]) &&
+              phaseNext.Any(t => t.Id == nextPhase.Id),
+            "A phased boss reappearing with a new entity id takes over the route without completion");
+
+        // A manual Ritual altar route survives boss handoff and completion.
+        var manualAltarNav = new CampaignNavigationState();
+        var manualAltarSel = new List<string> { ritualAltar.Id };
+        manualAltarNav.MarkManual(ritualAltar.Id);
+        Step(manualAltarNav, manualAltarSel, [roomTarget, ritualAltar, transition], [], grind);
+        Step(manualAltarNav, manualAltarSel, [roomTarget, ritualAltar, transition, liveBoss], [], grind);
+        Step(manualAltarNav, manualAltarSel, [roomTarget, ritualAltar, transition], [deadBoss], grind);
+        Check(manualAltarSel.SequenceEqual([ritualAltar.Id]),
+            "Manual altar route is preserved through boss handoff and completion");
+
+        // All checkpoint metadata aliases remain plain checkpoints; no colour/activation signal is used.
+        foreach (var metadata in new[]
+        {
+            "Metadata/MiscellaneousObjects/Checkpoints/checkpoint_endgame_boss",
+            "Metadata/MiscellaneousObjects/Checkpoints/checkpoint_incursion",
+            "Metadata/MiscellaneousObjects/Checkpoints/checkpointbase",
+        })
+        {
+            var checkpointVariant = checkpoint with { MatchKey = metadata };
+            Check(AutoRadarMatcher.Classify(checkpointVariant) == AutoRadarMatcher.TargetCategory.Checkpoint &&
+                  !AutoRadarMatcher.ShouldAutoSelect(checkpointVariant, grind) &&
+                  !AutoRadarMatcher.IsRitualGrindTarget(checkpointVariant),
+                $"{metadata} stays a plain Checkpoint, not a boss-room target");
+        }
     }
 }

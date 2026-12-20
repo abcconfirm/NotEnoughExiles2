@@ -111,7 +111,7 @@ public static class AutoRadarMatcher
         if (category == TargetCategory.Boss)
             return tileName.Equals("Boss Room", StringComparison.OrdinalIgnoreCase) ||
                 tileName.Equals("Boss Arena", StringComparison.OrdinalIgnoreCase) ||
-                (entityName.Length >= 5 && Contains(tileName, entityName));
+                SameBossName(tileName, entityName);
         if (category == TargetCategory.Transition)
             return entity.IsTransitionEntity && (GenericTransition(tileName) || GenericTransition(entityName));
         return false;
@@ -140,14 +140,20 @@ public static class AutoRadarMatcher
         var category = Classify(tile);
         if (category is TargetCategory.None or TargetCategory.Transition || !SameObjective(tile, completed)) return false;
         if (category != TargetCategory.Boss) return true;
-        // Generic room/arena markers retire only through a known live-boss alias (CampaignNavigationState),
-        // so an unrelated unique completing nearby cannot retire the boss encounter.
+        // Generic room/arena markers retire only through a known live-boss alias with an explicit
+        // boss entity path (CampaignNavigationState); names must match exactly or by short boss name,
+        // so an unrelated unique nearby cannot retire the encounter.
         var tileName = BaseLabel(Label(tile));
-        var entityName = BaseLabel(Label(completed));
-        return entityName.Length >= 5 && Contains(tileName, entityName) &&
-            !tileName.Equals("Boss Room", StringComparison.OrdinalIgnoreCase) &&
+        return !tileName.Equals("Boss Room", StringComparison.OrdinalIgnoreCase) &&
             !tileName.Equals("Boss Arena", StringComparison.OrdinalIgnoreCase);
     }
+
+    // Generic unnamed room/arena markers have no boss name to match. Require a unique boss or the
+    // boss-room minimap marker plus an explicit boss/arena metadata token before retiring by alias.
+    public static bool HasBossEntityIdentity(NavTarget target) =>
+        target.IsEntity &&
+        (target.IsUniqueBoss || Contains(target.MatchKey ?? "", "bossroomminimapicon")) &&
+        (Contains(target.MatchKey ?? "", "boss") || Contains(target.MatchKey ?? "", "arena"));
 
     public static bool IsCompleted(Poe2Live.EntityDot entity) => entity.IconComplete || !entity.IsAlive ||
         (entity.Category == Poe2Live.EntityCategory.Chest && entity.Opened);
@@ -173,6 +179,21 @@ public static class AutoRadarMatcher
     {
         var paren = name.IndexOf('(');
         return (paren >= 0 ? name[..paren] : name).Trim();
+    }
+
+    private static bool SameBossName(string tileName, string entityName)
+    {
+        if (entityName.Length < 5) return false;
+        if (tileName.Equals(entityName, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var prefix in new[] { "Boss - ", "Boss: " })
+        {
+            if (!tileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            tileName = tileName[prefix.Length..].Trim();
+            break;
+        }
+        if (tileName.Equals(entityName, StringComparison.OrdinalIgnoreCase)) return true;
+        var comma = tileName.IndexOf(',');
+        return comma > 0 && tileName[..comma].Trim().Equals(entityName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool GenericTransition(string label) =>

@@ -39,8 +39,10 @@ game's map.
   decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
   Boss routing ignores boss-transition, entrance and stairs tiles as boss objectives, so the arena room or
   tile target remains available before the boss spawns; Ritual Grind uses the same room/community targets.
-  A confirmed boss death/completion retires its live route plus known overlapping static Boss Room/Arena
-  aliases for that map instance, including after the entity disappears and same-hash portal returns.
+  A confirmed boss death/completion retires its live route and, for named boss targets or explicit
+  boss/arena-path entities, known overlapping static Boss Room/Arena aliases for that map instance,
+  including after the entity disappears and same-hash portal returns. Unnamed generic markers have
+  no reliable entity-to-boss identity signal and remain available as fallback when that evidence is absent.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
