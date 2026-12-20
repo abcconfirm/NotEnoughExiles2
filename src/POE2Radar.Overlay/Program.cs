@@ -3,8 +3,20 @@ using POE2Radar.Overlay;
 using System.Runtime.InteropServices;
 
 ConsoleQuickEdit.Disable();
-Console.WriteLine("POE2Radar — map/radar overlay");
+try { Console.Title = RuntimeIdentity.Name; } catch { /* no console attached */ }
+Console.WriteLine($"{RuntimeIdentity.Name} — map/radar overlay");
 Console.WriteLine("=============================");
+
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+{
+    Console.Error.WriteLine(e.ExceptionObject);
+    try
+    {
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
+            $"{DateTime.Now:O}\n{e.ExceptionObject}\n");
+    }
+    catch { /* best-effort diagnostics */ }
+};
 
 var pidIndex = Array.IndexOf(args, "--pid");
 if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex + 1], out _)))
@@ -34,7 +46,21 @@ Console.WriteLine("Ctrl+C to exit.");
 
 using var app = new RadarApp(process, reader, slot, inputEnabled: !args.Contains("--no-input"));
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; app.RequestShutdown(); };
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine(ex);
+    try
+    {
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
+            $"{DateTime.Now:O}\n{ex}\n");
+    }
+    catch { /* best-effort diagnostics */ }
+    return 1;
+}
 
 Console.WriteLine("Done.");
 return 0;

@@ -2,6 +2,9 @@ using System.Runtime.InteropServices;
 using POE2Radar.Overlay.Native;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
 
@@ -51,7 +54,24 @@ public sealed class OverlayWindow : IDisposable
     private IDWriteFactory? _dwriteFactory;
     private ID2D1DCRenderTarget? _renderTarget;
 
-    // GDI plumbing for the DIB-backed compositor.
+    // GPU path (default): D3D11 → DXGI composition swapchain → DirectComposition visual;
+    // Direct2D renders into the swapchain backbuffer through an ID2D1DeviceContext.
+    // The old DIB/UpdateLayeredWindow path remains as an automatic fallback if any GPU step fails.
+    public bool IsGpu { get; private set; }
+    public int TargetGeneration { get; private set; }
+    private ID3D11Device? _d3dDevice;
+    private ID3D11DeviceContext? _d3dContext;
+    private Vortice.DXGI.IDXGIDevice? _dxgiDevice;
+    private Vortice.DXGI.IDXGIFactory2? _dxgiFactory;
+    private Vortice.DXGI.IDXGISwapChain1? _swapChain;
+    private ID2D1Device? _d2dDevice;
+    private ID2D1DeviceContext? _d2dContext;
+    private ID2D1Bitmap1? _targetBitmap;
+    private IDCompositionDesktopDevice? _dcompDevice;
+    private IDCompositionTarget? _dcompTarget;
+    private IDCompositionVisual? _dcompVisual;
+
+    // GDI plumbing for the fallback DIB-backed compositor.
     private nint _memDC;
     private nint _dibSection;
     private nint _dibSectionPrev; // previously-selected object in memDC
@@ -60,7 +80,8 @@ public sealed class OverlayWindow : IDisposable
     public int Height { get; private set; }
     public int OriginX { get; private set; }
     public int OriginY { get; private set; }
-    public bool IsValid => _hwnd != 0 && _renderTarget != null;
+    public float LastPresentMs { get; private set; }
+    public bool IsValid => _hwnd != 0 && (IsGpu ? _d2dContext != null : _renderTarget != null);
 
     /// <summary>The overlay's window handle (for client-coord conversion of the cursor, etc.).</summary>
     public nint Handle => _hwnd;
@@ -69,14 +90,22 @@ public sealed class OverlayWindow : IDisposable
     /// The render target. Same shape as before (ID2D1RenderTarget) but backed by the DIB
     /// section instead of an HWND. Renderer code doesn't have to change.
     /// </summary>
-    public ID2D1RenderTarget RenderTarget => _renderTarget!;
+    public ID2D1RenderTarget RenderTarget => IsGpu ? _d2dContext! : _renderTarget!;
     public IDWriteFactory DWriteFactory => _dwriteFactory!;
+
+    private bool _preferGpu;
+    private int _initialWidth = 800, _initialHeight = 600;
 
     private OverlayWindow() { }
 
-    public static OverlayWindow Create()
+    public static OverlayWindow Create(bool preferGpu = true, int initialWidth = 800, int initialHeight = 600)
     {
-        var ow = new OverlayWindow();
+        var ow = new OverlayWindow
+        {
+            _preferGpu = preferGpu,
+            _initialWidth = initialWidth > 0 ? initialWidth : 800,
+            _initialHeight = initialHeight > 0 ? initialHeight : 600,
+        };
         ow.Initialize();
         return ow;
     }
@@ -86,9 +115,28 @@ public sealed class OverlayWindow : IDisposable
         _hInstance = OverlayNative.GetModuleHandleW(null);
         _wndProcDelegate = WndProc;
         RegisterWindowClass();
-        CreateOverlayHwnd();
+        _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>(Vortice.DirectWrite.FactoryType.Shared);
+
+        // Try the GPU-backed transparent composition window first when enabled. If D3D11/DXGI/DComp
+        // is unavailable (RDP, old driver, restricted session), recreate the window with the legacy
+        // WS_EX_LAYERED style and use the DIB/UpdateLayeredWindow renderer.
+        if (_preferGpu)
+        {
+            _hwnd = CreateOverlayHwnd(gpu: true);
+            if (!TryInitializeGpu())
+            {
+                if (_hwnd != 0) { OverlayNative.DestroyWindow(_hwnd); _hwnd = 0; }
+                _hwnd = CreateOverlayHwnd(gpu: false);
+                InitializeDirect2D();
+            }
+        }
+        else
+        {
+            _hwnd = CreateOverlayHwnd(gpu: false);
+            InitializeDirect2D();
+        }
+        OverlayNative.ShowWindow(_hwnd, OverlayNative.SW_SHOW);
         AddTrayIcon();
-        InitializeDirect2D();
     }
 
     /// <summary>Add a system-tray icon so users have an obvious way to quit (right-click → Exit).</summary>
@@ -102,7 +150,7 @@ public sealed class OverlayWindow : IDisposable
             uFlags           = OverlayNative.NIF_MESSAGE | OverlayNative.NIF_ICON | OverlayNative.NIF_TIP,
             uCallbackMessage = WmTrayCallback,
             hIcon            = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION),
-            szTip            = "POE2Radar — right-click to Exit",
+            szTip            = $"{RuntimeIdentity.Name} — right-click to Exit",
             szInfo           = "",
             szInfoTitle      = "",
         };
@@ -125,7 +173,7 @@ public sealed class OverlayWindow : IDisposable
     {
         var menu = OverlayNative.CreatePopupMenu();
         if (menu == 0) return;
-        OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuExitId, "Exit POE2Radar");
+        OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuExitId, $"Exit {RuntimeIdentity.Name}");
         OverlayNative.GetCursorPos(out var pt);
         OverlayNative.SetForegroundWindow(_hwnd); // standard tray-menu idiom so it dismisses correctly
         var cmd = OverlayNative.TrackPopupMenu(menu,
@@ -136,7 +184,7 @@ public sealed class OverlayWindow : IDisposable
 
     private unsafe void RegisterWindowClass()
     {
-        var className = "POE2RadarOverlay\0";
+        var className = RuntimeIdentity.WindowClass + "\0";
         fixed (char* pName = className)
         {
             var wc = new OverlayNative.WNDCLASSEXW
@@ -151,50 +199,192 @@ public sealed class OverlayWindow : IDisposable
         }
     }
 
-    private void CreateOverlayHwnd()
+    private nint CreateOverlayHwnd(bool gpu)
     {
+        // A GPU (WS_EX_NOREDIRECTIONBITMAP) window is not skipped by cross-process hit-testing
+        // from WS_EX_TRANSPARENT / WM_NCHITTEST alone. Keeping WS_EX_LAYERED + LWA_ALPHA alongside
+        // NOREDIRECTIONBITMAP makes it genuinely click-through to other processes while
+        // DirectComposition still renders the swapchain content (verified at 64x64 DComp test).
         var exStyle = OverlayNative.WS_EX_TOPMOST
                     | OverlayNative.WS_EX_TRANSPARENT
-                    | OverlayNative.WS_EX_LAYERED
+                    | (gpu
+                        ? OverlayNative.WS_EX_NOREDIRECTIONBITMAP | OverlayNative.WS_EX_LAYERED
+                        : OverlayNative.WS_EX_LAYERED)
                     | OverlayNative.WS_EX_NOACTIVATE
                     | OverlayNative.WS_EX_TOOLWINDOW;
 
+        // Created hidden; ShowWindow runs after the renderer target (GPU or fallback) is ready.
         _hwnd = OverlayNative.CreateWindowExW(
             exStyle,
-            "POE2RadarOverlay",
-            "POE2RadarOverlay",
-            OverlayNative.WS_POPUP | OverlayNative.WS_VISIBLE,
-            0, 0, 800, 600,
+            RuntimeIdentity.WindowClass,
+            RuntimeIdentity.Name,
+            OverlayNative.WS_POPUP,
+            0, 0, _initialWidth, _initialHeight,
             0, 0, _hInstance, 0);
 
         if (_hwnd == 0)
             throw new InvalidOperationException("CreateWindowExW failed");
+        if (gpu)
+            OverlayNative.SetLayeredWindowAttributes(_hwnd, 0, 255, OverlayNative.LWA_ALPHA);
+        return _hwnd;
+    }
 
-        // No SetLayeredWindowAttributes — we compose via UpdateLayeredWindow each frame.
-        OverlayNative.ShowWindow(_hwnd, OverlayNative.SW_SHOW);
+    // ── GPU path: D3D11 + DXGI composition swapchain + DirectComposition + Direct2D device context ──
+
+    private bool TryInitializeGpu()
+    {
+        try
+        {
+            var levels = new[]
+            {
+                Vortice.Direct3D.FeatureLevel.Level_11_0,
+                Vortice.Direct3D.FeatureLevel.Level_10_1,
+                Vortice.Direct3D.FeatureLevel.Level_10_0,
+            };
+            _d3dDevice = D3D11.D3D11CreateDevice(DriverType.Hardware, DeviceCreationFlags.BgraSupport, levels);
+            _d3dContext = _d3dDevice.ImmediateContext;
+            _dxgiDevice = _d3dDevice.QueryInterface<Vortice.DXGI.IDXGIDevice>();
+            using (var dxgi1 = _dxgiDevice.QueryInterface<Vortice.DXGI.IDXGIDevice1>())
+                dxgi1.SetMaximumFrameLatency(1);
+            _dxgiFactory = Vortice.DXGI.DXGI.CreateDXGIFactory2<Vortice.DXGI.IDXGIFactory2>(false);
+            _d2dDevice = D2D1.D2D1CreateDevice(_dxgiDevice, null);
+            using var dcompBase = DComp.DCompositionCreateDevice3<IDCompositionDevice>(_dxgiDevice);
+            _dcompDevice = dcompBase.QueryInterface<IDCompositionDesktopDevice>();
+            if (_dcompDevice == null) throw new InvalidOperationException("DCompositionCreateDevice3 failed");
+
+            var hr = _dcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget);
+            if (hr.Failure || _dcompTarget == null)
+                throw new InvalidOperationException($"CreateTargetForHwnd failed: {hr.Description}");
+            _dcompVisual = _dcompDevice.CreateVisual();
+            hr = _dcompTarget.SetRoot(_dcompVisual);
+            if (hr.Failure) throw new InvalidOperationException($"SetRoot failed: {hr.Description}");
+
+            IsGpu = true;
+            CreateGpuBackBuffer(_initialWidth, _initialHeight);
+            Console.WriteLine("Overlay renderer: GPU (Direct3D 11 + Direct2D + DirectComposition)");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"GPU overlay init failed, using layered-window fallback: {ex.Message}");
+            DisposeGpu();
+            IsGpu = false;
+            return false;
+        }
+    }
+
+    private void CreateGpuBackBuffer(int width, int height)
+    {
+        // Resize in place when possible: replacing a swapchain that is already bound to a live
+        // DirectComposition visual can leave the compositor on a slow path. ResizeBuffers keeps
+        // the same swapchain/visual; fall back to a full recreate only if the in-place resize fails.
+        if (_swapChain != null && _d2dContext != null)
+        {
+            try
+            {
+                _d2dContext.Target = null!;
+                _targetBitmap?.Dispose(); _targetBitmap = null;
+                _d3dContext?.Flush();
+                var rr = _swapChain.ResizeBuffers(GpuBufferCount, (uint)width, (uint)height,
+                    Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DXGI.SwapChainFlags.None);
+                if (rr.Success)
+                {
+                    BindGpuTarget(width, height);
+                    return;
+                }
+            }
+            catch { /* fall through to recreate */ }
+        }
+
+        // Drop the old swapchain/context before creating the replacement.
+        _d2dContext?.Dispose(); _d2dContext = null;
+        _targetBitmap?.Dispose(); _targetBitmap = null;
+        _swapChain?.Dispose(); _swapChain = null;
+
+        var desc = new Vortice.DXGI.SwapChainDescription1
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            Format = Vortice.DXGI.Format.B8G8R8A8_UNorm,
+            Stereo = false,
+            SampleDescription = new Vortice.DXGI.SampleDescription(1, 0),
+            BufferUsage = Vortice.DXGI.Usage.RenderTargetOutput,
+            BufferCount = GpuBufferCount,
+            Scaling = Vortice.DXGI.Scaling.Stretch,
+            SwapEffect = Vortice.DXGI.SwapEffect.FlipSequential,
+            AlphaMode = Vortice.DXGI.AlphaMode.Premultiplied,
+            Flags = Vortice.DXGI.SwapChainFlags.None,
+        };
+        _swapChain = _dxgiFactory!.CreateSwapChainForComposition(_d3dDevice!, desc, null);
+        BindGpuTarget(width, height);
+        if (_dcompVisual != null)
+        {
+            _dcompVisual.SetContent(_swapChain);
+            _dcompDevice?.Commit();
+        }
+    }
+
+    private const uint GpuBufferCount = 3;
+
+    private void BindGpuTarget(int width, int height)
+    {
+        using var surface = _swapChain!.GetBuffer<Vortice.DXGI.IDXGISurface>(0);
+        _d2dContext ??= _d2dDevice!.CreateDeviceContext(DeviceContextOptions.None);
+        _d2dContext.SetDpi(96f, 96f);
+        // Target bitmaps created from an existing DXGI surface must be Target | CannotDraw;
+        // Target alone is rejected by Direct2D with E_INVALIDARG.
+        var props = new BitmapProperties1(
+            new PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
+            96f, 96f, BitmapOptions.Target | BitmapOptions.CannotDraw);
+        _targetBitmap = _d2dContext.CreateBitmapFromDxgiSurface(surface, props);
+        _d2dContext.Target = _targetBitmap;
+
+        Width = width;
+        Height = height;
+        TargetGeneration++;
+    }
+
+    private void DisposeGpu()
+    {
+        _d2dContext?.Dispose(); _d2dContext = null;
+        _targetBitmap?.Dispose(); _targetBitmap = null;
+        _dcompVisual?.Dispose(); _dcompVisual = null;
+        _dcompTarget?.Dispose(); _dcompTarget = null;
+        _dcompDevice?.Dispose(); _dcompDevice = null;
+        _swapChain?.Dispose(); _swapChain = null;
+        _d2dDevice?.Dispose(); _d2dDevice = null;
+        _dxgiFactory?.Dispose(); _dxgiFactory = null;
+        _dxgiDevice?.Dispose(); _dxgiDevice = null;
+        _d3dContext?.Dispose(); _d3dContext = null;
+        _d3dDevice?.Dispose(); _d3dDevice = null;
     }
 
     private void InitializeDirect2D()
     {
-        _d2dFactory    = D2D1.D2D1CreateFactory<ID2D1Factory>(Vortice.Direct2D1.FactoryType.SingleThreaded);
-        _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>(Vortice.DirectWrite.FactoryType.Shared);
+        _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory>(Vortice.Direct2D1.FactoryType.SingleThreaded);
 
         // ID2D1DCRenderTarget renders into whatever DC we BindDC to each frame.
         var rtProps = new RenderTargetProperties(
             RenderTargetType.Default,
             new PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
-            96, 96, RenderTargetUsage.None, FeatureLevel.Default);
+            96, 96, RenderTargetUsage.None, Vortice.Direct2D1.FeatureLevel.Default);
         _renderTarget = _d2dFactory.CreateDCRenderTarget(rtProps);
 
-        AllocateBackingBitmap(800, 600);
+        AllocateBackingBitmap(_initialWidth, _initialHeight);
     }
 
     /// <summary>
-    /// (Re)allocate the DIB section + memory DC at the given size and BindDC the render
-    /// target. Called on first init and whenever the game window resizes.
+    /// (Re)allocate the GPU swapchain or fallback DIB section at the given size. Called on first
+    /// init and whenever the game window resizes.
     /// </summary>
     private void AllocateBackingBitmap(int width, int height)
     {
+        if (IsGpu)
+        {
+            CreateGpuBackBuffer(width, height);
+            return;
+        }
+
         FreeBackingBitmap();
 
         var screenDC = OverlayNative.GetDC(0);
@@ -242,12 +432,31 @@ public sealed class OverlayWindow : IDisposable
     }
 
     /// <summary>
-    /// Push the latest D2D render to the screen via UpdateLayeredWindow with per-pixel alpha.
-    /// Must be called after the renderer's <c>EndDraw</c> each frame, while the DIB is in
-    /// a consistent state.
+    /// Push the latest D2D render to the screen. GPU path: Present the composition swapchain and
+    /// commit the DirectComposition visual (no full-window GDI copy). Fallback path:
+    /// UpdateLayeredWindow with per-pixel alpha on the DIB.
     /// </summary>
     public void Present()
     {
+        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (IsGpu)
+        {
+            if (_hwnd == 0 || _swapChain == null || _d2dContext == null) return;
+            try
+            {
+                // Present updates the composition visual's swapchain content directly.
+                // Calling IDCompositionDevice.Commit() here stalls for tens of ms per frame on
+                // large swapchains; Commit is only needed after changing visual properties
+                // (initial SetContent / resize), not for every Present.
+                _swapChain.Present(0, Vortice.DXGI.PresentFlags.None);
+            }
+            finally
+            {
+                LastPresentMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            }
+            return;
+        }
+
         if (_hwnd == 0 || _memDC == 0) return;
 
         OverlayNative.GdiFlush();
@@ -272,10 +481,11 @@ public sealed class OverlayWindow : IDisposable
         finally
         {
             OverlayNative.ReleaseDC(0, screenDC);
+            LastPresentMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         }
     }
 
-    /// <summary>Track the PoE window's screen rect; resize backing bitmap if dimensions changed.</summary>
+    /// <summary>Track the PoE window's screen rect; resize backing target/window if changed.</summary>
     public bool TrackGameWindow(nint gameHwnd)
     {
         if (gameHwnd == 0) return false;
@@ -290,7 +500,9 @@ public sealed class OverlayWindow : IDisposable
             if (w != Width || h != Height) AllocateBackingBitmap(w, h);
             OriginX = rect.Left;
             OriginY = rect.Top;
-            // Position is communicated to the OS via UpdateLayeredWindow's pptDst.
+            if (IsGpu)
+                OverlayNative.MoveWindow(_hwnd, rect.Left, rect.Top, w, h, false);
+            // Fallback path communicates position via UpdateLayeredWindow's pptDst.
         }
 
         return true;
@@ -329,6 +541,15 @@ public sealed class OverlayWindow : IDisposable
 
     private nint WndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
+        // Non-layered (DirectComposition) windows are NOT skipped by hit-testing just because of
+        // WS_EX_TRANSPARENT. Without WM_NCHITTEST returning HTTRANSPARENT the full-window overlay
+        // swallows every click on the desktop/game. Keep it click-through unless the cursor is
+        // over the interactive nav widget (RadarApp flips _clickThrough off only there).
+        if (msg == OverlayNative.WM_NCHITTEST)
+            return _clickThrough ? OverlayNative.HTTRANSPARENT : OverlayNative.HTCLIENT;
+        if (msg == OverlayNative.WM_MOUSEACTIVATE)
+            return OverlayNative.MA_NOACTIVATE;
+
         if (msg == WmTrayCallback)
         {
             var ev = (uint)(lParam & 0xFFFF);
@@ -355,6 +576,7 @@ public sealed class OverlayWindow : IDisposable
     public void Dispose()
     {
         RemoveTrayIcon();
+        DisposeGpu();
         _renderTarget?.Dispose();
         _dwriteFactory?.Dispose();
         _d2dFactory?.Dispose();

@@ -58,6 +58,11 @@ public sealed class RadarSettings
     //    so fast screen-anchored elements (loot-value chips) track smoothly. Set a fixed number to cap it.
     //    The heavier entity/terrain walk stays fixed at ~30 Hz regardless. ──
     public int FpsCap { get; set; } = 0;
+    // GPU composition renderer (D3D11 + DXGI swapchain + DirectComposition + Direct2D device context).
+    // Hardware D2D drawing takes ~0.1 ms/frame vs ~30 ms for the software DC renderer; opt out by
+    // setting this false if a driver/RDP setup rejects D3D11 (automatic fallback still applies).
+    public bool UseGpuOverlay { get; set; } = true;
+    public bool GpuOverlayDefaultV2 { get; set; } = false;
 
     // ── Navigation-menu widget: which screen corner it is pinned to.
     //    One of "TopLeft", "TopRight", "BottomLeft", "BottomRight". ──
@@ -260,13 +265,19 @@ public sealed class RadarSettings
         {
             if (!File.Exists(FilePath))
             {
-                var fresh = new RadarSettings();
+                var fresh = new RadarSettings { GpuOverlayDefaultV2 = true };
                 fresh.Save();
                 return fresh;
             }
 
             var json = File.ReadAllText(FilePath);
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
+            if (!loaded.GpuOverlayDefaultV2)
+            {
+                loaded.UseGpuOverlay = true;
+                loaded.GpuOverlayDefaultV2 = true;
+                loaded.Save();
+            }
             loaded.Expedition ??= new ExpeditionSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();

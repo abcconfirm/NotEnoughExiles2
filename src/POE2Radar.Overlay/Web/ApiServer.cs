@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using POE2Radar.Core.Game;
+using POE2Radar.Overlay;
 using POE2Radar.Overlay.Config;
 
 namespace POE2Radar.Overlay.Web;
@@ -117,7 +118,7 @@ public sealed class ApiServer : IDisposable
     {
         _listener.Start();
         _running = true;
-        var t = new Thread(Loop) { IsBackground = true, Name = "POE2Radar.Api" };
+        var t = new Thread(Loop) { IsBackground = true, Name = $"{RuntimeIdentity.Name}.Api" };
         t.Start();
     }
 
@@ -142,7 +143,7 @@ public sealed class ApiServer : IDisposable
         switch (path)
         {
             case "/":
-                WriteHtml(ctx, DashboardHtml.Page);
+                WriteHtml(ctx, DashboardHtml.Page.Replace("__APPNAME__", RuntimeIdentity.Name));
                 break;
 
             case "/health":
@@ -167,7 +168,9 @@ public sealed class ApiServer : IDisposable
                     poiCount = s.Entities.Count(e => e.Poi),
                     landmarkCount = s.Landmarks.Count,
                     counts,
-                    worldMs = s.WorldMs, renderMs = s.RenderMs, fps = s.Fps,
+                    worldMs = s.WorldMs, renderMs = s.RenderMs, presentMs = s.PresentMs, fps = s.Fps,
+                    gpu = s.GpuOverlay,
+                    readCount = s.ReadCount, readBytes = s.ReadBytes, failedReads = s.FailedReads,
                     // Runeshape monoliths in the area (slot count + anchor + priced reward set) for the
                     // dashboard's Monolith Rewards card. Rewards are pre-sorted by value, server-side.
                     monoliths = (s.Monoliths ?? Array.Empty<MonolithMarker>()).Select(m => new
@@ -633,7 +636,7 @@ public sealed class ApiServer : IDisposable
                 case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
                 case "showPlayerBlip" when TryBool(p.Value, out var b): _settings.ShowPlayerBlip = b; applied.Add(p.Name); break;
-                case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 15, 360); applied.Add(p.Name); break;
+                case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 0, 360); applied.Add(p.Name); break;
                 case "hpBarNormal" when TryBool(p.Value, out var b): _settings.HpBarNormal = b; applied.Add(p.Name); break;
                 case "hpBarMagic" when TryBool(p.Value, out var b): _settings.HpBarMagic = b; applied.Add(p.Name); break;
                 case "hpBarRare" when TryBool(p.Value, out var b): _settings.HpBarRare = b; applied.Add(p.Name); break;
@@ -1291,7 +1294,13 @@ public sealed record RadarState(
     IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
     IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
     int ExchangeHaveQty = 0,
-    string ExchangeFillNote = "")
+    string ExchangeFillNote = "",
+    // Socket reads and UpdateLayeredWindow timing: totals across reader stacks, plus last present ms.
+    long ReadCount = 0,
+    long ReadBytes = 0,
+    long FailedReads = 0,
+    float PresentMs = 0,
+    bool GpuOverlay = false)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

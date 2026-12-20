@@ -15,6 +15,7 @@ internal static partial class OverlayNative
     public const uint WS_EX_LAYERED    = 0x00080000;
     public const uint WS_EX_NOACTIVATE = 0x08000000;
     public const uint WS_EX_TOOLWINDOW = 0x00000080; // hides from taskbar
+    public const uint WS_EX_NOREDIRECTIONBITMAP = 0x00200000; // DirectComposition swapchain window
 
     // SetLayeredWindowAttributes flags
     public const uint LWA_COLORKEY = 0x00000001;
@@ -46,6 +47,11 @@ internal static partial class OverlayNative
     public const uint WM_PAINT   = 0x000F;
     public const uint WM_SIZE    = 0x0005;
     public const uint WM_LBUTTONDOWN = 0x0201;
+    public const uint WM_MOUSEACTIVATE = 0x0021;
+    public const uint WM_NCHITTEST = 0x0084;
+    public const int HTCLIENT = 1;
+    public const int HTTRANSPARENT = -1;
+    public const int MA_NOACTIVATE = 3;
 
     // Class styles
     public const uint CS_HREDRAW = 0x0002;

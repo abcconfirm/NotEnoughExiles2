@@ -16,7 +16,7 @@ internal static class DashboardHtml
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>POE2Radar — Console</title>
+<title>__APPNAME__ — Console</title>
 <!-- Self-contained: no external fonts/CDNs. Falls back to local system serif/mono fonts. -->
 <style>
   :root{
@@ -357,7 +357,7 @@ internal static class DashboardHtml
 <div class="shell">
   <header>
     <div class="mark">
-      <h1>POE2RADAR</h1>
+      <h1>__APPNAME__</h1>
     </div>
     <div class="hgap"></div>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
@@ -593,9 +593,9 @@ internal static class DashboardHtml
               </select></div>
             <div class="row"><div class="rl">Explosives override<small>0 = auto-read from HUD</small></div>
               <input class="numin" type="number" step="1" min="0" max="40" data-expn="explosivesOverride"></div>
-            <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (30 + area %)</small></div>
+            <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (map 28 / logbook 34 + area %)</small></div>
               <input class="numin" type="number" step="1" min="0" max="200" data-expn="radiusOverrideGrid"></div>
-            <div class="row"><div class="rl">Range override (grid)<small>0 = auto (87 + area %)</small></div>
+            <div class="row"><div class="rl">Range override (grid)<small>0 = auto (map 90 / logbook 108 + area %)</small></div>
               <input class="numin" type="number" step="1" min="0" max="300" data-expn="rangeOverrideGrid"></div>
             <div class="row"><div class="rl">Search time (seconds)</div>
               <input class="numin" type="number" step="0.5" min="0.5" max="30" data-expn="maxSearchSeconds"></div>
@@ -664,8 +664,8 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="allowPartialRoutes"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Curated landmark names<small>community labels (boss / reward / exits)</small></div>
               <label class="sw"><input type="checkbox" data-set="useCuratedLandmarks"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Overlay FPS cap<small>lower = less load on the game; 60 is smooth for a radar (15&ndash;360)</small></div>
-              <input class="numin" type="number" step="1" min="15" max="360" data-set="fpsCap"></div>
+            <div class="row"><div class="rl">Overlay FPS cap<small>lower = less load on the game; 60 is smooth for a radar (0 = auto, capped 60; 15&ndash;360 explicit)</small></div>
+              <input class="numin" type="number" step="1" min="0" max="360" data-set="fpsCap"></div>
           </div>
           <div class="card">
             <h3>Campaign Auto-Radar</h3>

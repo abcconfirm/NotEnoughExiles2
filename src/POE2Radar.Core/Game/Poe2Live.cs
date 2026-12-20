@@ -114,15 +114,19 @@ public sealed partial class Poe2Live
         var gameState = Ptr(_gameStateSlot);
         if (gameState == 0) return false;
 
+        // Reuse the candidate buffer: TryResolve runs every render/world tick, so allocating a
+        // List here produced garbage on every frame for every reader stack.
+        var candidates = _stateCandidates;
+        var count = 0;
         // InGameState = first element of the CurrentStatePtr StdVector; fall back to States[].
-        var candidates = new List<nint>(Poe2.GameState.StateSlotCount + 1);
         var vecFirst = Ptr(gameState + Poe2.GameState.CurrentStatePtr);
-        if (vecFirst != 0) candidates.Add(Ptr(vecFirst));
+        if (vecFirst != 0) candidates[count++] = Ptr(vecFirst);
         for (var i = 0; i < Poe2.GameState.StateSlotCount; i++)
-            candidates.Add(Ptr(gameState + Poe2.GameState.States + (nint)(i * Poe2.GameState.StateSlotStride)));
+            candidates[count++] = Ptr(gameState + Poe2.GameState.States + (nint)(i * Poe2.GameState.StateSlotStride));
 
-        foreach (var igs in candidates)
+        for (var i = 0; i < count; i++)
         {
+            var igs = candidates[i];
             if (igs == 0) continue;
             var ai = Ptr(igs + Poe2.InGameState.AreaInstanceData);
             if (ai == 0) continue;
@@ -133,6 +137,10 @@ public sealed partial class Poe2Live
         }
         return false;
     }
+
+    private readonly nint[] _stateCandidates = new nint[Poe2.GameState.StateSlotCount + 1];
+    private nint _areaHashFor = -1;
+    private uint _areaHashCache;
 
     private nint ResolveLocalPlayer(nint area)
     {
@@ -156,9 +164,11 @@ public sealed partial class Poe2Live
     /// </summary>
     public uint AreaHash(nint areaInstance)
     {
-        return _reader.TryReadStruct<ulong>(areaInstance + Poe2.AreaInstance.InstanceSequence, out var sequence)
-            ? unchecked((uint)sequence + 1)
-            : 0;
+        if (areaInstance == _areaHashFor) return _areaHashCache;
+        var hash = _reader.TryReadStruct<ulong>(areaInstance + Poe2.AreaInstance.InstanceSequence, out var sequence)
+            ? unchecked((uint)sequence + 1) : 0;
+        if (hash != 0) { _areaHashFor = areaInstance; _areaHashCache = hash; }
+        return hash;
     }
 
     /// <summary>Monster/area level (validated live: 27, 32).</summary>
@@ -235,6 +245,17 @@ public sealed partial class Poe2Live
     /// so the render thread can anchor the guidance line at the player's live feet without the local player
     /// needing to be in the (world-rate) entity list.</summary>
     public Vector3? PlayerWorld(nint localPlayer) => EntityWorld(localPlayer);
+
+    /// <summary>Read the player's Render position once and derive both world + grid coordinates
+    /// (the render thread previously read the same component twice per frame).</summary>
+    public bool TryPlayerPose(nint localPlayer, out Vector3 world, out System.Numerics.Vector2 grid)
+    {
+        world = default; grid = default;
+        if (EntityWorld(localPlayer) is not { } w) return false;
+        world = w;
+        grid = new System.Numerics.Vector2(w.X / Poe2.WorldToGridRatio, w.Y / Poe2.WorldToGridRatio);
+        return true;
+    }
 
     public readonly record struct Vitals(int HpCur, int HpUnreserved, int ManaCur, int ManaUnreserved,
         int EsCur, int EsUnreserved)
@@ -1059,6 +1080,9 @@ public sealed partial class Poe2Live
 
     private byte[] _mapPinBytes = [];
     private const uint SupplyChestMapIcon = 0x4AB; // Conquerors supplies marker, observed in Steam 1.0.
+    private nint _supplyPinsArea;
+    private long _nextSupplyPinsRead;
+    private readonly List<EntityDot> _supplyPins = new();
 
     /// <summary>Add revealed native supply pins to the entity view used by the overlay and navigation.
     /// Keep the live chest (including its opened state) when it is present at the pin's coordinates.</summary>
@@ -1071,50 +1095,73 @@ public sealed partial class Poe2Live
                 entities[i] = chest with { Id = SupplyChestId(chest.Grid) };
         }
 
-        EnsureMapElements(inGameState, areaInstance);
-        foreach (var element in _mapEls)
+        var now = Environment.TickCount64;
+        if (areaInstance != _supplyPinsArea)
         {
-            var address = element + Poe2.MapUiElement.Pins;
-            if (!_reader.TryReadStruct<StdVector>(address, out var vector) || vector.First == 0 ||
-                vector.Last <= vector.First || vector.End < vector.Last)
-                continue;
-
-            var size = (long)(vector.Last - vector.First);
-            const int stride = 28;
-            if (size > 65536 || size % stride != 0) continue;
-            if (_mapPinBytes.Length < size) _mapPinBytes = new byte[(int)size];
-            var bytes = _mapPinBytes.AsSpan(0, (int)size);
-            if (_reader.TryReadBytes(vector.First, bytes) != bytes.Length ||
-                !_reader.TryReadStruct<StdVector>(address, out var after) ||
-                after.First != vector.First || after.Last != vector.Last)
-                continue;
-
-            var pins = MemoryMarshal.Cast<byte, MapPin>(bytes);
-            // A nearby native player marker corroborates that this vector belongs to the current map.
-            var currentMap = false;
-            foreach (var pin in pins)
+            _supplyPinsArea = areaInstance;
+            _supplyPins.Clear();
+            _nextSupplyPinsRead = 0;
+        }
+        // The pins vector can be tens of KB; reading it every world tick was a huge RPM burst.
+        // Refresh it at ~1 Hz and reuse the cached pins in between.
+        if (now >= _nextSupplyPinsRead)
+        {
+            _nextSupplyPinsRead = now + 1000;
+            EnsureMapElements(inGameState, areaInstance);
+            var fresh = new List<EntityDot>();
+            var seen = new HashSet<uint>();
+            foreach (var element in _mapEls)
             {
-                if (pin.Icon != 0 || pin.Flags != 0x100 || NumVec2.DistanceSquared(pin.Grid, player) > 128 * 128 ||
-                    !ValidPinGrid(pin.Grid)) continue;
-                currentMap = true;
-                break;
-            }
-            if (!currentMap) continue;
-
-            foreach (var pin in pins)
-            {
-                if (pin.Icon != SupplyChestMapIcon || (pin.Flags & 1) == 0 || !ValidPinGrid(pin.Grid) ||
-                    !float.IsFinite(pin.World.Z)) continue;
-                var id = SupplyChestId(pin.Grid);
-                var existing = entities.FindIndex(e => e.Id == id);
-                if (existing >= 0)
-                {
-                    entities[existing] = entities[existing] with { Poi = true };
+                var address = element + Poe2.MapUiElement.Pins;
+                if (!_reader.TryReadStruct<StdVector>(address, out var vector) || vector.First == 0 ||
+                    vector.Last <= vector.First || vector.End < vector.Last)
                     continue;
+
+                var size = (long)(vector.Last - vector.First);
+                const int stride = 28;
+                if (size > 65536 || size % stride != 0) continue;
+                if (_mapPinBytes.Length < size) _mapPinBytes = new byte[(int)size];
+                var bytes = _mapPinBytes.AsSpan(0, (int)size);
+                if (_reader.TryReadBytes(vector.First, bytes) != bytes.Length ||
+                    !_reader.TryReadStruct<StdVector>(address, out var after) ||
+                    after.First != vector.First || after.Last != vector.Last)
+                    continue;
+
+                var pins = MemoryMarshal.Cast<byte, MapPin>(bytes);
+                // A nearby native player marker corroborates that this vector belongs to the current map.
+                var currentMap = false;
+                foreach (var pin in pins)
+                {
+                    if (pin.Icon != 0 || pin.Flags != 0x100 || NumVec2.DistanceSquared(pin.Grid, player) > 128 * 128 ||
+                        !ValidPinGrid(pin.Grid)) continue;
+                    currentMap = true;
+                    break;
                 }
-                entities.Add(new EntityDot(id, 0, pin.Grid, pin.World, EntityCategory.Chest, SupplyChestMetadata,
-                    0, 0, true, 0, Rarity.NonMonster, false));
+                if (!currentMap) continue;
+
+                foreach (var pin in pins)
+                {
+                    if (pin.Icon != SupplyChestMapIcon || (pin.Flags & 1) == 0 || !ValidPinGrid(pin.Grid) ||
+                        !float.IsFinite(pin.World.Z)) continue;
+                    var id = SupplyChestId(pin.Grid);
+                    if (!seen.Add(id)) continue;
+                    fresh.Add(new EntityDot(id, 0, pin.Grid, pin.World, EntityCategory.Chest, SupplyChestMetadata,
+                        0, 0, true, 0, Rarity.NonMonster, false));
+                }
             }
+            _supplyPins.Clear();
+            _supplyPins.AddRange(fresh);
+        }
+
+        foreach (var pin in _supplyPins)
+        {
+            var existing = entities.FindIndex(e => e.Id == pin.Id);
+            if (existing >= 0)
+            {
+                entities[existing] = entities[existing] with { Poi = true };
+                continue;
+            }
+            entities.Add(pin);
         }
     }
 
@@ -1233,11 +1280,16 @@ public sealed partial class Poe2Live
     private bool TryReadMapElement(nint el, out bool visible, out float shiftX, out float shiftY, out float zoom)
     {
         visible = false; shiftX = shiftY = zoom = 0;
-        if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.DefaultShift + 4, out var dsy) || dsy != -20f) return false;
-        _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift, out shiftX);
-        _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift + 4, out shiftY);
-        if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.Zoom, out zoom)
-            || !float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) return false;
+        // Shift, DefaultShift and Zoom are adjacent: one read covers all three (was 4 reads/element/frame).
+        Span<byte> body = stackalloc byte[Poe2.MapUiElement.Zoom + 4 - Poe2.MapUiElement.Shift];
+        if (_reader.TryReadBytes(el + Poe2.MapUiElement.Shift, body) != body.Length) return false;
+        var shift = Poe2.MapUiElement.Shift;
+        var defaultShiftY = Poe2.MapUiElement.DefaultShift + 4 - shift;
+        if (BitConverter.ToSingle(body[defaultShiftY..]) != -20f) return false;
+        shiftX = BitConverter.ToSingle(body);
+        shiftY = BitConverter.ToSingle(body[4..]);
+        zoom = BitConverter.ToSingle(body[(Poe2.MapUiElement.Zoom - shift)..]);
+        if (!float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) return false;
         visible = IsVisible(el);
         return true;
     }
@@ -1376,8 +1428,7 @@ public sealed partial class Poe2Live
             if (el == 0 || !visited.Add(el)) continue;
             var visible = _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) && (flags & visBit) != 0;
             if (!visible && el != uiRoot) continue;             // prune invisible subtree
-            if (ChildSpan(el, out var f, out var nn))
-                for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
+            EnqueueChildren(el, queue);
             var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
             if (signatures.Count < 8 && IsRewardWindowSignature(text)) signatures.Add((el, IsWarRewardSignature(text)));
         }
@@ -1432,6 +1483,8 @@ public sealed partial class Poe2Live
 
     private static bool IsRewardWindowSignature(string text) =>
         text.Contains("Rituals Remaining", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("Ritual Rewards", StringComparison.OrdinalIgnoreCase) ||
+        text.Equals("Favours", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("tribute to the king", StringComparison.OrdinalIgnoreCase) ||
         IsWarRewardSignature(text);
 
@@ -1489,6 +1542,25 @@ public sealed partial class Poe2Live
         return n is > 0 and <= 4000;
     }
 
+    /// <summary>Enqueue a node's children with one bulk read per 64 pointers instead of one RPM
+    /// per child. Used by the UI-tree BFS scans (hover, ritual, loot tags).</summary>
+    private void EnqueueChildren(nint parent, Queue<nint> queue)
+    {
+        if (!ChildSpan(parent, out var first, out var n)) return;
+        if (n > 4000) n = 4000;
+        Span<byte> buf = stackalloc byte[64 * 8];
+        long offset = 0;
+        while (offset < n)
+        {
+            var take = (int)Math.Min(64, n - offset);
+            var bytes = buf[..(take * 8)];
+            if (_reader.TryReadBytes(first + (nint)(offset * 8), bytes) != bytes.Length) return;
+            for (int i = 0; i < take; i++)
+                queue.Enqueue((nint)BitConverter.ToInt64(bytes[(i * 8)..]));
+            offset += take;
+        }
+    }
+
     /// <summary>BFS the world-anchored ground-label layer (the <c>ItemsOnGroundLabelElement</c>, resolved by
     /// <see cref="ResolveGroundLabelContainer"/>) for VISIBLE, text-bearing elements and return each one's
     /// address + the FIRST LINE of its text. <b>Scoped to that container's subtree</b> — NOT the whole UI
@@ -1517,13 +1589,7 @@ public sealed partial class Poe2Live
             var visible = _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) && (flags & visBit) != 0;
             if (!visible && el != container) continue;   // prune the invisible subtree (container always descended)
 
-            var first = Ptr(el + Poe2.UiElement.Children);
-            if (first != 0 && _reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var last))
-            {
-                var n = ((long)last - (long)first) / 8;
-                if (n is > 0 and <= 8192)
-                    for (long k = 0; k < n; k++) queue.Enqueue(Ptr(first + (nint)(k * 8)));
-            }
+            EnqueueChildren(el, queue);
 
             var text = ReadStdWString(el + Poe2.UiElement.Text);
             if (text.Length < 2) continue;
@@ -1578,8 +1644,7 @@ public sealed partial class Poe2Live
             if (el == 0 || !visited.Add(el)) continue;
             var visible = _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) && (flags & visBit) != 0;
             if (!visible && el != uiRoot) continue;   // prune invisible subtree
-            if (ChildSpan(el, out var f, out var nn))
-                for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
+            EnqueueChildren(el, queue);
             if (el == uiRoot) continue;
 
             // Item slot? (+0x4F8 → item entity, validated by a RenderItem component.) Keep the SMALLEST

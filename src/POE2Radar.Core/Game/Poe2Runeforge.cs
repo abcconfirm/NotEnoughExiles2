@@ -26,7 +26,7 @@ public sealed class Poe2Runeforge
     private nint _panel;                 // cached recipes-container (0 = not resolved / panel closed)
     private nint _viewport;              // cached scrollable viewport element (holds the scroll offset)
     private DateTime _nextResolveUtc = DateTime.MinValue;
-    private const int ResolveThrottleMs = 120; // the fingerprint walk is cheap, but no need every frame
+    private const int ResolveThrottleMs = 1000; // fingerprint walk is cheap, but no need every tick
 
     public Poe2Runeforge(MemoryReader reader) => _reader = reader;
 

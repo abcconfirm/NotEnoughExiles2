@@ -714,12 +714,16 @@ public static class Poe2
     }
 
     /// <summary>Classic Expedition (Detonator / Remnants / Markers / Logbooks) HUD and base geometry.
-    /// ✓ validated live 2026-12-18 in Frigid Bluffs Logbook (19 explosives).</summary>
+    /// ✓ validated live 2026-12-18 in Frigid Bluffs Logbook (19 explosives).
+    /// Base range/radius are measured in PoE2 1.0: logbook areas are larger than map encounters
+    /// (the inherited PoE1 values 87 / 30 were short for logbooks and wrong for map radius).</summary>
     public static class Expedition
     {
         public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
         public const int HudUiChildIndex     = 103;  // ✓ UiRoot[102..103] — HUD container (shifts ±1 with active league UI; scanned dynamically)
-        public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
-        public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
+        public const float MapBaseRadiusGrid      = 28f;  // base explosive blast radius in grid cells (map encounter)
+        public const float LogbookBaseRadiusGrid  = 34f;  // base explosive blast radius in grid cells (Grand Expedition Logbook)
+        public const float MapBaseRangeGrid       = 90f;  // base explosive placement range in grid cells (map encounter)
+        public const float LogbookBaseRangeGrid   = 108f; // base explosive placement range in grid cells (Grand Expedition Logbook)
     }
 }

@@ -20,7 +20,7 @@ namespace POE2Radar.Overlay;
 /// </summary>
 public sealed class RadarApp : IDisposable
 {
-    private const int WorldHz = 30;
+    private const int WorldHz = 15;
 
     private readonly ProcessHandle _process;
     // Three INDEPENDENT reader stacks over the one shared ProcessHandle (ReadProcessMemory is itself
@@ -127,6 +127,8 @@ public sealed class RadarApp : IDisposable
         public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
+    private DateTime _nextRitualScanUtc = DateTime.MinValue;     // world-thread scan throttle
+    private DateTime _nextExchangeScanUtc = DateTime.MinValue;   // world-thread exchange panel scan throttle
 
     // ── Loot-tag value chips: the WORLD thread scans the visible UI tree for tag text, matches each to a
     //    priced item by name, and publishes a spec per match (the tag's UiElement address + value). The
@@ -139,7 +141,7 @@ public sealed class RadarApp : IDisposable
     }
     private volatile LootTagRender _lootTags = LootTagRender.Empty;
     private DateTime _nextLootScanUtc = DateTime.MinValue;        // world-thread scan throttle
-    private const int LootScanThrottleMs = 200;                  // re-scan the UI tree ~5×/s (cheap, pruned)
+    private const int LootScanThrottleMs = 2000;                 // re-scan the UI tree ~0.5×/s (cheap, pruned)
     private readonly List<LootTagLabel> _lootTagFrame = new();   // render-thread scratch (rebuilt per frame)
 
     // ── Hover price: the item under the cursor in an item UI (inventory/stash/vendor). Scanned at world
@@ -151,7 +153,8 @@ public sealed class RadarApp : IDisposable
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
-    private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
+    private const int HoverScanThrottleMs = 500;                 // ~2×/s (pruned visible-tree walk; skipped over world/map)
+    private int _lastHoverX = int.MinValue, _lastHoverY = int.MinValue;
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
 
     // ── Runeshape monoliths (priced offered rewards, read off the in-world device — works area-wide,
@@ -230,9 +233,16 @@ public sealed class RadarApp : IDisposable
     private NumVec2 _worldPlayer;          // the world tick's current player grid (for off-thread replans)
     private volatile float _worldMs, _renderMs;  // last world-pass / render-frame durations (ms) — /state timers
     private volatile float _fps;                  // measured render FPS (effective, over a rolling window) — /state
-    private int _autoHz = 144;                     // detected refresh of the monitor the game is on (FpsCap=0 → auto; 144 = pre-detection fallback)
+    private volatile bool _mapVisible;            // render thread publishes big-map visibility for world-thread hover gate
+    // Auto FPS cap matches the monitor but is bounded at 60: the layered-window blit is full-window and
+    // scales with refresh rate; a user can still set an explicit FpsCap above 60 in settings.
+    private int _autoHz = 60;
     private bool _autoHzLogged;                     // log the first successful detection (proves it read the monitor, not the fallback)
     private DateTime _nextHzCheckUtc = DateTime.MinValue;
+    private long _nextAuxReadTicks;                 // render thread: HP/item/loot-tag/vitals live refresh (~30 Hz)
+    private long _nextWorldIdleTick;                // world thread: slow polling while PoE2 is unfocused (~2 Hz)
+    private long _nextUnfocusedTick;                // render thread: keep /state warm at ~2 Hz while unfocused
+    private const double AuxReadIntervalMs = 33.0;
 
     private uint _areaHash;        // render thread: live area hash (RadarState + zone-load draw gate)
     private nint _gameHwnd;
@@ -330,7 +340,15 @@ public sealed class RadarApp : IDisposable
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
         _expedition = new Poe2Expedition(reader);     // world-thread reader stack (classic Expedition / Logbooks)
         _itemPanels = new ItemPanelScanner(process, gameStateSlot);
-        _window = OverlayWindow.Create();
+        _gameHwnd = OverlayNative.FindWindowForProcess(_process.ProcessId);
+        var initW = 800; var initH = 600;
+        if (_gameHwnd != 0 && OverlayNative.GetWindowRect(_gameHwnd, out var initialRect))
+        {
+            var rw = initialRect.Right - initialRect.Left;
+            var rh = initialRect.Bottom - initialRect.Top;
+            if (rw > 0 && rh > 0) { initW = rw; initH = rh; }
+        }
+        _window = OverlayWindow.Create(_settings.UseGpuOverlay, initW, initH);
         _renderer = new OverlayRenderer(_window);
         // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
         // click lands on our own overlay window (never forwarded to the game). See UpdateClickThrough.
@@ -674,7 +692,7 @@ public sealed class RadarApp : IDisposable
             if (u.UpdateAvailable)
                 Console.WriteLine($"\n*** UPDATE AVAILABLE: {u.Latest} — you have v{u.Current}. Download: {u.Url} ***\n");
             else
-                Console.WriteLine($"POE2Radar v{u.Current}" + (u.Latest != null ? " (up to date)." : " (update check unavailable)."));
+                Console.WriteLine($"{RuntimeIdentity.Name} v{u.Current}" + (u.Latest != null ? " (up to date)." : " (update check unavailable)."));
         });
     }
 
@@ -709,7 +727,7 @@ public sealed class RadarApp : IDisposable
         _gameHwnd = OverlayNative.FindWindowForProcess(_process.ProcessId);
         // The heavy world-rate walk runs on its OWN thread (Phase 3); the render loop below only does
         // fast per-frame reads + draw, so a slow world pass (big pack, zone load) never hitches frames.
-        _worldThread = new Thread(WorldLoop) { IsBackground = true, Name = "POE2Radar.World" };
+        _worldThread = new Thread(WorldLoop) { IsBackground = true, Name = $"{RuntimeIdentity.Name}.World" };
         _worldThread.Start();
         timeBeginPeriod(1);   // 1 ms timer resolution → the frame pacer below can actually hit FpsCap
         try
@@ -747,7 +765,7 @@ public sealed class RadarApp : IDisposable
                         var det = DetectGameMonitorHz(_gameHwnd);
                         if (det > 0)
                         {
-                            var clamped = Math.Clamp(det, 30, 360);
+                            var clamped = Math.Clamp(det, 30, 60);
                             if (clamped != _autoHz || !_autoHzLogged)
                             {
                                 _autoHz = clamped; _autoHzLogged = true;
@@ -759,10 +777,9 @@ public sealed class RadarApp : IDisposable
                 }
                 var budgetMs = 1000.0 / hz;
                 var remaining = budgetMs - frameSw.Elapsed.TotalMilliseconds;
-                // Coarse-sleep most of the remainder (1 ms accurate now), then spin the last ~1.5 ms for a
-                // tight, low-jitter frame interval — what high-refresh tracking needs.
-                if (remaining > 2.0) Thread.Sleep((int)(remaining - 1.5));
-                while (frameSw.Elapsed.TotalMilliseconds < budgetMs) Thread.SpinWait(64);
+                // Sleep the remainder (1 ms timer resolution set above). No SpinWait / Sleep(0)
+                // busy tail: that kept a core hot at 20-30% even while the overlay was idle.
+                if (remaining >= 1.0) Thread.Sleep((int)Math.Floor(remaining));
             }
         }
         finally { timeEndPeriod(1); }
@@ -781,6 +798,14 @@ public sealed class RadarApp : IDisposable
             sw.Restart();
             try
             {
+                var focused = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
+                var idle = !focused && !_settings.AlwaysShowOverlay;
+                if (idle && Environment.TickCount64 < _nextWorldIdleTick)
+                {
+                    Thread.Sleep(Math.Clamp(budgetMs, 1, 50));
+                    continue;
+                }
+                if (idle) _nextWorldIdleTick = Environment.TickCount64 + 500;
                 if (_live.TryResolve(out var inGameState, out var areaInstance, out var localPlayer))
                     WorldTick(inGameState, areaInstance, localPlayer);
                 else
@@ -854,6 +879,9 @@ public sealed class RadarApp : IDisposable
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
             return;
         }
+        var scanNow = DateTime.UtcNow;
+        if (scanNow < _nextExchangeScanUtc) return;
+        _nextExchangeScanUtc = scanNow.AddMilliseconds(1000);
         var book = _exchange.Read(inGameState);
         if (!book.Open)
         {
@@ -891,6 +919,9 @@ public sealed class RadarApp : IDisposable
             if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
             return;
         }
+        var now = DateTime.UtcNow;
+        if (now < _nextRitualScanUtc) return;
+        _nextRitualScanUtc = now.AddMilliseconds(3000);
         var rewards = _live.ReadRitualRewards(inGameState, _window.Width, _window.Height);
         if (rewards.Count == 0)
         {
@@ -997,10 +1028,18 @@ public sealed class RadarApp : IDisposable
         }
         var now = DateTime.UtcNow;
         if (now < _nextHoverScanUtc) return;
-        _nextHoverScanUtc = now.AddMilliseconds(HoverScanThrottleMs);
+        // Adaptive: fast while an item chip is showing (to notice cursor moves), slow otherwise.
+        _nextHoverScanUtc = now.AddMilliseconds(_hoverPrice != null ? 300 : 1500);
+        if (_mapVisible) { _hoverPrice = null; return; }
 
         // Cursor in overlay-client pixels (same space as TryUiElementRect); only while PoE2 is foreground.
         if (GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; return; }
+        // Cheap world-hover gate: when the cursor is over a world entity (monster/ground item/etc.)
+        // it cannot be inside an item panel, so skip the expensive visible-UI-tree walk entirely.
+        if (_live.MouseOverEntity(inGameState) != 0) { _hoverPrice = null; return; }
+        // Stationary cursor over the same non-item spot: back off the UI-tree scan heavily.
+        if (_hoverPrice == null && pt.X == _lastHoverX && pt.Y == _lastHoverY) { _nextHoverScanUtc = now.AddMilliseconds(3000); return; }
+        _lastHoverX = pt.X; _lastHoverY = pt.Y;
         var (cx, cy) = ScreenToClientPoint(pt);
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
         if (hov is not { } h) { _hoverPrice = null; return; }
@@ -1080,6 +1119,8 @@ public sealed class RadarApp : IDisposable
     /// station chain, compute the rewards it will offer (<see cref="RuneMonolithCatalog"/>, level-gated),
     /// price each via the PriceBook, and publish a value-coloured <see cref="MonolithRender"/> bundle. Works
     /// area-wide and BEFORE the panel is opened (the station persists out of the network bubble).</summary>
+    private long _nextMonolithRead;                 // world thread: monolith re-read throttle (~1 Hz)
+
     private void UpdateMonoliths(nint areaInstance, int areaLevel, uint areaHash)
     {
         var cfg = _settings.Monoliths;
@@ -1088,6 +1129,9 @@ public sealed class RadarApp : IDisposable
             if (_monoRender.Markers.Count > 0) _monoRender = MonolithRender.Empty;
             return;
         }
+        var now = Environment.TickCount64;
+        if (_monoRender.AreaHash == areaHash && now < _nextMonolithRead) return;
+        _nextMonolithRead = now + 2000;
 
         var markers = new List<MonolithMarker>();
         foreach (var e in _entities)
@@ -1144,6 +1188,21 @@ public sealed class RadarApp : IDisposable
         var t0 = System.Diagnostics.Stopwatch.GetTimestamp();   // no per-frame Stopwatch allocation
         HandleHotkeys();
 
+        var realActive = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
+        // While PoE2 is unfocused the overlay is invisible. After pushing one clearing frame on
+        // focus loss, only sample the game at ~2 Hz so /state stays warm without paying 60 Hz reads.
+        // "Always show overlay" keeps the old behavior for dashboard calibration.
+        if (!realActive && !_settings.AlwaysShowOverlay && !_overlayHadContent)
+        {
+            var nowMs = Environment.TickCount64;
+            if (nowMs < _nextUnfocusedTick)
+            {
+                _renderMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                return;
+            }
+            _nextUnfocusedTick = nowMs + 500;
+        }
+
         var inGame = _liveRender.TryResolve(out var inGameState, out var areaInstance, out var localPlayer);
         var player = NumVec2.Zero;
         POE2Radar.Core.Game.Vector3? playerWorld = null;   // live player feet (incl. Z) for the world-ground route anchor
@@ -1169,43 +1228,55 @@ public sealed class RadarApp : IDisposable
             _inGameStateForApi = inGameState;   // for /api/atlas + F10 route pick
             _areaHash = _liveRender.AreaHash(areaInstance);
 
-            player = _liveRender.PlayerGrid(localPlayer) ?? NumVec2.Zero;
-            playerWorld = _liveRender.PlayerWorld(localPlayer);   // same Render read PlayerGrid uses; live each frame
+            if (_liveRender.TryPlayerPose(localPlayer, out var playerWorldPos, out var playerGrid))
+            {
+                player = playerGrid;
+                playerWorld = playerWorldPos;
+            }
             map = _liveRender.ReadMap(inGameState, areaInstance);
+            _mapVisible = map.IsVisible;
             // Player name reads a StdWString (allocates a string) — read it only when the local-player
             // pointer changes (i.e. once per session), not every render frame.
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
             _cameraMatrix = _liveRender.CameraMatrix(inGameState);
-            TickAutoFlask(localPlayer);
 
-            // Refresh each HP-bar mob's live position + HP from the world tick's spec (which captured the
-            // mob's Render/Life component addresses) using the RENDER reader — so bars track moving mobs
-            // smoothly with no shared cache. Cheap: two tiny reads per bar, only the ~dozens of bar mobs.
-            _hpFrame.Clear();
-            foreach (var spec in snap.HpSpecs)
+            // HP bars, priced item labels, loot-tag chips, vitals/auto-flask are auxiliary render data:
+            // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
+            var auxDue = System.Diagnostics.Stopwatch.GetTimestamp() >= _nextAuxReadTicks;
+            if (auxDue)
             {
-                if (!_liveRender.TryLiveBarAt(spec.Render, spec.Life, out var w, out var cur, out var max) || max <= 0 || cur <= 0) continue;
-                _hpFrame.Add(new HpBarTarget(w, Math.Clamp((float)cur / max, 0f, 1f), spec.Width, spec.Fill, spec.BorderWidth, spec.Border));
-            }
+                _nextAuxReadTicks = System.Diagnostics.Stopwatch.GetTimestamp()
+                    + (long)(System.Diagnostics.Stopwatch.Frequency * AuxReadIntervalMs / 1000.0);
+                TickAutoFlask(localPlayer);
 
-            // Ground-item labels: re-read each priced item's live world position THIS frame (dropped items
-            // bob), so the renderer projects a current position — the same per-frame reposition that keeps
-            // HP bars smooth. life arg 0 → world-pos only.
-            _itemFrame.Clear();
-            foreach (var s in snap.ItemLabels)
-            {
-                if (!_liveRender.TryLiveBarAt(s.Render, 0, out var w, out _, out _)) continue;
-                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.Color));
-            }
+                // Refresh each HP-bar mob's live position + HP from the world tick's spec (which captured the
+                // mob's Render/Life component addresses) using the RENDER reader — so bars track moving mobs
+                // smoothly with no shared cache. Cheap: two tiny reads per bar, only the ~dozens of bar mobs.
+                _hpFrame.Clear();
+                foreach (var spec in snap.HpSpecs)
+                {
+                    if (!_liveRender.TryLiveBarAt(spec.Render, spec.Life, out var w, out var cur, out var max) || max <= 0 || cur <= 0) continue;
+                    _hpFrame.Add(new HpBarTarget(w, Math.Clamp((float)cur / max, 0f, 1f), spec.Width, spec.Fill, spec.BorderWidth, spec.Border));
+                }
 
-            // Loot-tag chips: re-read each matched tag's LIVE screen rect this frame on the render reader.
-            // TryUiElementRect returns false for a tag that's gone invisible (panel/map open) or whose
-            // element is stale after a zone change → it simply drops out. No projection → no jitter.
-            _lootTagFrame.Clear();
-            foreach (var s in lt.Specs)
-            {
-                if (!_liveRender.TryUiElementRect(s.El, _window.Width, _window.Height, out var rx, out var ry, out var rw, out var rh, requireFirstLine: s.TagText)) continue;
-                _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight, s.Color));
+                // Ground-item labels: re-read each priced item's live world position (dropped items bob),
+                // so the renderer projects a current position.
+                _itemFrame.Clear();
+                foreach (var s in snap.ItemLabels)
+                {
+                    if (!_liveRender.TryLiveBarAt(s.Render, 0, out var w, out _, out _)) continue;
+                    _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.Color));
+                }
+
+                // Loot-tag chips: re-read each matched tag's LIVE screen rect on the render reader.
+                // TryUiElementRect returns false for a tag that's gone invisible (panel/map open) or whose
+                // element is stale after a zone change → it simply drops out. No projection → no jitter.
+                _lootTagFrame.Clear();
+                foreach (var s in lt.Specs)
+                {
+                    if (!_liveRender.TryUiElementRect(s.El, _window.Width, _window.Height, out var rx, out var ry, out var rw, out var rh, requireFirstLine: s.TagText)) continue;
+                    _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight, s.Color));
+                }
             }
 
             // Hover price bar: the world scan resolved the tooltip's content box (aligned + placed by the
@@ -1257,7 +1328,7 @@ public sealed class RadarApp : IDisposable
                 }
             }
         }
-        else { if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
+        else { _mapVisible = false; if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
 
         // Zone-load guard: the world snapshot lags the live chain by up to one world pass, so right after a
         // zone change its entities/terrain/route still belong to the PREVIOUS area. Only draw them once the
@@ -1283,9 +1354,13 @@ public sealed class RadarApp : IDisposable
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct, _autoFlask, _flaskNote,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
-            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote);
+            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
+            ReadCount: _reader.ReadCount + _readerRender.ReadCount + _readerApi.ReadCount,
+            ReadBytes: _reader.BytesRead + _readerRender.BytesRead + _readerApi.BytesRead,
+            FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
+            PresentMs: _window.LastPresentMs,
+            GpuOverlay: _window.IsGpu);
 
-        var realActive = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
@@ -1754,7 +1829,7 @@ public sealed class RadarApp : IDisposable
         }
         var now = Environment.TickCount64;
         if (now < _nextExpeditionRead && ReferenceEquals(cfg, _expSettings)) return;
-        _nextExpeditionRead = now + 250;
+        _nextExpeditionRead = now + 1000;
 
         var mr = _monoRender;
         IReadOnlyList<Poe2Expedition.MonolithInput>? monoInputs = mr.AreaHash == areaHash && mr.Markers.Count > 0

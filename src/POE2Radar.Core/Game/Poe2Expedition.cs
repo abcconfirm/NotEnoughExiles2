@@ -56,7 +56,7 @@ public sealed class Poe2Expedition
     {
         public static readonly Snapshot None = new(
             false, false, false, NumVec2.Zero, default, 0, 0, 0, 0,
-            Poe2.Expedition.BaseRadiusGrid, Poe2.Expedition.BaseRangeGrid,
+            Poe2.Expedition.MapBaseRadiusGrid, Poe2.Expedition.MapBaseRangeGrid,
             Array.Empty<Remnant>(), Array.Empty<Target>(), Array.Empty<Vector3>(), false);
     }
 
@@ -76,6 +76,7 @@ public sealed class Poe2Expedition
     private nint _hudCounterEl;
     private nint _hudPanelEl;
     private long _nextHudDiscovery;
+    private long _nextHudDiag;
 
     private readonly Dictionary<uint, Remnant> _remnants = new();
     private readonly Dictionary<uint, Target> _targets = new();
@@ -214,8 +215,10 @@ public sealed class Poe2Expedition
 
         var total = _maxExplosivesSeen;
         var remDisplay = remaining;
-        var autoRadius = Poe2.Expedition.BaseRadiusGrid * (100 + _radiusBonusPct) / 100f;
-        var autoRange  = Poe2.Expedition.BaseRangeGrid  * (100 + _rangeBonusPct)  / 100f;
+        var baseRadius = isLogbook ? Poe2.Expedition.LogbookBaseRadiusGrid : Poe2.Expedition.MapBaseRadiusGrid;
+        var baseRange  = isLogbook ? Poe2.Expedition.LogbookBaseRangeGrid  : Poe2.Expedition.MapBaseRangeGrid;
+        var autoRadius = baseRadius * (100 + _radiusBonusPct) / 100f;
+        var autoRange  = baseRange  * (100 + _rangeBonusPct)  / 100f;
 
         // Merge priced Runeshape Monoliths (Expedition2Encounter inside Grand Expeditions) as high-value targets.
         IReadOnlyList<Target> allTargets;
@@ -301,7 +304,7 @@ public sealed class Poe2Expedition
     {
         // Fast path: cached HUD counter element if still valid and visible.
         if (_hudCounterEl != 0 && Ptr(_hudCounterEl + Poe2.UiElement.Self) == _hudCounterEl &&
-            TryCounterFromDetonatorPanel(_hudPanelEl) == _hudCounterEl)
+            TryCounterFromDetonatorPanel(_hudPanelEl, requireVisible: false) == _hudCounterEl)
         {
             var s = ReadStdWString(_hudCounterEl + Poe2.UiElement.Text).Trim();
             if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cachedCount) && cachedCount is >= 0 and <= 99)
@@ -316,54 +319,71 @@ public sealed class Poe2Expedition
         var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
         if (uiRoot == 0) return -1;
 
-        // Root child indices change as league UI panels mount; check the preferred index first, followed
-        // by all visible root children for the validated detonator panel layout.
-        if (Children(uiRoot, out var rootFirst, out var rootCount) && rootCount > 0 && rootCount <= 256)
+        // Root child indices shift as league UI panels mount. Scan every root child for the
+        // validated detonator panel layout, preferring visible ones, then allowing a hidden
+        // HUD (e.g. while the large map is open) before falling back to a structural search.
+        if (Children(uiRoot, out var rootFirst, out var rootCount) && rootCount > 0 && rootCount <= 1024)
         {
             int preferred = Poe2.Expedition.HudUiChildIndex;
-            // Probe preferred index first, then every visible root child for the exact `.10.17` detonator panel.
-            for (int pass = 0; pass < 2; pass++)
+            for (int visibilityPass = 0; visibilityPass < 2; visibilityPass++)
             {
-                for (long i = 0; i < rootCount; i++)
+                bool wantVisible = visibilityPass == 0;
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    if (pass == 0 && i != preferred) continue;
-                    if (pass == 1 && i == preferred) continue;
-                    var hud = Ptr(rootFirst + (nint)(i * 8));
-                    if (hud == 0 || !HierarchicallyVisible(hud)) continue;
-                    var known = Child(Child(hud, 10), 17);
-                    var counter = TryCounterFromDetonatorPanel(known);
-                    if (counter != 0)
+                    for (long i = 0; i < rootCount; i++)
                     {
-                        var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
-                        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
+                        if (pass == 0 && i != preferred) continue;
+                        if (pass == 1 && i == preferred) continue;
+                        var hud = Ptr(rootFirst + (nint)(i * 8));
+                        if (hud == 0) continue;
+                        var hudVisible = HierarchicallyVisible(hud);
+                        if (hudVisible != wantVisible) continue;
+                        var known = Child(Child(hud, 10), 17);
+                        var counter = TryCounterFromDetonatorPanel(known, requireVisible: wantVisible);
+                        if (counter != 0)
                         {
-                            _hudCounterEl = counter;
-                            _hudPanelEl = known;
-                            return n;
+                            var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
+                            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
+                            {
+                                _hudCounterEl = counter;
+                                _hudPanelEl = known;
+                                return n;
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Bounded structural fallback inside the two observed HUD containers: locate element with "place explosives" text,
-        // then check sibling subtree for the visible integer counter.
+        // Bounded structural fallback across visible root children (and the two historical HUD
+        // containers): locate an element mentioning explosives, then check its panel subtree for
+        // the visible integer counter.
         var q = new Queue<(nint el, int d)>();
+        var queuedRoots = new HashSet<nint>();
         foreach (var index in new[] { Poe2.Expedition.HudUiChildIndex, 102 }.Distinct())
         {
             var hud = Child(uiRoot, index);
-            if (hud != 0 && HierarchicallyVisible(hud)) q.Enqueue((hud, 0));
+            if (hud != 0 && queuedRoots.Add(hud)) q.Enqueue((hud, 0));
+        }
+        if (Children(uiRoot, out var allFirst, out var allCount) && allCount is > 0 and <= 1024)
+        {
+            for (long i = 0; i < allCount; i++)
+            {
+                var child = Ptr(allFirst + (nint)(i * 8));
+                if (child != 0 && queuedRoots.Add(child)) q.Enqueue((child, 0));
+            }
         }
         var seen = new HashSet<nint>();
-        while (q.Count > 0 && seen.Count < 600)
+        while (q.Count > 0 && seen.Count < 1800)
         {
             var (el, d) = q.Dequeue();
             if (el == 0 || d > 7 || !seen.Add(el)) continue;
             var txt = ReadStdWString(el + Poe2.UiElement.Text);
-            if (txt.Contains("place explosives", StringComparison.OrdinalIgnoreCase))
+            if (txt.Contains("explosive", StringComparison.OrdinalIgnoreCase))
             {
                 var panel = Ptr(Ptr(Ptr(el + Poe2.UiElement.Parent) + Poe2.UiElement.Parent) + Poe2.UiElement.Parent);
-                var c = TryCounterFromDetonatorPanel(panel);
+                var c = TryCounterFromDetonatorPanel(panel, requireVisible: true);
+                if (c == 0) c = TryCounterFromDetonatorPanel(panel, requireVisible: false);
                 if (c != 0)
                 {
                     var s = ReadStdWString(c + Poe2.UiElement.Text).Trim();
@@ -378,17 +398,120 @@ public sealed class Poe2Expedition
             if (Children(el, out var f, out var cn) && cn <= 64)
                 for (long i = 0; i < cn; i++) q.Enqueue((Ptr(f + (nint)(i * 8)), d + 1));
         }
+        if (Environment.GetEnvironmentVariable("POE2RADAR_DEBUG_EXPEDITION") == "1" &&
+            Environment.TickCount64 >= _nextHudDiag)
+        {
+            _nextHudDiag = Environment.TickCount64 + 3000;
+            DumpHudDiagnostics(uiRoot);
+        }
         return -1;
     }
 
-    private nint TryCounterFromDetonatorPanel(nint panel)
+    private void DumpHudDiagnostics(nint uiRoot)
+    {
+        if (!Children(uiRoot, out var first, out var count))
+        {
+            Console.Error.WriteLine("[exp-hud] uiRoot has no children");
+            return;
+        }
+        Console.Error.WriteLine($"[exp-hud] uiRoot=0x{uiRoot:X} children={count}");
+        var hits = new List<(nint El, int Depth, string Text)>();
+        var queue = new Queue<(nint el, int depth)>();
+        var seen = new HashSet<nint>();
+        for (long i = 0; i < Math.Min(count, 512); i++)
+        {
+            var child = Ptr(first + (nint)(i * 8));
+            if (child == 0 || !seen.Add(child)) continue;
+            queue.Enqueue((child, 0));
+        }
+        while (queue.Count > 0 && seen.Count < 4000 && hits.Count < 40)
+        {
+            var (el, depth) = queue.Dequeue();
+            if (el == 0) continue;
+            var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
+            if (text.Length > 0 && (text.Contains("explos", StringComparison.OrdinalIgnoreCase) ||
+                text.Contains("placement", StringComparison.OrdinalIgnoreCase) ||
+                text.Contains("remaining", StringComparison.OrdinalIgnoreCase) ||
+                text.Contains("charge", StringComparison.OrdinalIgnoreCase)))
+                hits.Add((el, depth, text));
+            if (depth >= 12 || !Children(el, out var cf, out var cn) || cn > 128) continue;
+            for (long i = 0; i < cn; i++)
+            {
+                var child = Ptr(cf + (nint)(i * 8));
+                if (child != 0 && seen.Add(child)) queue.Enqueue((child, depth + 1));
+            }
+        }
+        foreach (var h in hits) Console.Error.WriteLine($"[exp-hud] d={h.Depth} vis={HierarchicallyVisible(h.El)} el=0x{h.El:X} text=\"{Trunc(h.Text, 90)}\"");
+        if (hits.Count == 0) Console.Error.WriteLine("[exp-hud] no explosive-related text found");
+        var target = hits.FirstOrDefault(h => h.Text.Contains("place explosives", StringComparison.OrdinalIgnoreCase));
+        if (target.El != 0)
+        {
+            var ancestor = target.El;
+            for (var up = 0; up < 6 && ancestor != 0; up++)
+            {
+                var par = Ptr(ancestor + Poe2.UiElement.Parent);
+                var owner = par;
+                long slot = -1;
+                if (owner != 0 && Children(owner, out var of, out var oc))
+                    for (long i = 0; i < oc; i++) if (Ptr(of + (nint)(i * 8)) == ancestor) { slot = i; break; }
+                Console.Error.WriteLine($"[exp-hud] ancestor[{up}] el=0x{ancestor:X} childOfParent={slot} parent=0x{par:X} text=\"{Trunc(ReadStdWString(ancestor + Poe2.UiElement.Text), 70)}\"");
+                ancestor = par;
+            }
+            var panel = Ptr(Ptr(Ptr(target.El + Poe2.UiElement.Parent) + Poe2.UiElement.Parent) + Poe2.UiElement.Parent);
+            Console.Error.WriteLine($"[exp-hud] panel(el^3)=0x{panel:X} self={Ptr(panel + Poe2.UiElement.Self) == panel} vis={HierarchicallyVisible(panel)}");
+            void Dump(nint el, string path, int depth)
+            {
+                if (el == 0 || depth > 6) return;
+                var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
+                if (text.Length > 0 || depth <= 2)
+                    Console.Error.WriteLine($"[exp-hud]   {path} vis={HierarchicallyVisible(el)} text=\"{Trunc(text, 70)}\"");
+                if (!Children(el, out var cf, out var cn) || cn > 64) return;
+                for (long i = 0; i < cn; i++) Dump(Ptr(cf + (nint)(i * 8)), path + "." + i, depth + 1);
+            }
+            Dump(panel, "panel", 0);
+        }
+        // Diagnostic: find short numeric text elements (counter candidate) across the UI.
+        var nQueue = new Queue<(nint el, int depth)>();
+        var nSeen = new HashSet<nint>();
+        if (Children(uiRoot, out var nf, out var ncount) && ncount <= 1024)
+            for (long i = 0; i < ncount; i++)
+            {
+                var child = Ptr(nf + (nint)(i * 8));
+                if (child != 0 && nSeen.Add(child)) nQueue.Enqueue((child, 0));
+            }
+        var numericHits = 0;
+        while (nQueue.Count > 0 && nSeen.Count < 5000 && numericHits < 40)
+        {
+            var (el, depth) = nQueue.Dequeue();
+            if (el == 0) continue;
+            var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
+            if (text.Length is > 0 and <= 12 && text.All(c => char.IsDigit(c) || c == '/' || c == ' ' || c == 'x'))
+            {
+                var p1 = Ptr(el + Poe2.UiElement.Parent);
+                var p2 = Ptr(p1 + Poe2.UiElement.Parent);
+                var p3 = Ptr(p2 + Poe2.UiElement.Parent);
+                Console.Error.WriteLine($"[exp-hud] num d={depth} vis={HierarchicallyVisible(el)} el=0x{el:X} text=\"{text}\" p1=\"{Trunc(ReadStdWString(p1 + Poe2.UiElement.Text), 30)}\" p2=\"{Trunc(ReadStdWString(p2 + Poe2.UiElement.Text), 30)}\" p3=\"{Trunc(ReadStdWString(p3 + Poe2.UiElement.Text), 40)}\"");
+                numericHits++;
+            }
+            if (depth >= 12 || !Children(el, out var cf, out var cn) || cn > 128) continue;
+            for (long i = 0; i < cn; i++)
+            {
+                var child = Ptr(cf + (nint)(i * 8));
+                if (child != 0 && nSeen.Add(child)) nQueue.Enqueue((child, depth + 1));
+            }
+        }
+    }
+
+    private static string Trunc(string s, int max) => s.Length <= max ? s : s[..max];
+
+    private nint TryCounterFromDetonatorPanel(nint panel, bool requireVisible)
     {
         if (panel == 0 || Ptr(panel + Poe2.UiElement.Self) != panel) return 0;
         var hint = Child(Child(Child(panel, 1), 0), 0);
         if (hint == 0 || !ReadStdWString(hint + Poe2.UiElement.Text).Contains("place explosives", StringComparison.OrdinalIgnoreCase))
             return 0;
         var c = Child(Child(Child(Child(Child(panel, 1), 1), 0), 0), 0);
-        return c != 0 && HierarchicallyVisible(c) ? c : 0;
+        return c != 0 && (!requireVisible || HierarchicallyVisible(c)) ? c : 0;
     }
 
     private void ReadAreaBonuses(nint inGameState)

@@ -69,12 +69,29 @@ public sealed class OverlayRenderer : IDisposable
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
     private bool _ready;
+    private int _resourceGeneration = -1;
 
     public OverlayRenderer(OverlayWindow window) { _window = window; }
 
+    private void DisposeTargetResources()
+    {
+        _bPlayer?.Dispose(); _bPlayer = null;
+        _bOther?.Dispose(); _bOther = null;
+        _bText?.Dispose(); _bText = null;
+        _bPanel?.Dispose(); _bPanel = null;
+        _bLandmark?.Dispose(); _bLandmark = null;
+        _bPath?.Dispose(); _bPath = null;
+        _bStyle?.Dispose(); _bStyle = null;
+        _terrain?.Dispose(); _terrain = null;
+        _atlasIcons?.Dispose(); _atlasIcons = null;
+        _ready = false;
+    }
+
     private void EnsureResources()
     {
-        if (_ready) return;
+        var generation = _window.TargetGeneration;
+        if (_ready && _resourceGeneration == generation) return;
+        DisposeTargetResources();
         var rt = _window.RenderTarget;
         _bPlayer   = rt.CreateSolidColorBrush(ColPlayer);
         _bOther    = rt.CreateSolidColorBrush(ColOther);
@@ -83,8 +100,9 @@ public sealed class OverlayRenderer : IDisposable
         _bLandmark = rt.CreateSolidColorBrush(ColLandmark);
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
-        _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
-        _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once (#5)
+        _tf ??= _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once per target (#5)
+        _resourceGeneration = generation;
         _ready = true;
     }
 
@@ -1305,15 +1323,27 @@ public sealed class OverlayRenderer : IDisposable
         rt.Transform = prev;
     }
 
-    /// <summary>Parse a <c>#RRGGBB</c> color + 0..1 opacity into a Color4 (falls back to opaque white).</summary>
-    private static Color4 ParseColor(string hex, float opacity)
+    private readonly Dictionary<string, (float R, float G, float B)> _rgbCache = new(StringComparer.Ordinal);
+
+    /// <summary>Parse a <c>#RRGGBB</c> color + 0..1 opacity into a Color4 (falls back to opaque white).
+    /// Hex strings are configured colors/rules and repeat every frame, so parse once and cache RGB.</summary>
+    private Color4 ParseColor(string? hex, float opacity)
     {
         var a = Math.Clamp(opacity, 0f, 1f);
-        if (hex is { Length: >= 7 } && hex[0] == '#'
-            && byte.TryParse(hex.AsSpan(1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r)
-            && byte.TryParse(hex.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
-            && byte.TryParse(hex.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
-            return new Color4(r / 255f, g / 255f, b / 255f, a);
+        if (hex is { Length: >= 7 } && hex[0] == '#')
+        {
+            if (!_rgbCache.TryGetValue(hex, out var rgb))
+            {
+                if (byte.TryParse(hex.AsSpan(1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r)
+                    && byte.TryParse(hex.AsSpan(3, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
+                    && byte.TryParse(hex.AsSpan(5, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                    rgb = (r / 255f, g / 255f, b / 255f);
+                else
+                    rgb = (1f, 1f, 1f);
+                _rgbCache[hex] = rgb;
+            }
+            return new Color4(rgb.R, rgb.G, rgb.B, a);
+        }
         return new Color4(1f, 1f, 1f, a);
     }
 
@@ -1495,8 +1525,8 @@ public sealed class OverlayRenderer : IDisposable
         // the BOTTOM of the panel and rows stack above it; otherwise the chip is at the top.
         var headerY = isBottom && expanded ? top + panelH - NavPad - NavHeaderH : top + NavPad;
 
-        // "POE2Radar" chip (click → toggle dropdown). Sized to its text so the corner buttons sit after it.
-        const string chip = "POE2Radar";
+        // Randomized runtime chip (click → toggle dropdown). Sized to its text so the corner buttons sit after it.
+        var chip = RuntimeIdentity.Name;
         var chipW = chip.Length * 7.3f + 8f;
         var chipRect = new Vortice.RawRectF(left + NavPad, headerY, left + NavPad + chipW, headerY + NavHeaderH - 2f);
         rt.FillRectangle(chipRect, _bPanel!);
@@ -1588,12 +1618,9 @@ public sealed class OverlayRenderer : IDisposable
 
     public void Dispose()
     {
-        _bPlayer?.Dispose(); _bOther?.Dispose(); _bText?.Dispose(); _bPanel?.Dispose(); _bLandmark?.Dispose();
-        _bPath?.Dispose(); _bStyle?.Dispose();
+        DisposeTargetResources();
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
         _tf?.Dispose();
-        _terrain?.Dispose();
-        _atlasIcons?.Dispose();
     }
 }

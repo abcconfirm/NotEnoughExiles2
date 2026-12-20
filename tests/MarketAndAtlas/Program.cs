@@ -304,6 +304,9 @@ Check(ExpeditionSettings.CalculateHotkeyVk(new ExpeditionSettings().CalculateHot
     ExpeditionSettings.CalculateHotkeyVk("F7") == 0 && ExpeditionSettings.CalculateHotkeyVk("F8") == 0 &&
     ExpeditionSettings.CalculateHotkeyVk("F9") == 0 && ExpeditionSettings.CalculateHotkeyVk("Numpad6") == 0x66,
     "Expedition calculate hotkey is configurable without overriding established radar hotkeys");
+Check(Poe2.Expedition.MapBaseRangeGrid == 90f && Poe2.Expedition.LogbookBaseRangeGrid == 108f &&
+    Poe2.Expedition.MapBaseRadiusGrid == 28f && Poe2.Expedition.LogbookBaseRadiusGrid == 34f,
+    "Expedition base geometry uses measured PoE2 map and logbook range/radius");
 Check(UiItemPanelClassifier.Classify(["Purchase Items"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Npc,
     "Vendor panel geometry and title");
 Check(UiItemPanelClassifier.Classify(["Guild Stash"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Stash,

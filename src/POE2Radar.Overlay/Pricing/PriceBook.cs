@@ -108,7 +108,7 @@ public sealed class PriceBook
     private static HttpClient CreateHttp()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("POE2Radar-PriceBook");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd($"{RuntimeIdentity.Name}-PriceBook");
         return c;
     }
 
