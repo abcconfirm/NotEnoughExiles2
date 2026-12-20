@@ -89,9 +89,16 @@ the verified task branch push and hand their commit to the parent.
    required, use the repository's PR and auto-merge workflow.
 4. Run `git fetch origin main` and confirm `git merge-base --is-ancestor HEAD origin/main`
    exits 0 (for a squash or rebase PR verify the merged PR and resulting commit).
-   Never publish failed checks or unresolved conflicts to main. Leave the primary
-   checkout untouched. Never push release tags without explicit approval.
-5. Report branch, commit, checks and merge status. If blocked, keep the worktree and
+   Never publish failed checks or unresolved conflicts to main. Never push release tags
+   without explicit approval.
+5. **After every verified push to GitHub main, update the user's primary checkout**
+   so local rebuilds include the change. Find the primary path with `git worktree list`.
+   Confirm it is on `main`, has a clean working tree and can fast-forward to the freshly
+   fetched `origin/main`. Run `git -C <primary> merge --ff-only origin/main` and verify
+   its HEAD matches origin/main. If blocked, preserve local work and report the reason.
+   This sync is the only exception to checkout isolation. A Git sync does not rebuild
+   or restart the published executable.
+6. Report branch, commit, checks and merge status. If blocked, keep the worktree and
    report its path and the failure. After a verified push and completed handoff,
    stop your processes, check for uncommitted or valuable generated files, then
    remove only your own clean, manually created worktree from outside it with
