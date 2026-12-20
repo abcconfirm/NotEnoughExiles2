@@ -122,6 +122,9 @@ if (HasFlag(args, "--tooltip-capture"))
 if (HasFlag(args, "--ritual-shop"))
     return RunRitualShop(process, reader);
 
+if (HasFlag(args, "--ritual-advisor-text"))
+    return RunRitualAdvisorText(process, reader);
+
 if (TryGetHexArg(args, "--eldump") is { } elAddr)
     return RunElDump(reader, elAddr, TryGetIntArg(args, "--span") ?? 0x600);
 
@@ -3312,6 +3315,60 @@ static int RunRitualShop(ProcessHandle process, MemoryReader reader)
     foreach (var r in rewards)
         Console.WriteLine($"  {r.Rarity,-7} {(r.Identified ? "ID  " : "unID")} art={r.Art,-22} name=\"{r.Name}\"  rect=({r.X:0},{r.Y:0} {r.W:0}x{r.H:0})");
     if (rewards.Count == 0) Console.WriteLine("(none — is the tribute shop open? signature text not found, or grid walk failed)");
+    return 0;
+}
+
+// ── Read-only Ritual advisor UI text diagnostic: --ritual-advisor-text. Calls the shipped grid reader
+// and lists visible UI text lines matching Ritual/tribute/defer/reroll/remaining/king keywords with their
+// element paths, so the balance/cost/reroll text fields can be re-discovered later. Never writes to the
+// game. Run with the tribute shop open.
+static int RunRitualAdvisorText(ProcessHandle process, MemoryReader reader)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    if (!live.TryResolve(out var igs, out _, out _)) { Console.Error.WriteLine("no InGameState"); return 1; }
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+
+    var rewards = live.ReadRitualRewards(igs, winW, winH);
+    Console.WriteLine($"window {winW}x{winH} — ReadRitualRewards returned {rewards.Count} reward(s):\n");
+    for (var i = 0; i < rewards.Count; i++)
+    {
+        var r = rewards[i];
+        Console.WriteLine($"  slot {i}: {r.Rarity,-7} {(r.Identified ? "ID  " : "unID")} art={r.Art,-22} name=\"{r.Name}\" stack={r.Stack} rect=({r.X:0},{r.Y:0} {r.W:0}x{r.H:0})");
+    }
+    if (rewards.Count == 0) Console.WriteLine("(none — is the tribute shop open? signature text not found, or grid walk failed)");
+
+    var gameUi = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
+    if (gameUi == 0) { Console.Error.WriteLine("GameUi null"); return 1; }
+    const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+    var needles = new[] { "ritual", "tribute", "defer", "reroll", "remaining", "favour", "king", "audience", "cost", "rewards" };
+    var hits = new List<(string path, nint el, uint flags, string text)>();
+    var visited = new HashSet<nint>();
+    var stack = new Stack<(nint el, string path, int depth)>();
+    stack.Push((gameUi, "", 0));
+    var nodes = 0;
+    while (stack.Count > 0 && nodes < 25000)
+    {
+        var (el, path, depth) = stack.Pop();
+        if (el == 0 || depth > 60 || !visited.Add(el)) continue;
+        nodes++;
+        if (!reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) || (flags & visBit) == 0) continue;
+        var text = ReadStdWString(reader, el + Poe2.UiElement.Text).Trim();
+        if (text.Length is >= 2 and <= 200 && needles.Any(n => text.Contains(n, StringComparison.OrdinalIgnoreCase)))
+            hits.Add((path.Length == 0 ? "root" : path, el, flags, text));
+        if (RfChildren(reader, el, out var first, out var n))
+            for (long i = 0; i < Math.Min(n, 4000); i++)
+                stack.Push((SafePtr(reader, first + (nint)(i * 8)), path.Length == 0 ? i.ToString() : $"{path}.{i}", depth + 1));
+    }
+    Console.WriteLine($"\nwalked {nodes} visible elements — {hits.Count} text line(s) matching Ritual advisor keywords:\n");
+    foreach (var h in hits.OrderBy(h => h.path, StringComparer.Ordinal))
+        Console.WriteLine($"  [{h.path}] 0x{h.el:X} flags=0x{h.flags:X8}  \"{h.text.Replace("\n", "\\n")}\"");
+    if (hits.Count == 0) Console.WriteLine("(none — run with the tribute shop open; compare with --ui-text --text Ritual)");
     return 0;
 }
 
