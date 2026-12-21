@@ -1,65 +1,72 @@
 name: release
-
-# Cut a release by pushing a version tag, e.g.:
-#   git tag v0.1.0 && git push origin v0.1.0
-# This builds a self-contained single-file Windows x64 exe and attaches it to a GitHub Release.
-
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch: {}   # allow manual runs from the Actions tab
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '.github/workflows/release.yml'
+      - 'POE2Radar.slnx'
+  workflow_dispatch:
 
 permissions:
-  contents: write          # needed to create the Release
+  contents: write
+
+concurrency: radar-release
 
 jobs:
   build:
+    if: github.repository == 'abcconfirm/POE2Radar' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
 
-      - name: Publish self-contained single-file overlay
-        id: publish
+      - run: dotnet build POE2Radar.slnx -c Release
+      - run: dotnet run --project tests/MarketAndAtlas -c Release
+
+      - name: Publish Windows x64
         shell: pwsh
         run: |
-          # Derive the baked-in assembly version straight from the tag (v0.8.1 -> 0.8.1) so the
-          # binary can never disagree with the release it ships in, regardless of the csproj value.
-          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $ver = "0.21.$env:GITHUB_RUN_NUMBER"
           $appName = [Guid]::NewGuid().ToString("N").Substring(0, 10)
           dotnet publish src/POE2Radar.Overlay/POE2Radar.Overlay.csproj `
             -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true `
+            -p:PublishSingleFile=true -p:RadarRelease=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
-            -p:RandomAppName=$appName `
-            -p:Version=$ver `
+            -p:RandomAppName=$appName -p:Version=$ver `
             -p:DebugType=none -p:DebugSymbols=false `
             -p:Deterministic=true -p:ContinuousIntegrationBuild=true `
             -o publish
-          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
-          Remove-Item publish/*.pdb -Force -ErrorAction SilentlyContinue
-          $exeName = "$appName.exe"
-          if (!(Test-Path "publish/$exeName")) {
-            $built = Get-ChildItem publish -Filter "*.exe" -File | Select-Object -First 1
-            if ($null -eq $built) { throw "Published executable not found" }
-            Move-Item -LiteralPath $built.FullName -Destination "publish/$exeName" -Force
-          }
-          "exe_name=$exeName" >> $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE) { throw "Publish failed" }
+          Compress-Archive -LiteralPath "publish/$appName.exe",README.md,LICENSE -DestinationPath "POE2Radar-v$ver-win-x64.zip"
+          Copy-Item "publish/$appName.exe" POE2Radar.exe
+          "VERSION=$ver" >> $env:GITHUB_ENV
 
-      - name: Package
+      - name: Sign update metadata
         shell: pwsh
+        env:
+          SIGNING_KEY: ${{ secrets.RADAR_UPDATE_KEY }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          $exe = "${{ steps.publish.outputs.exe_name }}"
-          Copy-Item README.md, LICENSE publish/
-          Compress-Archive -LiteralPath "publish/$exe",publish/README.md,publish/LICENSE -DestinationPath "POE2Radar-$tag-win-x64.zip" -Force
+          $key = [Security.Cryptography.ECDsa]::Create()
+          $key.ImportPkcs8PrivateKey([Convert]::FromBase64String($env:SIGNING_KEY), [ref]$null)
+          $hash = (Get-FileHash POE2Radar.exe -Algorithm SHA256).Hash
+          $data = [Text.Encoding]::UTF8.GetBytes("$env:VERSION`n$hash")
+          $signature = $key.SignData($data, [Security.Cryptography.HashAlgorithmName]::SHA256)
+          @{ Version=$env:VERSION; Sha256=$hash; Signature=[Convert]::ToBase64String($signature) } |
+            ConvertTo-Json | Set-Content update.json -Encoding utf8NoBOM
 
-      - name: Create / update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: POE2Radar-*-win-x64.zip
-          generate_release_notes: true
+      - name: Verify and publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet run --project tests/MarketAndAtlas -c Release --no-build -- --verify-update
+          if ($LASTEXITCODE) { throw "Invalid signed update" }
+          $tag = "v$env:VERSION"
+          gh release create $tag "POE2Radar-$tag-win-x64.zip" POE2Radar.exe update.json `
+            --target $env:GITHUB_SHA --generate-notes --latest

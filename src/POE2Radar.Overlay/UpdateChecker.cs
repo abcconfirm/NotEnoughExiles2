@@ -1,86 +1,135 @@
+#nullable enable
+using System.Diagnostics;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace POE2Radar.Overlay;
 
-/// <summary>
-/// One-shot "am I out of date?" check against GitHub. Best-effort and non-blocking: queries the latest
-/// published Release (falling back to the tag list if there are no formal Releases), parses the semver,
-/// and compares it to this build's <see cref="Current"/>. Never throws into the caller — on any failure
-/// (offline, rate-limited, parse error) it just reports "no update known". The result is surfaced in the
-/// console banner + the dashboard so the user knows to grab a newer build.
-/// </summary>
 internal static class UpdateChecker
 {
-    private const string Repo = "Sikaka/POE2Radar";
-    public static readonly string ReleasesPage = $"https://github.com/{Repo}/releases";
+    public const string ReleasesPage = "https://github.com/abcconfirm/POE2Radar/releases";
+    private const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6yDVsZRwZJCSmAeYoqPrlcPTyfTJ6BlePg/f51H3h6rX1BUWyhm4sAZCBkXkz+qaRuqIomZcFtZ+f/IPeNB27w==";
+    private const string RestartEvent = "POE2RADAR_UPDATE_READY";
+    public static string Current => Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
+    public sealed record Result(string Current, string? Latest, bool UpdateAvailable, string Url);
+    public sealed record Manifest(string Version, string Sha256, string Signature);
+    private static Result? _checked;
 
-    /// <summary>This build's version ("0.7.0"), from the assembly version baked in by the csproj.</summary>
-    public static string Current
+    internal static bool IsNewer(Manifest m, string key = PublicKey)
     {
-        get { var v = Assembly.GetExecutingAssembly().GetName().Version; return v == null ? "0.0.0" : $"{v.Major}.{v.Minor}.{v.Build}"; }
+        if (!Version.TryParse(m.Version, out var version) || version.Build < 0 ||
+            version.Revision >= 0 || version.ToString() != m.Version || version <= Version.Parse(Current) ||
+            m.Sha256.Length != 64 || !m.Sha256.All(Uri.IsHexDigit)) return false;
+
+        using var verifier = ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out _);
+        return verifier.VerifyData(Encoding.UTF8.GetBytes($"{m.Version}\n{m.Sha256}"),
+            Convert.FromBase64String(m.Signature), HashAlgorithmName.SHA256);
     }
 
-    public sealed record Result(string Current, string? Latest, bool UpdateAvailable, string Url);
-
-    /// <summary>Check GitHub for a newer version. Always returns a Result (never throws).</summary>
     public static async Task<Result> CheckAsync()
     {
-        var current = Current;
+        if (_checked != null) return _checked;
+        await CheckReleaseAsync(null);
+        return _checked!;
+    }
+
+    // Only the single-file GitHub build calls this, before opening the game or dashboard.
+    public static bool Start(string[] args)
+    {
+        if (Environment.GetEnvironmentVariable(RestartEvent) is { } name)
+        {
+            Environment.SetEnvironmentVariable(RestartEvent, null);
+            if (Guid.TryParseExact(name, "N", out _) && EventWaitHandle.TryOpenExisting(name, out var ready))
+            {
+                using (ready) ready.Set();
+                _checked = new(Current, $"v{Current}", false, ReleasesPage);
+                return false;
+            }
+        }
+        Console.WriteLine("Checking for updates...");
+        return CheckReleaseAsync(args).GetAwaiter().GetResult();
+    }
+
+    private static async Task<bool> CheckReleaseAsync(string[]? args)
+    {
+        _checked = new(Current, null, false, ReleasesPage);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3), MaxResponseContentBufferSize = 16384 };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("POE2Radar-UpdateCheck");
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("POE2Radar-UpdateCheck");
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var json = await http.GetStringAsync($"{ReleasesPage}/latest/download/update.json", timeout.Token);
+            var m = JsonSerializer.Deserialize<Manifest>(json)!;
+            var newer = IsNewer(m, PublicKey);
+            if (!newer && m.Version != Current) return false;
+            _checked = new(Current, $"v{m.Version}", newer, ReleasesPage);
+            if (!newer || args == null) return false;
 
-            string? latest = null; var url = ReleasesPage;
-
-            // Preferred: the latest published Release (has a download page + assets).
-            var rel = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
-            if (rel.IsSuccessStatusCode)
-            {
-                using var doc = JsonDocument.Parse(await rel.Content.ReadAsStringAsync());
-                latest = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
-                if (doc.RootElement.TryGetProperty("html_url", out var h) && h.GetString() is { Length: > 0 } hu) url = hu;
-            }
-            else
-            {
-                // No formal Releases — fall back to the tag list and pick the highest semver.
-                using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/tags"));
-                int[] best = { -1, 0, 0 };
-                foreach (var tag in doc.RootElement.EnumerateArray())
-                {
-                    var name = tag.TryGetProperty("name", out var n) ? n.GetString() : null;
-                    var v = Parse(name);
-                    if (v != null && Cmp(v, best) > 0) { best = v; latest = name; }
-                }
-            }
-
-            var lv = Parse(latest);
-            var available = lv != null && Cmp(lv, Parse(current)!) > 0;
-            return new Result(current, latest, available, url);
+            using var updateLock = new FileStream(Environment.ProcessPath + ".updating", FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            Console.WriteLine($"Downloading v{m.Version}...");
+            using var download = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            using var input = await http.GetStreamAsync($"{ReleasesPage}/download/v{m.Version}/POE2Radar.exe", download.Token);
+            return await InstallAsync(input, m.Sha256, Environment.ProcessPath!, args, download.Token);
         }
-        catch
+        catch (Exception ex)
         {
-            return new Result(current, null, false, ReleasesPage);
+            if (args != null) Console.Error.WriteLine($"Update skipped: {ex.Message}");
+            return false;
         }
     }
 
-    /// <summary>Parse "vX.Y.Z" / "X.Y.Z" → [major,minor,patch]; null if not a version string.</summary>
-    private static int[]? Parse(string? s)
+    internal static async Task<bool> InstallAsync(Stream input, string hash, string exe, string[] args, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(s)) return null;
-        s = s.Trim().TrimStart('v', 'V');
-        var parts = s.Split('.', '-');
-        var v = new int[3];
-        for (var i = 0; i < 3; i++) { if (i >= parts.Length || !int.TryParse(parts[i], out v[i])) { if (i == 0) return null; v[i] = 0; } }
-        return v;
-    }
+        var staged = $"{exe}.{Guid.NewGuid():N}.tmp";
+        var backup = exe + ".previous";
+        try
+        {
+            await using (var file = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                await input.CopyToAsync(file, token);
+                file.Position = 0;
+                if (Convert.ToHexString(await SHA256.HashDataAsync(file, token)) != hash)
+                    throw new InvalidDataException("Update checksum mismatch.");
+            }
 
-    private static int Cmp(int[] a, int[] b)
-    {
-        for (var i = 0; i < 3; i++) if (a[i] != b[i]) return a[i].CompareTo(b[i]);
-        return 0;
+            var name = Guid.NewGuid().ToString("N");
+            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+            start.Environment[RestartEvent] = name;
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+
+            // Windows can rename the running image. Keep the old process alive until its replacement starts.
+            File.Replace(staged, exe, backup);
+            try
+            {
+                using var child = Process.Start(start)!;
+                for (int i = 0; i < 300; i++)
+                {
+                    if (ready.WaitOne(100)) return true;
+                    if (child.HasExited)
+                    {
+                        if (ready.WaitOne(0)) return true;
+                        throw new IOException("Updated application exited during startup.");
+                    }
+                }
+                if (!child.HasExited && string.Equals(child.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
+                {
+                    child.Kill();
+                    child.WaitForExit();
+                }
+                throw new TimeoutException("Updated application did not start.");
+            }
+            catch
+            {
+                File.Replace(backup, exe, null);
+                throw;
+            }
+        }
+        finally { File.Delete(staged); }
     }
 }

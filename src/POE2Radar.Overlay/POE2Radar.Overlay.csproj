@@ -10,9 +10,9 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- App version — bump per release and tag the repo to match (vX.Y.Z). UpdateChecker compares this
-         to the latest GitHub release/tag so the user is told when they're out of date. -->
+    <!-- Local build version. CI sets Version and enables updates for release binaries. -->
     <Version>0.20.2</Version>
+    <DefineConstants Condition="'$(RadarRelease)' == 'true' and '$(PublishSingleFile)' == 'true'">$(DefineConstants);AUTO_UPDATE</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(RandomAppName)' != ''">

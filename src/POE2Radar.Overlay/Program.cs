@@ -32,6 +32,10 @@ static void RecordFailure(object error)
     catch { /* best-effort diagnostics */ }
     try { Console.Error.WriteLine(error); } catch (IOException) { }
 }
+#if AUTO_UPDATE
+if (UpdateChecker.Start(args)) return 0;
+#endif
+
 var pidIndex = Array.IndexOf(args, "--pid");
 if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex + 1], out _)))
 {
