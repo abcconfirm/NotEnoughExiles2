@@ -2199,7 +2199,7 @@ public sealed class RadarApp : IDisposable
                         .Any(w => !oldWarnings.Contains((w.Id, w.Grid, w.Reason)))) ClearExpeditionSearchLocked();
                 }
             }
-            // Refresh a requested route after a reroll. Once placement starts, keep every point fixed.
+            // Refresh after a reroll or a newly discovered rare currency chest. Once placement starts, keep every point fixed.
             if ((_expSearching || _expPlan != null) && GrandExpedition.Changed(_expSnap, snap))
             {
                 _expCts?.Cancel();
@@ -2272,7 +2272,7 @@ public sealed class RadarApp : IDisposable
                     float dy = pe.Y / Poe2.WorldToGridRatio - s.Grid.Y;
                     return dx * dx + dy * dy <= 25f;
                 });
-                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched, snap.IsLogbook ? s.Note : "");
+                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched, s.Note);
             }).ToArray()
             : Array.Empty<ExpeditionStepMark>();
 
@@ -2450,6 +2450,7 @@ public sealed class RadarApp : IDisposable
             rangeGrid = cfg.RangeOverrideGrid > 1f ? cfg.RangeOverrideGrid : snap.AutoRangeGrid,
             remnantCount = snap.Remnants.Count,
             runicCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.RunicMonster),
+            rareCurrencyChestCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.ChestCurrencyRare),
             chestCount = snap.Targets.Count(t => t.Kind is >= Poe2Expedition.TargetKind.ChestCurrency and <= Poe2Expedition.TargetKind.ChestOther),
             caveCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.Cave),
             bossCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.Boss),

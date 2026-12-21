@@ -578,7 +578,7 @@ internal static class DashboardHtml
             <div class="row"><div class="rl">Runic Monster (map)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterWeight"></div>
             <div class="row"><div class="rl">Runic Monster (logbook)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterLogbookWeight"></div>
             <div class="row"><div class="rl">Normal Monster</div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="normalMonsterWeight"></div>
-            <div class="row"><div class="rl">Currency Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestCurrencyWeight"></div>
+            <div class="row"><div class="rl">Currency Chest<small>Only gold currency icons get a +24 route bonus. Set to 0 to ignore both tiers.</small></div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestCurrencyWeight"></div>
             <div class="row"><div class="rl">League / Artifact Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestLeagueWeight"></div>
             <div class="row"><div class="rl">Waystone / Map Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestMapsWeight"></div>
             <div class="row"><div class="rl">Unique Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestUniquesWeight"></div>
@@ -2493,6 +2493,7 @@ function renderExpeditionLive(){
         chip('Remnants', d.remnantCount) +
         chip('Runic', d.runicCount, '#73a6ff') +
         chip('Chests', d.chestCount, '#e6c84d') +
+        (d.rareCurrencyChestCount ? chip('Rare currency', d.rareCurrencyChestCount, '#ffd24d') : '') +
         (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+'ex)', '#66e066') : '') +
         (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
         (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +

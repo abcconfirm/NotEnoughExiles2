@@ -26,6 +26,9 @@ public static class GrandExpedition
 
     public static bool Changed(Poe2Expedition.Snapshot previous, Poe2Expedition.Snapshot current)
     {
+        // Expedition markers accumulate as the player explores the area.
+        if (current.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.ChestCurrencyRare) !=
+            previous.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.ChestCurrencyRare)) return true;
         if (!current.IsLogbook) return false;
         using var prior = previous.Targets.Where(t => t.Site != null).GetEnumerator();
         foreach (var t in current.Targets)

@@ -139,7 +139,8 @@ public static class ExpeditionPlanner
         double BaseWeight,
         double ValueEx,
         string Label,
-        GrandExpedition.Site? Site = null);
+        GrandExpedition.Site? Site = null,
+        bool RareCurrency = false);
 
     private readonly record struct HighValueGoal(NumVec2 Grid, double Weight, int LootIdx);
 
@@ -373,6 +374,16 @@ public static class ExpeditionPlanner
                     if (bossW >= 6.0) highGoals.Add(new HighValueGoal(t.Grid, bossW, firstIdx));
                     break;
                 }
+                case Poe2Expedition.TargetKind.ChestCurrencyRare:
+                    if (cfg.ChestCurrencyWeight > 0)
+                    {
+                        // Worth a detour, below a fresh early A-tier spread. Zero still disables currency.
+                        double weight = cfg.ChestCurrencyWeight + 24;
+                        highGoals.Add(new HighValueGoal(t.Grid, weight, loot.Count));
+                        loot.Add(new CompiledLoot(loot.Count, t.Grid.X, t.Grid.Y, false, false, false,
+                            weight, 0, "Rare currency chest", RareCurrency: true));
+                    }
+                    break;
                 default:
                     float cw = t.Kind switch
                     {
@@ -572,7 +583,10 @@ public static class ExpeditionPlanner
                         else if (item.IsMonster)
                             local += item.BaseWeight * monFactor * (item.IsRunic ? runicDup : 1.0);
                         else
+                        {
                             local += item.BaseWeight * chestFactor;
+                            if (item.RareCurrency) notes.Add(item.Label);
+                        }
                     }
                 }
             }
@@ -584,7 +598,7 @@ public static class ExpeditionPlanner
         }
 
         // Random tail steps explore mutations but have no placement value after the final hit.
-        if (iterations > 0 && env.Loot.Any(item => item.Site != null))
+        if (iterations > 0 && env.Loot.Any(item => item.Site != null || item.RareCurrency))
             while (steps.Count > 0 && steps[^1].NewLoot == 0) steps.RemoveAt(steps.Count - 1);
 
         return new PlanResult(steps, runningScore, totalWarn, iterations, elapsedMs, running, env.Warnings, totalMonoEx);
@@ -671,8 +685,9 @@ public static class ExpeditionPlanner
 
             if (chosen < 0) break;
             var goal = env.HighValueGoals[chosen].Grid;
-            // A midpoint can cover two stations with one bomb, even when neither center covers both.
-            if (env.Loot[env.HighValueGoals[chosen].LootIdx].Site != null)
+            // One midpoint can cover a rune station and a gold currency chest.
+            var chosenLoot = env.Loot[env.HighValueGoals[chosen].LootIdx];
+            if (chosenLoot.Site != null || chosenLoot.RareCurrency)
             {
                 for (int i = 0; i < env.HighValueGoals.Length; i++)
                 {

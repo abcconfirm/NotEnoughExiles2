@@ -95,6 +95,14 @@ bits, matching child-to-parent pointers, and restoration of the original bounds 
 close. The structural search for (0, -20) alone cannot identify the corner map.
 The synthetic transitions are in `tests/MarketAndAtlas/PanelMapRegression.cs`.
 
+## Expedition currency chests
+
+The two tiers share a model. On an ExpeditionMarker, follow MinimapIcon +0x20 to the
+MinimapIcons row and read its first UTF-16 pointer. Only `RewardChestCurrencyRare` gets
+the gold chest bonus. `RewardChestCurrency` and an unreadable icon on ChestCurrency.ao
+keep the ordinary weight. After patches compare the rare count in the Expedition tab
+with the gold currency icons on a fresh island.
+
 ## Grand Expedition rune checks
 
 Run `--monolith` on a fresh island. The anchor at RuneStation +28 and position at +3C

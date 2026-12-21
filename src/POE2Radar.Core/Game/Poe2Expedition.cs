@@ -18,6 +18,7 @@ public sealed class Poe2Expedition
         RunicMonster,
         NormalMonster,
         ChestCurrency,
+        ChestCurrencyRare,
         ChestMaps,
         ChestUniques,
         ChestJewellery,
@@ -174,10 +175,17 @@ public sealed class Poe2Expedition
 
             if (meta.EndsWith("/ExpeditionMarker", StringComparison.Ordinal))
             {
-                if (_targets.ContainsKey(e.Id) || _targets.Count >= 2048) continue;
+                if (_targets.TryGetValue(e.Id, out var prior))
+                {
+                    // A marker can load before its minimap icon. Retry without re-reading the model.
+                    if (prior.Kind is TargetKind.ChestCurrency or TargetKind.ChestOther &&
+                        live.ReadMinimapIconId(e.Address) == RareCurrencyIcon)
+                        _targets[e.Id] = prior with { Kind = TargetKind.ChestCurrencyRare };
+                    continue;
+                }
+                if (_targets.Count >= 2048) continue;
                 var sub = ReadAnimatedMeta(live, e.Address);
-                if (sub.Length == 0) continue;
-                var kind = ClassifyMarker(sub);
+                var kind = ClassifyMarker(sub, live.ReadMinimapIconId(e.Address));
                 if (kind is { } k)
                     _targets[e.Id] = new Target(e.Id, e.Grid, e.World, k, sub);
                 continue;
@@ -268,8 +276,13 @@ public sealed class Poe2Expedition
             CounterVerified: remaining >= 0);
     }
 
-    public static TargetKind? ClassifyMarker(string subMeta)
+    private const string RareCurrencyIcon = "RewardChestCurrencyRare";
+
+    public static TargetKind? ClassifyMarker(string subMeta, string iconId = "")
     {
+        // Both currency tiers share ChestCurrency.ao. Only the exact gold icon earns the bonus.
+        if (iconId == RareCurrencyIcon) return TargetKind.ChestCurrencyRare;
+        if (iconId == "RewardChestCurrency") return TargetKind.ChestCurrency;
         if (string.IsNullOrEmpty(subMeta)) return null;
         if (subMeta.Contains("elitemarker", StringComparison.OrdinalIgnoreCase)) return TargetKind.RunicMonster;
         if (subMeta.Contains("monstermarker", StringComparison.OrdinalIgnoreCase)) return TargetKind.NormalMonster;

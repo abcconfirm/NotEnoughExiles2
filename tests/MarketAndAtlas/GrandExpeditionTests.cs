@@ -87,6 +87,32 @@ internal static class GrandExpeditionTests
         Check(ExpeditionPlanner.SolveAsync(extra, null, cfg).GetAwaiter().GetResult().Steps.Count == 1,
             "Do not draw unused charges after the last station");
         Check(both.Steps.Single().NewLoot == 2 && both.TotalMonolithEx == 100, "One safe midpoint covers two stations");
+        const string model = "Metadata/Terrain/Doodads/Leagues/Expedition/ChestMarkers/ChestCurrency.ao";
+        Check(Poe2Expedition.ClassifyMarker(model, "RewardChestCurrencyRare") == Poe2Expedition.TargetKind.ChestCurrencyRare &&
+              Poe2Expedition.ClassifyMarker(model, "RewardChestCurrency") == Poe2Expedition.TargetKind.ChestCurrency &&
+              Poe2Expedition.ClassifyMarker(model, "RewardChestCurrencyRareUnknown") == Poe2Expedition.TargetKind.ChestCurrency &&
+              Poe2Expedition.ClassifyMarker("chestmarker3_set.ao") == Poe2Expedition.TargetKind.ChestOther,
+              "Only the specific rare currency icon earns the bonus");
+        var regular = new Poe2Expedition.Target(3, a, default, Poe2Expedition.TargetKind.ChestCurrency, model);
+        var gold = regular with { Id = 4, Grid = b, Kind = Poe2Expedition.TargetKind.ChestCurrencyRare };
+        var boxes = pair with { Targets = [regular, gold] };
+        var normal = ExpeditionPlanner.Evaluate(boxes, null, cfg, [a]);
+        var rare = ExpeditionPlanner.SolveAsync(boxes, null, cfg).GetAwaiter().GetResult();
+        Check(normal.TotalScore == cfg.ChestCurrencyWeight && normal.Steps.Single().Note == "" &&
+              rare.TotalScore == normal.TotalScore + 24 && rare.Steps.Single().Note == "Rare currency chest" &&
+              rare.TotalMonolithEx == 0, "Prioritize the gold box without inflating reward prices");
+        Check(ExpeditionPlanner.Evaluate(boxes, null, new() { ChestCurrencyWeight = 0 }, [b]).TotalScore == 0 &&
+              Changed(boxes with { Targets = [regular] }, boxes) && !Changed(boxes, boxes),
+              "Respect disabled chests and refresh on discovery");
+        var combo = pair with { Targets = [pair.Targets[0], gold with { Grid = new(145, 150) }] };
+        var shared = ExpeditionPlanner.SolveAsync(combo, null, cfg).GetAwaiter().GetResult().Steps.Single();
+        Check(shared.Note.Contains("Opulent") && shared.Note.Contains("Rare currency chest"),
+              "Include a gold box and Opulent together when safe");
+        var risky = boxes with { Remnants = [new(5, b, default, [])] };
+        var avoid = ExpeditionPlanner.SolveAsync(risky, null, cfg).GetAwaiter().GetResult();
+        Check(avoid.TotalScore <= normal.TotalScore && avoid.Steps.All(s => Vec.Distance(s.Grid, b) > 31.5f),
+              "A rare currency chest never overrides a warning");
+
         var guarded = pair with { Remnants = [new(5, a, default, [])] };
         var safe = ExpeditionPlanner.SolveAsync(guarded, null, cfg).GetAwaiter().GetResult();
         Check(safe.Steps.All(s => Vec.Distance(s.Grid, a) > 31.5f), "Never chase Opulent through an unresolved warning");

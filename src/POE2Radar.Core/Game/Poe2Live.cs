@@ -486,14 +486,27 @@ public sealed partial class Poe2Live
     /// </summary>
     private (bool poi, bool complete) ReadIcon(nint entity)
     {
-        if (!_iconAddr.TryGetValue(entity, out var icon))
+        var icon = IconComponent(entity);
+        if (icon == 0) return (false, false);
+        var complete = _reader.TryReadStruct<int>(icon + Poe2.MinimapIcon.CompletedState, out var s) && s != 0;
+        return (true, complete);
+    }
+
+    private nint IconComponent(nint entity, bool retryMissing = false)
+    {
+        if (!_iconAddr.TryGetValue(entity, out var icon) || (retryMissing && icon == 0))
         {
             icon = ResolveComponent(entity, "MinimapIcon");
             _iconAddr[entity] = icon; // cache even if 0, to avoid re-walking non-POI entities
         }
-        if (icon == 0) return (false, false);
-        var complete = _reader.TryReadStruct<int>(icon + Poe2.MinimapIcon.CompletedState, out var s) && s != 0;
-        return (true, complete);
+        return icon;
+    }
+
+    internal string ReadMinimapIconId(nint entity)
+    {
+        var icon = IconComponent(entity, retryMissing: true);
+        var row = icon == 0 ? 0 : Ptr(icon + Poe2.MinimapIcon.IconRow);
+        return row == 0 ? "" : _reader.ReadStringUtf16(Ptr(row), 64);
     }
 
     /// <summary>The live state of a runeshape-monolith device (the persistent Expedition2Encounter POI

@@ -176,6 +176,7 @@ public static class Poe2
     /// was claimed. Read it live (don't cache the value): the component stays put; only the flag flips.</summary>
     public static class MinimapIcon
     {
+        public const int IconRow = 0x20; // ✓ MinimapIcons row, first pointer is its UTF-16 ID
         public const int CompletedState = 0x10; // ✓ int — 0 = active/shown, non-zero = completed/faded
     }
 

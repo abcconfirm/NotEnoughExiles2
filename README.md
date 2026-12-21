@@ -125,7 +125,8 @@ game's map.
   recipe, new spread runes and keep/reroll advice. Check gold borders and unpriced rewards in game.
   The planner prefers early Opulent, counts each spread rune once, protects rewards valued at
   1 Divine or more, and favors large combinations later. A reroll refreshes the route until the
-  first charge is placed. After that, only the recipe advice changes.
+  first charge is placed. After that, only the advice changes. The planner also favors gold
+  currency chests and labels them on the route. Ordinary boxes keep their existing weight.
 - **Battlefield advisor** — enable in the Battlefield tab for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.
