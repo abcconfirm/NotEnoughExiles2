@@ -668,6 +668,7 @@ public sealed class ApiServer : IDisposable
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         ritualAdvisor = _settings.RitualAdvisor, // experimental ritual advisor thresholds (off by default)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
+        atlasArrowMode = _settings.AtlasArrowMode,
         atlasHideCompleted = _settings.AtlasHideCompleted,
         atlasHideAccessible = _settings.AtlasHideAccessible,
         atlasShowContentIcons = _settings.AtlasShowContentIcons,
@@ -741,6 +742,10 @@ public sealed class ApiServer : IDisposable
                 case "hpBarRare" when TryBool(p.Value, out var b): _settings.HpBarRare = b; applied.Add(p.Name); break;
                 case "hpBarUnique" when TryBool(p.Value, out var b): _settings.HpBarUnique = b; applied.Add(p.Name); break;
                 // Atlas declutter + content-icon + route-chevron options (#3/#4/#5).
+                case "atlasArrowMode" when p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "custom" or "highlights" or "off":
+                    _settings.AtlasArrowMode = p.Value.GetString()!;
+                    applied.Add(p.Name);
+                    break;
                 case "atlasHideCompleted" when TryBool(p.Value, out var b): _settings.AtlasHideCompleted = b; applied.Add(p.Name); break;
                 case "atlasHideAccessible" when TryBool(p.Value, out var b): _settings.AtlasHideAccessible = b; applied.Add(p.Name); break;
                 case "atlasShowContentIcons" when TryBool(p.Value, out var b): _settings.AtlasShowContentIcons = b; applied.Add(p.Name); break;

@@ -116,8 +116,8 @@ public sealed class RadarSettings
     // point is to surface content the game hides by default). Set live from the dashboard Atlas tab.
     // Matched case-insensitively against each node's resolved content tags (e.g. "Breach", "Powerful Map Boss").
     public List<string> AtlasHighlightTags { get; set; } = new();
-    // Tags with the off-screen ARROW enabled: when a matching map is outside render distance, an edge
-    // arrow points toward it (for hunting high-value maps you can't zoom out to). Independent of tracking.
+    // Keep the custom list intact when arrows follow highlights or are turned off.
+    public string AtlasArrowMode { get; set; } = "custom";
     public List<string> AtlasArrowTags { get; set; } = new();
     // Tags with NAV-TO enabled: a shortest-hop route line is drawn from the accessible frontier to each
     // matching map. Independent of Highlight (ring) and Arrow — you can route to a map without ringing it,

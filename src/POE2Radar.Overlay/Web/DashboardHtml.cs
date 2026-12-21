@@ -360,6 +360,17 @@ internal static class DashboardHtml
   .drswatch,.drswatch svg{width:19px; height:19px}
   .filtered .drord,#mobileNav,#stats{display:none}
   .drbody,.card{overflow-wrap:anywhere}
+  #atlasHlTable{container-type:inline-size}
+  .atlasRule{display:grid;grid-template-columns:74px 48px 52px 1fr 54px 100px;gap:8px;align-items:center;padding:6px 9px}
+  .atlasRule :is(input,[data-sort=trk],[data-sort=nav],[data-sort=arw]){justify-self:center;cursor:pointer}
+  .atlasRule input{width:16px;height:16px;margin:0;accent-color:var(--bright)}
+  .atlasRule .hlarw{accent-color:#e0b341}
+  .atlasRule input:disabled{cursor:default}
+  .atlasRule.hlrow:hover{background:var(--panel2)}
+  @container (max-width:550px){
+    .atlasRule{grid-template-columns:64px 42px 44px 1fr 46px;gap:4px;padding:7px 4px;font-size:12px}
+    .atlasRule>:last-child{display:none}
+  }
   .controls input,.drbody input,.row input,.row select{max-width:100%}
   @media(max-width:1190px){
     .body{grid-template-columns:202px minmax(0,1fr)}
@@ -702,8 +713,9 @@ internal static class DashboardHtml
             <!-- help popover (collapsed by default) -->
             <div id="atlasHelpBox" hidden class="hint-row" style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;line-height:1.6">
               Open the Atlas in-game, then <b>Refresh</b>. Each row is a map type or rolled content read from memory.
-              Per row toggle <b>&#9745; Highlight</b> (ring it in-game), <b style="color:#3ddc97">&#8674; Nav</b> (draw a route to it),
-              <b style="color:#e0b341">&#10148; Arrow</b> (edge pointer when off-screen) &mdash; independent. Click any column header to sort.
+              Click a row to highlight matching maps. Route draws a path independently.
+              Off-screen arrows can follow highlights or use the Arrow column. Switching modes keeps your custom list.
+              Click any column header to sort.
               Hover a tile in-game + press <b>F10</b> to inspect it.
             </div>
 
@@ -725,7 +737,19 @@ internal static class DashboardHtml
               <label title="Hide maps you can run right now"><input type="checkbox" data-atset="atlasHideAccessible"> Hide accessible</label>
               <label title="Draw in-game content art above tracked + fogged maps"><input type="checkbox" data-atset="atlasShowContentIcons"> Content icons</label>
               <label title="Content icon size (px)">Icon size <input type="number" data-atset="atlasContentIconSize" min="12" max="64" step="1" style="width:56px"></label>
-              <label title="Spacing of the directional arrows along routes">Arrow spacing <input type="number" data-atset="atlasRouteArrowSpacing" min="1.5" max="18" step="0.5" style="width:56px"></label>
+              <label title="Spacing of the directional arrows along routes">Route arrow spacing <input type="number" data-atset="atlasRouteArrowSpacing" min="1.5" max="18" step="0.5" style="width:56px"></label>
+            </div>
+
+            <div class="controls" style="margin-bottom:10px">
+              <label>Off-screen arrows
+                <select id="atlasArrowMode" class="numin" style="width:auto;text-align:left" disabled>
+                  <option value="custom">Custom</option>
+                  <option value="highlights">Follow highlights</option>
+                  <option value="off">Off</option>
+                </select>
+              </label>
+              <button class="chip" id="atlasArrowClear" hidden>Clear arrows</button>
+              <span class="hint-row" id="atlasArrowHint"></span>
             </div>
 
             <!-- active rules (removable chips) -->
@@ -2062,6 +2086,14 @@ async function wireAtlasOpts(){
     if(el.type==='checkbox'){ el.checked=!!s[k]; el.onchange=()=>saveSetting(k,el.checked); }
     else { el.value=s[k]; el.onchange=()=>saveSetting(k, parseFloat(el.value)); }
   });
+  const mode=$('#atlasArrowMode');
+  mode.value=['off','highlights'].includes(s.atlasArrowMode)?s.atlasArrowMode:'custom';
+  mode.disabled=false;
+  mode.onchange=()=>{
+    if(atlasData) renderAtlasHighlight(atlasData);
+    saveSetting('atlasArrowMode',mode.value);
+  };
+  atlasOptsWired=true;
   atlasGroupsData = Array.isArray(s.atlasGroups) ? s.atlasGroups.map(g=>({name:g.name||'',color:g.color||'#E0B341',maps:(g.maps||[]).slice()})) : [];
   renderAtlasGroups();
 }
@@ -2085,8 +2117,9 @@ function renderAtlasGroups(){
 document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:'New group',color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
 async function loadAtlas(){
   $('#atlasStatus').textContent='reading…';
-  if(!atlasOptsWired){ atlasOptsWired=true; wireAtlasOpts(); }
-  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:'request failed'}; }
+  if(!atlasOptsWired) await wireAtlasOpts();
+  if(!atlasOptsWired){ $('#atlasStatus').textContent='Settings unavailable. Refresh to retry.'; return; }
+  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ $('#atlasStatus').textContent='Request failed. Refresh to retry.'; return; }
   renderAtlas();
 }
 function renderAtlas(){
@@ -2125,12 +2158,19 @@ function atlasFilterRows(d){
 let atlasHlSort={key:'count',dir:-1};
 function renderAtlasHighlight(d){
   const box=$('#atlasHlTable'); if(!box) return;
+  const mode=$('#atlasArrowMode').value;
+  const arrows=mode==='custom'?atlasArrow:mode==='highlights'?atlasHl:new Set();
+  $('#atlasArrowClear').hidden=mode!=='custom'||!arrows.size;
+  $('#atlasArrowHint').textContent=mode==='custom'?'Choose targets in the Arrow column.':
+    mode==='highlights'?'Only highlighted targets get arrows.':'Your custom arrows are saved.';
+  $('#atlasHlClear').textContent=mode==='custom'?'Clear all':'Clear highlights and routes';
+  updateHlCount(arrows);
   let rows=atlasFilterRows(d);
-  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; updateHlCount(); return; }
+  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; return; }
   if(atlasGroup!=='all') rows=rows.filter(r=>r.group===atlasGroup);
   const flt=($('#atlasHlFilter')?.value||'').trim().toLowerCase();
   if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt));
-  if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||atlasArrow.has(k);});
+  if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||arrows.has(k);});
   const k=atlasHlSort.key, dir=atlasHlSort.dir;
   rows.sort((a,b)=>{
     const ak=a.title.toLowerCase(), bk=b.title.toLowerCase();
@@ -2138,59 +2178,47 @@ function renderAtlasHighlight(d){
     if(k==='count') v=a.count-b.count;
     else if(k==='trk') v=(atlasHl.has(ak)?1:0)-(atlasHl.has(bk)?1:0);
     else if(k==='nav') v=(atlasNav.has(ak)?1:0)-(atlasNav.has(bk)?1:0);
-    else if(k==='arw') v=(atlasArrow.has(ak)?1:0)-(atlasArrow.has(bk)?1:0);
+    else if(k==='arw') v=(arrows.has(ak)?1:0)-(arrows.has(bk)?1:0);
     else v=(''+a[k]).localeCompare(''+b[k]);
     return v*dir || a.title.localeCompare(b.title);
   });
   const sa=key=> atlasHlSort.key===key ? (atlasHlSort.dir<0?' ▼':' ▲') : '';
-  const cell='display:grid;grid-template-columns:30px 30px 34px 1fr 50px 90px;gap:8px;align-items:center;padding:5px 9px';
-  let html='<div style="'+cell+';position:sticky;top:0;background:var(--panel,#1a1a1a);border-bottom:1px solid var(--line);font-weight:600;font-size:11px;text-transform:uppercase;opacity:.75">'
-    +'<span data-sort="trk" title="Highlight: ring the map in-game (click to sort)" style="cursor:pointer">&#9745;'+sa('trk')+'</span>'
-    +'<span data-sort="nav" title="Nav-to: draw a route to it (click to sort)" style="cursor:pointer">&#8674;'+sa('nav')+'</span>'
-    +'<span data-sort="arw" title="Arrow: edge arrow toward it when off-screen (click to sort)" style="cursor:pointer">&#10148;'+sa('arw')+'</span>'
+  let html='<div class="atlasRule" style="position:sticky;top:0;z-index:1;background:var(--panel);border-bottom:1px solid var(--line);font-weight:600;font-size:11px">'
+    +'<span data-sort="trk" title="Ring matching maps">Highlight'+sa('trk')+'</span>'
+    +'<span data-sort="nav" title="Draw routes">Route'+sa('nav')+'</span>'
+    +'<span data-sort="arw" title="Point to off-screen maps">Arrow'+sa('arw')+'</span>'
     +'<span data-sort="title" style="cursor:pointer">Title'+sa('title')+'</span>'
     +'<span data-sort="count" style="cursor:pointer;text-align:right">Count'+sa('count')+'</span>'
     +'<span data-sort="cat" style="cursor:pointer">Category'+sa('cat')+'</span></div>';
   html+=rows.map(r=>{
-    const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=atlasArrow.has(key);
-    return '<div class="hlrow" data-tag="'+esc(r.title)+'" title="click row = toggle Highlight" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:rgba(60,160,255,.14)':'')+'">'
-      +'<span style="font-size:15px">'+(trk?'☑':'☐')+'</span>'
-      +'<span class="hlnav" data-tag="'+esc(r.title)+'" title="toggle nav-to (route)" style="font-size:15px;cursor:pointer;color:'+(nav?'#3ddc97':'#4a525c')+'">&#8674;</span>'
-      +'<span class="hlarw" data-tag="'+esc(r.title)+'" title="toggle off-screen arrow" style="font-size:15px;cursor:pointer;color:'+(arw?'#e0b341':'#4a525c')+'">➤</span>'
+    const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=arrows.has(key);
+    const toggle=(name,on,cls,disabled=false)=>'<input type="checkbox" class="'+cls+'" aria-label="'+name+' '+esc(r.title)+'" title="'+(disabled?'Switch to Custom to edit arrows':name)+'"'+(on?' checked':'')+(disabled?' disabled':'')+'>';
+    return '<div class="hlrow atlasRule" data-tag="'+esc(r.title)+'" style="cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:rgba(60,160,255,.14)':'')+'">'
+      +toggle('Highlight',trk,'hltrk')+toggle('Route',nav,'hlnav')+toggle('Arrow',arw,'hlarw',mode!=='custom')
       +'<span title="'+esc(r.desc||r.title)+'">'+esc(r.title)+'</span>'
       +'<span class="amono" style="text-align:right">'+r.count+'</span>'
       +'<span>'+catBadge(r.cat)+'</span></div>';
   }).join('');
   box.innerHTML=html;
   $$('#atlasHlTable [data-sort]').forEach(h=>h.onclick=()=>{ const key=h.dataset.sort; if(atlasHlSort.key===key) atlasHlSort.dir*=-1; else atlasHlSort={key,dir:(key==='count'||key==='trk'||key==='nav'||key==='arw')?-1:1}; renderAtlasHighlight(d); });
-  $$('#atlasHlTable .hlnav[data-tag]').forEach(a=>a.onclick=e=>{
-    e.stopPropagation(); const key=a.dataset.tag.toLowerCase();
-    if(atlasNav.has(key)) atlasNav.delete(key); else atlasNav.add(key);
-    renderAtlasHighlight(d); postAtlasHighlight();
-  });
-  $$('#atlasHlTable .hlarw[data-tag]').forEach(a=>a.onclick=e=>{
-    e.stopPropagation(); const key=a.dataset.tag.toLowerCase();
-    if(atlasArrow.has(key)) atlasArrow.delete(key); else atlasArrow.add(key);
-    renderAtlasHighlight(d); postAtlasHighlight();
-  });
-  $$('#atlasHlTable .hlrow[data-tag]').forEach(row=>row.onclick=()=>{
+  $$('#atlasHlTable .hlrow[data-tag]').forEach(row=>row.onclick=e=>{
     const key=row.dataset.tag.toLowerCase();
-    if(atlasHl.has(key)) atlasHl.delete(key); else atlasHl.add(key);
+    const set=e.target.matches('.hlarw')?atlasArrow:e.target.matches('.hlnav')?atlasNav:atlasHl;
+    if(set.has(key)) set.delete(key); else set.add(key);
     renderAtlasHighlight(d); postAtlasHighlight();
   });
-  updateHlCount();
 }
-// Active-rule chips: one removable chip per tag that has any toggle on, showing which (✓⇢➤). Click ✕ to drop it.
-function updateHlCount(){
+// Show only effective rules. The saved custom list stays separate when arrows follow highlights.
+function updateHlCount(arrows){
   const box=$('#atlasActive'); if(!box) return;
-  const keys=new Set([...(atlasHl||[]),...(atlasNav||[]),...(atlasArrow||[])]);
+  const keys=new Set([...atlasHl,...atlasNav,...arrows]);
   if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No active rules &mdash; click a row or a Quick set.</span>'; return; }
   // Recover original-case titles from the data.
   const titleOf={}; (atlasData?atlasFilterRows(atlasData):[]).forEach(r=>titleOf[r.title.toLowerCase()]=r.title);
-  const chip=k=>{ const t=titleOf[k]||k; const marks=(atlasHl.has(k)?'<span title="Highlight">&#9745;</span>':'')+(atlasNav.has(k)?'<span style="color:#3ddc97" title="Nav">&#8674;</span>':'')+(atlasArrow.has(k)?'<span style="color:#e0b341" title="Arrow">&#10148;</span>':'');
+  const chip=k=>{ const t=titleOf[k]||k; const marks=(atlasHl.has(k)?'<span title="Highlight">&#9745;</span>':'')+(atlasNav.has(k)?'<span style="color:#3ddc97" title="Nav">&#8674;</span>':'')+(arrows.has(k)?'<span style="color:#e0b341" title="Arrow">&#10148;</span>':'');
     return '<span class="achip" data-k="'+esc(k)+'" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;margin:0 5px 5px 0;border:1px solid var(--line);border-radius:12px;font-size:12px;background:rgba(60,160,255,.10)">'+marks+'<b>'+esc(t)+'</b><span class="achipx" data-k="'+esc(k)+'" style="cursor:pointer;opacity:.6;font-weight:700">&times;</span></span>'; };
   box.innerHTML=[...keys].sort().map(chip).join('');
-  $$('#atlasActive .achipx').forEach(x=>x.onclick=()=>{ const k=x.dataset.k; atlasHl.delete(k); atlasNav.delete(k); atlasArrow.delete(k); renderAtlasHighlight(atlasData); postAtlasHighlight(); });
+  $$('#atlasActive .achipx').forEach(x=>x.onclick=()=>{ const k=x.dataset.k; atlasHl.delete(k); atlasNav.delete(k); if(arrows===atlasArrow) atlasArrow.delete(k); renderAtlasHighlight(atlasData); postAtlasHighlight(); });
 }
 // Push the active rules (original-case) to the overlay.
 async function postAtlasHighlight(){
@@ -2205,7 +2233,13 @@ async function postAtlasHighlight(){
   }
   try{ await fetch('/api/atlas-highlight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules})}); }catch(e){}
 }
-$('#atlasHlClear')?.addEventListener('click',()=>{ atlasHl.clear(); atlasNav.clear(); atlasArrow.clear(); if(atlasData) renderAtlasHighlight(atlasData); postAtlasHighlight(); });
+$('#atlasArrowClear').onclick=()=>{ atlasArrow.clear(); renderAtlasHighlight(atlasData); postAtlasHighlight(); };
+$('#atlasHlClear').onclick=()=>{
+  if(!atlasData) return;
+  atlasHl.clear(); atlasNav.clear();
+  if($('#atlasArrowMode').value==='custom') atlasArrow.clear();
+  renderAtlasHighlight(atlasData); postAtlasHighlight();
+};
 $('#atlasHlFilter')?.addEventListener('input',()=>{ if(atlasData) renderAtlasHighlight(atlasData); });
 $('#atlasHlSelOnly')?.addEventListener('click',e=>{ atlasHlSelOnly=!atlasHlSelOnly; e.target.classList.toggle('on',atlasHlSelOnly); if(atlasData) renderAtlasHighlight(atlasData); });
 $('#atlasHelp')?.addEventListener('click',()=>{ const b=$('#atlasHelpBox'); if(b) b.hidden=!b.hidden; });
@@ -2223,7 +2257,7 @@ const ATLAS_PRESETS={
 };
 $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
   const p=ATLAS_PRESETS[b.dataset.preset]; if(!p||!atlasData) return;
-  atlasFilterRows(atlasData).filter(p.m).forEach(r=>{ const k=r.title.toLowerCase(); if(p.trk)atlasHl.add(k); if(p.nav)atlasNav.add(k); if(p.arw)atlasArrow.add(k); });
+  atlasFilterRows(atlasData).filter(p.m).forEach(r=>{ const k=r.title.toLowerCase(); if(p.trk)atlasHl.add(k); if(p.nav)atlasNav.add(k); if(p.arw && $('#atlasArrowMode').value==='custom')atlasArrow.add(k); });
   renderAtlasHighlight(atlasData); postAtlasHighlight();
 }));
 
