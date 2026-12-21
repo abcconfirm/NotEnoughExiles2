@@ -483,28 +483,23 @@ public static class Poe2
         public const int DescriptorName = 0x08;
     }
 
-    // Steam 27464856: distinct parents, confirmed by walking up from both (0,-20) elements.
-    // Runtime discovery still uses DefaultShift to avoid hardcoding this UI hierarchy.
+    // Verified live: Tab and the corner map are siblings. Another (0,-20) map has a hidden parent.
     public static class ImportantUi
     {
-        public const int LargeMapParent = 0x9C8;
-        public const int MiniMapParent = 0x808;
+        public const int MapParent = 0x808;
     }
 
     public static class MapParent
     {
-        public const int LargeMapPtr = 0x300;
-        public const int MiniMapPtr  = 0x28;
+        public const int LargeMapPtr = 0x368;
+        public const int MiniMapPtr  = 0x370;
     }
 
-    /// <summary>
-    /// Large and corner map elements carry the same DefaultShift signature (0,-20).
-    /// </summary>
     public static class MapUiElement
     {
         public const int Pins         = 0x308; // Steam 1.0: vector of 28-byte native map markers.
         public const int Shift        = 0x350; // ✓ StdTuple2D<float>. 2026-09-05 league patch shifted -0x18 (was 0x368).
-        public const int DefaultShift = 0x358; // ✓ StdTuple2D<float> (0,-20). 2026-09-05 league patch shifted -0x18 (was 0x370).
+        public const int DefaultShift = 0x358; // ✓ StdTuple2D<float> (0,-20) on Tab, (0,0) on the minimap. 2026-09-05 league patch shifted -0x18 (was 0x370).
         public const int Zoom         = 0x394; // Steam 1.0: tracks the Map Zoom slider (0.5 to 1.5).
     }
 

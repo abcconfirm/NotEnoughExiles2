@@ -49,7 +49,7 @@ internal static class RecoveryVerify
         var playerGrid = live.PlayerGrid(player);
         var tilePaths = live.TilePaths(area);
         var entities = live.Entities(area, player);
-        var map = live.ReadMap(inGameState, area);
+        var map = live.ReadMap(inGameState);
 
         var areaOk = AsciiCode(code) && level is >= 1 and <= 100 && areaId != 0;
         var playerOk = playerGrid is { } grid && float.IsFinite(grid.X) && float.IsFinite(grid.Y) &&

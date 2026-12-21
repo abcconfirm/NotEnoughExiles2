@@ -61,10 +61,6 @@ public sealed class RadarSettings
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
-    // Experimental opt-in (default off): while a side item panel and the Tab map are open, keep drawing
-    // the map overlay using the live MapUi.Shift unchanged instead of hiding the map layers. Enable only
-    // after manual testing confirms the game updates MapUi.Shift for the panel layout.
-    public bool ExperimentalFollowPanelMapShift { get; set; } = false;
 
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;

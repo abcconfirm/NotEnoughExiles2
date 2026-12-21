@@ -1474,7 +1474,7 @@ public sealed class RadarApp : IDisposable
                 player = playerGrid;
                 playerWorld = playerWorldPos;
             }
-            map = _liveRender.ReadMap(inGameState, areaInstance);
+            map = _liveRender.ReadMap(inGameState);
             // Player name reads a StdWString (allocates a string) — read it only when the local-player
             // pointer changes (i.e. once per session), not every render frame.
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
@@ -1603,13 +1603,10 @@ public sealed class RadarApp : IDisposable
         var monoliths = worldFresh && mr.AreaHash == _areaHash
             ? mr.Markers : (IReadOnlyList<MonolithMarker>)Array.Empty<MonolithMarker>();
 
-        // Panel-aware map visibility: suppress the map bundle over open GUI panels (or while the
-        // atlas replaces it) without touching non-map overlays; Tab changes apply on this live read.
-        var mapOverlay = inGame
-            ? MapPanelPolicy.Decide(map.IsVisible, ar.Open, _gamePanels.Open,
-                _settings.ExperimentalFollowPanelMapShift, MapPanelPolicy.HasMapTransform(map))
-            : new MapOverlayDecision(MapOverlayMode.Hidden, GamePanelKind.None, GamePanelKind.None, false);
-        _mapVisible = mapOverlay.DrawMap;
+        var panels = _gamePanels.Open;
+        var mapOverlay = MapPanelPolicy.Decide(map, ar.Open, panels);
+        // Keep item hover cards working while the radar occupies the other side of the screen.
+        _mapVisible = mapOverlay.DrawMap && map.IsVisible && (panels & MapPanelPolicy.SidePanels) == 0;
 
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
@@ -1627,7 +1624,7 @@ public sealed class RadarApp : IDisposable
         var drawActive = realActive || _settings.AlwaysShowOverlay;
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
         var grindHud = MapGrindTracker.HudVisible(_settings.Grind.Enabled, _settings.Grind.ShowHud,
-            inGame, ar.Open, mapOverlay.OpenPanels | _gamePanels.Open, _grindHud?.HasActiveMap == true)
+            inGame, ar.Open, panels, _grindHud?.HasActiveMap == true)
             ? _grindHud : null;
         var ctx = new RenderContext(
             InGame: inGame,
@@ -1729,7 +1726,7 @@ public sealed class RadarApp : IDisposable
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
             Guidance: worldFresh && realActive && !ar.Open ? snap.Guidance : null,
-            MapOverlay: mapOverlay.Mode,
+            MapOverlay: mapOverlay,
             GrindHud: grindHud);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss

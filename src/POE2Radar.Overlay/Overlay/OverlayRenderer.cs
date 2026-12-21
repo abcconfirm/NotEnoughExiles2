@@ -140,13 +140,16 @@ public sealed class OverlayRenderer : IDisposable
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
-                var mapOverlay = ctx.MapOverlay ??
-                    (ctx.Map.IsVisible ? MapOverlayMode.Map : MapOverlayMode.WorldPaths);
-                if (mapOverlay == MapOverlayMode.Map)
-                    DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
-                else if (mapOverlay == MapOverlayMode.WorldPaths)
-                    DrawPathsWorld(rt, ctx);               // ground waypoints + lines when the map is closed
-                // Hidden: a panel suppresses the map bundle; non-map overlays below still draw.
+                if (ctx.MapOverlay.DrawWorldPaths)
+                    DrawPathsWorld(rt, ctx);
+                if (ctx.MapOverlay.DrawMap && MapPanelPolicy.TryProject(ctx.Map, ctx.WindowWidth, ctx.WindowHeight,
+                    ctx.OffsetX, ctx.OffsetY, out var clip, out var center))
+                {
+                    rt.PushAxisAlignedClip(new Vortice.RawRectF(clip.X, clip.Y, clip.X + clip.Width, clip.Y + clip.Height),
+                        Vortice.Direct2D1.AntialiasMode.Aliased);
+                    try { DrawMap(rt, ctx, center, clip); }
+                    finally { rt.PopAxisAlignedClip(); }
+                }
 
                 // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
                 // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
@@ -1427,12 +1430,12 @@ public sealed class OverlayRenderer : IDisposable
     /// <summary>Clamp a 0..1 channel to a 0..255 byte (rounded).</summary>
     private static byte ToByte(float f) => (byte)Math.Clamp((int)MathF.Round(f * 255f), 0, 255);
 
-    private void DrawMap(ID2D1RenderTarget rt, RenderContext ctx)
+    private void DrawMap(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 center, Poe2Live.MapRect clip)
     {
-        // MapCenter = window center + DefaultShift(0,-20) + Shift + manual offset (no panel offset added).
-        var centerTuple = MapPanelPolicy.MapCenter(
-            ctx.WindowWidth, ctx.WindowHeight, ctx.Map, ctx.OffsetX, ctx.OffsetY);
-        var center = new NumVec2(centerTuple.X, centerTuple.Y);
+        var mini = ctx.Map.MinimapVisible;
+        bool OutsideMinimap(NumVec2 p) => mini && (p.X < clip.X - 4 || p.X > clip.X + clip.Width + 4 ||
+            p.Y < clip.Y - 4 || p.Y > clip.Y + clip.Height + 4);
+
         var scale = ctx.Map.Zoom * (ctx.WindowHeight / 677f) * ctx.ScaleMul;
         var player = ctx.PlayerGrid;
 
@@ -1470,15 +1473,18 @@ public sealed class OverlayRenderer : IDisposable
             if (ctx.HideJunk && JunkFilter.IsJunk(e.Metadata)) continue;
             if (ctx.CampaignMarkers?.SuppressedDuplicates.Contains(e.Id) == true) continue;
 
+            var p = Project(e.Grid, player, center, scale);
+            if (OutsideMinimap(p)) continue;
             var rule = ctx.Resolve?.Invoke(e);
             if (rule?.Hide == true) continue;
             var objective = ctx.CampaignMarkers?.Labels.GetValueOrDefault(e.Id);
             var fallback = ctx.Styles.Landmark;
             if (rule == null && (objective == null || !fallback.Enabled)) continue;
 
-            var p = Project(new NumVec2(e.Grid.X, e.Grid.Y), player, center, scale);
+            var size = rule?.Size ?? fallback.Size;
             _bStyle!.Color = ParseColor(rule?.Color ?? fallback.Color, rule?.Opacity ?? fallback.Opacity);
-            DrawIcon(rt, rule?.Shape ?? fallback.Shape, p, rule?.Size ?? fallback.Size, _bStyle, filled: true);
+            DrawIcon(rt, rule?.Shape ?? fallback.Shape, p, mini ? Math.Min(3f, size) : size, _bStyle, filled: true);
+            if (mini) continue;
             var label = string.IsNullOrEmpty(rule?.Label) ? objective : rule.Label;
             if (!string.IsNullOrEmpty(label))
                 rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
@@ -1495,15 +1501,17 @@ public sealed class OverlayRenderer : IDisposable
             var defColor = ParseColor(lmStyle.Color, lmStyle.Opacity);
             foreach (var lm in ctx.Landmarks)
             {
+                var p = Project(lm.Center, player, center, scale);
+                if (OutsideMinimap(p)) continue;
                 var tr = ctx.ResolveTile?.Invoke(lm.Path);
                 if (tr is { Hide: true }) continue;                 // a tile rule hides this landmark
                 if (tr is null && !lmStyle.Enabled) continue;       // no rule + default layer off → skip
                 var shape = tr?.Shape ?? lmStyle.Shape;
                 var color = tr != null ? ParseColor(tr.Color, tr.Opacity) : defColor;
                 var size  = tr?.Size ?? lmStyle.Size;
-                var p = Project(new NumVec2(lm.Center.X, lm.Center.Y), player, center, scale);
                 _bStyle!.Color = color;
-                DrawIcon(rt, shape, p, size, _bStyle, filled: true);
+                DrawIcon(rt, shape, p, mini ? Math.Min(4f, size) : size, _bStyle, filled: true);
+                if (mini) continue;
                 // Rule label wins; else curated friendly label (if enabled); else the derived name.
                 var label = tr?.Label is { Length: > 0 } rl ? rl
                           : (ctx.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name);
@@ -1516,15 +1524,16 @@ public sealed class OverlayRenderer : IDisposable
         // intent to navigate); not gated on ShowPath.
         DrawPaths(rt, ctx, player, center, scale);
 
-        // Runeshape monoliths: value-coloured ring + N badge + value/reward label.
-        DrawMonoliths(rt, ctx, player, center, scale);
-
-        // Classic Expedition explosive placement rings, pathing polyline, and red X warning remnants.
-        DrawExpeditionMap(rt, ctx, player, center, scale);
-
-        // Player blip on top (toggleable — some prefer no self-marker).
+        if (!mini)
+        {
+            DrawMonoliths(rt, ctx, player, center, scale);
+            DrawExpeditionMap(rt, ctx, player, center, scale);
+        }
         if (ctx.ShowPlayerBlip)
-            rt.FillEllipse(new Ellipse(center, 5f, 5f), _bPlayer!);
+        {
+            var radius = mini ? 3f : 5f;
+            rt.FillEllipse(new Ellipse(center, radius, radius), _bPlayer!);
+        }
     }
 
     /// <summary>

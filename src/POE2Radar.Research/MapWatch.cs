@@ -25,13 +25,17 @@ internal static class MapWatch
         if (gsSlot == 0) { Console.WriteLine("Chain not resolved."); return 1; }
 
         var live = new Poe2Live(reader, gsSlot);
-        if (!live.TryResolve(out var igs, out var area, out _)) return 1;
-        var projection = live.ReadMap(igs, area);
+        if (!live.TryResolve(out var igs, out _, out _)) return 1;
+        var projection = live.ReadMap(igs);
         var uiRoot = Ptr(reader, igs + live.MapRootOffset);
         if (uiRoot == 0) { Console.WriteLine("UiRoot null."); return 1; }
 
+        using var game = System.Diagnostics.Process.GetProcessById(process.ProcessId);
+        if (Win.GetClientRect(game.MainWindowHandle, out var rc) &&
+            MapPanelPolicy.TryProject(projection, rc.right, rc.bottom, 0, 0, out var clip, out var center))
+            Console.WriteLine($"Active {(projection.IsVisible ? "Tab" : "minimap")}: clip={clip}, center={center}");
         var maps = FindMapElements(reader, uiRoot);
-        Console.WriteLine($"\nUI root at state+0x{live.MapRootOffset:X}; projected map visible={projection.IsVisible}, zoom={projection.Zoom:F3}");
+        Console.WriteLine($"\nUI root at state+0x{live.MapRootOffset:X}; Tab={projection.IsVisible}, minimap={projection.MinimapVisible}, HUD hidden={projection.HudHidden}, zoom={projection.Zoom:F3}");
         Console.WriteLine($"Map elements (DefaultShift@+0x{Poe2.MapUiElement.DefaultShift:X} == (0,-20)): {maps.Count}");
         foreach (var m in maps)
         {
@@ -48,6 +52,9 @@ internal static class MapWatch
 
         Console.WriteLine($"\nToggle the in-game map (Tab) a few times over the next {seconds}s...\n");
 
+        var panel = Ptr(reader, uiRoot + Poe2.ImportantUi.MapParent);
+        var mini = panel == 0 ? 0 : Ptr(reader, panel + Poe2.MapParent.MiniMapPtr);
+        if (mini != 0 && !maps.Contains(mini)) maps.Add(mini);
         var baseline = new Dictionary<nint, byte[]>();
         foreach (var m in maps)
         {
@@ -60,6 +67,12 @@ internal static class MapWatch
         var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (DateTime.UtcNow < deadline)
         {
+            var current = live.ReadMap(igs);
+            if (current != projection)
+            {
+                Console.WriteLine(current);
+                projection = current;
+            }
             foreach (var m in maps)
             {
                 var buf = new byte[WinLen];

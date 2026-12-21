@@ -430,8 +430,7 @@ public sealed record RenderContext(
     CampaignMapMarkers? CampaignMarkers = null,
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
     StashValueSettings? StashValueConfig = null,
-    // Panel-aware map bundle mode; null keeps the legacy Map.IsVisible -> Map / WorldPaths switch.
-    MapOverlayMode? MapOverlay = null,
+    MapOverlayDecision MapOverlay = default,
     // Optional immutable HUD snapshot (preformatted at world rate; null when disabled/hidden/not in map).
     GrindHudSnapshot? GrindHud = null,
     GuidancePrompt? Guidance = null);

@@ -76,50 +76,24 @@ The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot
 gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
 need a corresponding loaded encounter for independent confirmation on this build.
 
-## Panel-aware map visibility (2026-12-20)
+## Tab map and minimap (2026-12-21)
 
-The Tab map overlay now reacts to already-detectable game GUI panels using only validated reads
-and existing panel signals (no new offsets, speculative reads, pixel shifts or dependencies).
+Live Tab toggles confirmed that GameUi +808 points to the gameplay viewport. Its +368
+child is the zero-size Tab anchor and +370 is the corner minimap. Both use height-scaled
+UI coordinates. The Tab default shift is (0, -20), the corner default is (0, 0). The
+other (0, -20) candidate at GameUi +9C8 then +300 kept its local visibility bit set under
+a hidden parent. Counting visible candidates misidentifies the active map.
 
-- **Coverage:** Ritual rewards / War Spoils / War Provisions (visible-tree signature text, cached
-  signature anchors), Runeforge (`Poe2Runeforge.PanelOpen` with cached live-validated panel
-  element), Currency Exchange (structural `Poe2CurrencyExchange` panel with cached element
-  validation and same-tick observation reuse), Inventory / Stash / Vendor (existing
-  `ScanOpenItemPanels` / `UiItemPanelClassifier` labels and geometry; both sides supported) and
-  Atlas (existing Atlas branch; radar map already replaced by atlas marks/routes).
-- **Behavior:** fullscreen/reward/exchange panels hide the radar map bundle while open and also
-  hide the closed-Tab world-path fallback so navigation lines never draw over blocking shops or
-  panels; closing restores normal paths. Side item panels conservatively hide both map layers and
-  closed-Tab world paths by default because the game's inventory/panel map shift is not available
-  through a validated field. Non-map overlays (reward price labels/chips, hover cards,
-  stash/vendor highlights, Exchange depth card, loot tags, noninteractive advisor overlays, Atlas)
-  remain drawn. `MapPanelPolicy.MapCenter` uses only `MapUi.Shift` (+ existing
-  DefaultShift/manual calibration), so game-reflected shifts are never double-applied.
-- **Experimental path (default off):** `RadarSettings.ExperimentalFollowPanelMapShift` allows
-  pure side-panel states to keep the open Tab map drawn against the live `MapUi.Shift` only when
-  `MapPanelPolicy.HasMapTransform` sees a valid live map transform; a missing/invalid transform,
-  closed Tab, or any fullscreen panel still hides. This remains unvalidated live until manual
-  testing shows whether `MapUi.Shift` includes the side-panel shift.
-- **Detection/recovery:** panel detection uses the existing throttled single-flight background
-  item-panel scan plus cached element visibility checks each world tick. Cached anchors and cached
-  Runeforge/Exchange panel elements are hierarchy-validated against live `UiElement`
-  flags/self/parent chain, so close, panel-to-panel transitions, Tab changes and area changes
-  clear/restore without waiting for the next full scan. Heavy discovery (Runeforge fingerprint
-  walk, Exchange probe, item-panel scan) is throttled; same-tick Runeforge/Exchange feature reads
-  are reused when safe and panel detection still runs with optional item/pricing features off.
-- **Unsupported / assumptions:** the item-panel classifier needs readable item slots (an empty
-  stash/inventory tab may not classify); other non-item fullscreen dialogs are not covered.
-  Detection assumes the existing validated UI element fields (`UiElement.Flags`, `Parent`,
-  `Self`, `Children`, `Text`, `MapUiElement.Shift`) remain correct. Synthetic offline fixtures
-  live in `tests/MarketAndAtlas/PanelMapRegression.cs` and cover open/close, Tab open/closed,
-  absent/invalid transform, Atlas priority, repeated panel transitions and feature-off detection.
-- **Pending manual validation:** with PoE2 live (not performed in this offline work), verify
-  Ritual rewards / War Spoils / War Provisions, Runeforge, Currency Exchange and
-  inventory/stash/vendor (single and both sides) hide both Tab map layers and closed-Tab world
-  paths, restore normal paths on close, preserve reward chips/hover/Exchange/advisor overlays and
-  Atlas priority, and check close responsiveness across panel switches, Tab toggles and area
-  changes. Confirm whether the live game actually updates `MapUi.Shift` for side-panel layout
-  before enabling `ExperimentalFollowPanelMapShift`; keep it off by default until validated.
+Opening a side panel changed the viewport width and sometimes its X origin while
+the pan stayed at zero. Use the viewport midpoint for Tab and the minimap's own
+parent-relative rectangle for the corner. Read the current pointers every frame.
+The slower item classifier still controls hover and ground-route behavior.
+
+After a patch, run `--map-probe` to check the active clip and center, then `--map-watch`
+while toggling Tab and opening panels on either side. Check for opposite visibility
+bits, matching child-to-parent pointers, and restoration of the original bounds on
+close. The structural search for (0, -20) alone cannot identify the corner map.
+The synthetic transitions are in `tests/MarketAndAtlas/PanelMapRegression.cs`.
 
 ## v0.20.0 feature integration
 
@@ -244,7 +218,7 @@ observations come from the running Steam client. All offsets are hexadecimal.
 | --- | --- |
 | Core state | State +290 reaches AreaInstance, +308 GameUi and +328 the camera controller. Area +5D0 points to the player vector's inline storage at +5E8 here. Keep the vector lookup. Area +750 produced 54 entities including 17 POIs in Shoreline Hideout. The terrain at +940 produced an 898 × 1035 grid. |
 | Area identity | The community area hash at +12C and our client instance sequence at +8E0 are different. The API's historical `areaHash` field uses the latter for cache invalidation. A revisit can change it without changing the layout. |
-| UI | The two map elements had different parents. The large map followed GameUi +9C8 → +300 and the minimap followed +808 → +28. Both had default shift (0, −20) at +358 and zoom 0.5 at +394. Keep structural discovery. Hovering Ange resolved `Metadata/NPC/Hideout/Ange` through state +2F0 → +3F0 → +A8 and cleared over UI. The old +310 returned an invalid entity. |
+| UI | The two initial (0, -20) candidates both had zoom 0.5 at +394. See the corrected Tab and minimap identification above. Hovering Ange resolved `Metadata/NPC/Hideout/Ange` through state +2F0 → +3F0 → +A8 and cleared over UI. The old +310 returned an invalid entity. |
 | Atlas catalog | The previous prefix scan picked up 16 MapKeyTier item rows. Area +B0 is the WorldAreas.dat holder. Check its file name at +08 and read the row vector through +28. Its 558 rows used stride 2E0. Verify that the current area row at area +A8 belongs to the vector. The code and localized name pointers are at +00 and +08. |
 | Atlas nodes | The character had 670 distinct grids at node +348 and 126 distinct area codes via node +320. The canvas vector moved from +5E8 to +5F8. All 1,007 edges had both endpoints on known grids, covering 669 nodes. Each edge spans 20 decimal bytes with endpoints at +04 and +0C. A badge child's name moved to +2C8. This restored three Deadly Map Boss tags. Four routes were published from accessible nodes. No player marker was available in the hideout. |
 | Exchange | Panel +490 held the visible depth ladder. Reverse +478 was empty. Validate the +4A8 ratio label against child 14 and read quantity from child 8 (decimal indices). At 324 Exalted per Chaos the top row held 2,592 Exalted, enough for eight Chaos. The other four rates were 164, 163, 160 and 157. Skip the zero/zero remainder. No order was submitted. The reverse market still needs its own live check. |
@@ -597,5 +571,5 @@ puts these at `+10` and `+750` / `+760`, respectively.
 | Cached signature slots while waiting for a loaded area | Adopted in the launch watcher. It scans once per attached client and polls the chain. |
 | Vitals on the render reader | Adopted. The render loop now uses its own reader and cache while the world loop reads independently. |
 | Map size and visibility diagnostics | Adapted into `--map-probe` and the Tab toggle capture. Use the samples to verify the fork's corner widget and ultrawide layout behavior in 1.0. |
-| Terrain height, corner minimap rendering, sleeping POIs | Useful follow-up candidates after a live baseline. Height sampling and sleeping entities each add an independent read path. |
+| Terrain height and sleeping POIs | Useful follow-up candidates after a live baseline. Height sampling and sleeping entities each add an independent read path. |
 | Atlas badge content and completion | Useful targeted probes after reaching the Atlas. The prior-season node fields and badge tree need live confirmation. |

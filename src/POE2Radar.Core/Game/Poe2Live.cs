@@ -89,7 +89,11 @@ public sealed partial class Poe2Live
         public float HpFraction => HpMax > 0 ? Math.Clamp((float)HpCur / HpMax, 0f, 1f) : 1f;
     }
 
-    public readonly record struct MapUi(bool IsVisible, float ShiftX, float ShiftY, float Zoom);
+    public readonly record struct MapRect(float X, float Y, float Width, float Height);
+
+    // IsVisible retains its meaning for /state: only the large Tab map.
+    public readonly record struct MapUi(bool IsVisible, float ShiftX, float ShiftY, float Zoom,
+        MapRect Bounds = default, bool MinimapVisible = false, bool HudHidden = false);
 
     /// <summary>A static tile-based landmark: a notable terrain feature and its grid centroid.
     /// <paramref name="CuratedName"/> is an optional curated friendly label (null when none matches);
@@ -1044,8 +1048,6 @@ public sealed partial class Poe2Live
     }
 
     private readonly List<nint> _mapEls = new();
-    private readonly HashSet<nint> _everHidden = new();  // elements observed with visible-bit clear
-    private readonly HashSet<nint> _everVisible = new(); // elements observed with visible-bit set
     private nint _mapCacheKey = -1;
 
     public const string SupplyChestMetadata = "Metadata/Chests/Conquerors/SuppliesChest";
@@ -1166,55 +1168,89 @@ public sealed partial class Poe2Live
     private static bool ValidPinGrid(NumVec2 grid) =>
         grid.X is >= 0 and < 16383.5f && grid.Y is >= 0 and < 16383.5f;
 
-    /// <summary>
-    /// The map elements are discovered once per area. The map is open when an element that has been
-    /// observed both visible and hidden is currently visible. Read its live projection fields, or
-    /// use the first map element and visible-element count until a toggle has been observed.
-    /// </summary>
-    public MapUi ReadMap(nint inGameState, nint areaInstance)
+    // The parent is the gameplay viewport, which moves and shrinks with side panels.
+    // Tab is a zero-size anchor at its center. The minimap has its own rectangle.
+    public MapUi ReadMap(nint inGameState)
     {
-        EnsureMapElements(inGameState, areaInstance);
+        var root = Ptr(inGameState + Poe2.InGameState.UiRoot);
+        if (root == 0) return default;
+        var panel = Ptr(root + Poe2.ImportantUi.MapParent);
+        if (panel == 0 || !_reader.TryReadStruct<MapPanel>(panel, out var view) ||
+            !view.Ui.Matches(panel, root)) return default;
 
-        var visibleCount = 0;
-        var any = false; MapUi anyUi = default;
-        var sawToggler = false; var togglerVisible = false; var haveTogglerUi = false; MapUi togglerUi = default;
-        foreach (var el in _mapEls)
-        {
-            if (!TryReadMapElement(el, out var vis, out var sx, out var sy, out var zoom)) continue;
-            var ui = new MapUi(vis, sx, sy, zoom);
-            if (vis) { _everVisible.Add(el); visibleCount++; } else _everHidden.Add(el);
-            if (!any) { any = true; anyUi = ui; }
+        if (!TryMap(view.Tab, panel, -20f, out var map)) return default;
+        if (!view.Ui.Visible) return new(false, 0, 0, map.Zoom, HudHidden: true);
+        var bounds = view.Ui.Rect();
+        if (map.Ui.Visible)
+            return new(true, map.Shift.X, map.Shift.Y, map.Zoom, bounds);
 
-            // A genuine toggler has been seen in BOTH states; permanently-on/off elements never qualify.
-            if (_everVisible.Contains(el) && _everHidden.Contains(el))
-            {
-                sawToggler = true;
-                if (vis) togglerVisible = true;
-                if (vis || !haveTogglerUi) { togglerUi = ui; haveTogglerUi = true; }
-            }
-        }
-        if (!any)
-        {
-            _mapEls.Clear();
-            _everHidden.Clear();
-            _everVisible.Clear();
-            return default;
-        }
-
-        // No toggle observed yet this area: the open minimap lights up one element beyond the
-        // always-on baseline, so >=2 visible ≈ open. Superseded as soon as a real toggle is seen.
-        var projection = haveTogglerUi ? togglerUi : anyUi;
-        return projection with { IsVisible = sawToggler ? togglerVisible : visibleCount >= 2 };
+        if (!TryMap(view.Mini, panel, 0f, out var mini) || !mini.Ui.Visible)
+            return new(false, 0, 0, map.Zoom);
+        var corner = mini.Ui.Rect();
+        if (corner.X < -1 || corner.Y < -1 || corner.X + corner.Width > bounds.Width + 1 ||
+            corner.Y + corner.Height > bounds.Height + 1) return new(false, 0, 0, map.Zoom);
+        return new(false, mini.Shift.X, mini.Shift.Y, mini.Zoom,
+            corner with { X = corner.X + bounds.X, Y = corner.Y + bounds.Y }, true);
     }
 
+    private bool TryMap(nint address, nint panel, float defaultY, out MapElement map)
+    {
+        map = default;
+        return address != 0 && _reader.TryReadStruct(address, out map) &&
+            map.Ui.Matches(address, panel) && map.DefaultShift == new NumVec2(0, defaultY) &&
+            map.Zoom is > 0.05f and < 8f && float.IsFinite(map.Shift.X) && float.IsFinite(map.Shift.Y);
+    }
+
+    // One read per element keeps position and size together during panel transitions.
+    [StructLayout(LayoutKind.Explicit)]
+    private struct MapLayout
+    {
+        [FieldOffset(Poe2.UiElement.Self)] public nint Self;
+        [FieldOffset(Poe2.UiElement.Parent)] public nint Parent;
+        [FieldOffset(Poe2.UiElement.RelativePos)] public NumVec2 Position;
+        [FieldOffset(Poe2.UiElement.PositionModifier)] public NumVec2 Modifier;
+        [FieldOffset(Poe2.UiElement.LocalScaleMul)] public float Scale;
+        [FieldOffset(Poe2.UiElement.Flags)] public uint Flags;
+        [FieldOffset(Poe2.UiElement.ScaleIndex)] public byte Index;
+        [FieldOffset(Poe2.UiElement.SizeW)] public NumVec2 Size;
+
+        public readonly bool Visible => (Flags & (1u << Poe2.UiElement.FlagVisibleBit)) != 0;
+        public readonly bool Matches(nint self, nint parent) => Self == self && Parent == parent && Index == 2;
+
+        // Both maps use height-scaled UI units (1600 per window height).
+        public readonly MapRect Rect()
+        {
+            var pos = Position;
+            if ((Flags & (1u << Poe2.UiElement.FlagModifyPosBit)) != 0) pos += Modifier;
+            var scale = Scale == 0 ? 1f : Scale;
+            return new(pos.X * scale, pos.Y * scale, Size.X * scale, Size.Y * scale);
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct MapPanel
+    {
+        [FieldOffset(0)] public MapLayout Ui;
+        [FieldOffset(Poe2.MapParent.LargeMapPtr)] public nint Tab;
+        [FieldOffset(Poe2.MapParent.MiniMapPtr)] public nint Mini;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct MapElement
+    {
+        [FieldOffset(0)] public MapLayout Ui;
+        [FieldOffset(Poe2.MapUiElement.Shift)] public NumVec2 Shift;
+        [FieldOffset(Poe2.MapUiElement.DefaultShift)] public NumVec2 DefaultShift;
+        [FieldOffset(Poe2.MapUiElement.Zoom)] public float Zoom;
+    }
+
+    // Structural discovery remains on the world thread for native supply chest pins.
     private void EnsureMapElements(nint inGameState, nint areaInstance)
     {
         if (areaInstance != _mapCacheKey)
         {
             _mapCacheKey = areaInstance;
             _mapEls.Clear();
-            _everHidden.Clear();
-            _everVisible.Clear();
             _retryMapRootsAt = 0;
         }
         if (_mapEls.Count == 0 && Environment.TickCount64 >= _retryMapRootsAt)
@@ -1273,23 +1309,6 @@ public sealed partial class Poe2Live
             if (!float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) continue;
             _mapEls.Add(el);
         }
-    }
-
-    private bool TryReadMapElement(nint el, out bool visible, out float shiftX, out float shiftY, out float zoom)
-    {
-        visible = false; shiftX = shiftY = zoom = 0;
-        // Shift, DefaultShift and Zoom are adjacent: one read covers all three (was 4 reads/element/frame).
-        Span<byte> body = stackalloc byte[Poe2.MapUiElement.Zoom + 4 - Poe2.MapUiElement.Shift];
-        if (_reader.TryReadBytes(el + Poe2.MapUiElement.Shift, body) != body.Length) return false;
-        var shift = Poe2.MapUiElement.Shift;
-        var defaultShiftY = Poe2.MapUiElement.DefaultShift + 4 - shift;
-        if (BitConverter.ToSingle(body[defaultShiftY..]) != -20f) return false;
-        shiftX = BitConverter.ToSingle(body);
-        shiftY = BitConverter.ToSingle(body[4..]);
-        zoom = BitConverter.ToSingle(body[(Poe2.MapUiElement.Zoom - shift)..]);
-        if (!float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) return false;
-        visible = IsVisible(el);
-        return true;
     }
 
     /// <summary>Element's own visibility bit (0x0B of Flags). Note: full visibility is hierarchical.</summary>
