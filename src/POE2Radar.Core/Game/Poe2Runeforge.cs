@@ -217,13 +217,23 @@ public sealed class Poe2Runeforge
 
     private static void ParseNameCount(string raw, out int count, out string name)
     {
-        count = 1; name = raw?.Trim() ?? "";
+        count = 1; name = raw.Trim();
+        if (name.Contains('[')) name = ItemModTranslator.CleanTags(name);
         if (name.Length == 0) return;
         var i = 0;
         while (i < name.Length && char.IsDigit(name[i])) i++;
         if (i > 0 && i < name.Length && (name[i] == 'x' || name[i] == 'X')
             && int.TryParse(name.AsSpan(0, i), out var c) && c > 0)
         { count = c; name = name[(i + 1)..].TrimStart(); }
+    }
+
+    public static bool Matches(RuneReward row, RuneMonolithCatalog.Offer recipe)
+    {
+        var count = recipe.Count;
+        var name = recipe.Name;
+        // Description-only rewards can carry their own quantity, e.g. "5x Random Currency".
+        if (name.Length == 0) ParseNameCount(recipe.Description, out count, out name);
+        return name.Length > 0 && count == row.Count && name.Equals(row.Name, StringComparison.OrdinalIgnoreCase);
     }
 
     private bool Visible(nint el)

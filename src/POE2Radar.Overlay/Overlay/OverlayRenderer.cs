@@ -661,15 +661,30 @@ public sealed class OverlayRenderer : IDisposable
     private void DrawRuneforge(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.RuneLabels is not { Count: > 0 } labels) return;
-        const float gap = 8f, boxW = 96f, boxH = 22f;
+        const float gap = 8f, boxH = 22f;
         foreach (var r in labels)
         {
-            var lx = r.X + r.W + gap;             // just past the row's right edge
-            var cy = r.Y + r.H * 0.5f;            // vertically centered on the row
+            var cy = r.Y + r.H * 0.5f;
+            var lx = r.X + r.W + gap;
+            var boxW = 96f;
+            if (r.Advice)
+            {
+                boxW = MathF.Min(ctx.WindowWidth, r.Text.Length * 8f + 18f);
+                if (r.W > 0)
+                {
+                    if (cy < 0 || cy > ctx.WindowHeight) continue;
+                    _bStyle!.Color = ColorFromU(r.Color);
+                    rt.DrawRectangle(new Vortice.RawRectF(r.X, r.Y, r.X + r.W, r.Y + r.H), _bStyle, 2f);
+                }
+                // Leave room for prices. Use a banner for ambiguous rewards or narrow windows.
+                if (r.W > 0 && r.X >= boxW + gap) lx = r.X - boxW - gap;
+                else if (r.W > 0 && lx + 96f + gap + boxW <= ctx.WindowWidth) lx += 96f + gap;
+                else { lx = (ctx.WindowWidth - boxW) / 2f; cy = 40f; }
+            }
             var box = new Vortice.RawRectF(lx, cy - boxH * 0.5f, lx + boxW, cy + boxH * 0.5f);
             rt.FillRectangle(box, _bPanel!);
             _bStyle!.Color = ColorFromU(r.Color);
-            rt.DrawText(r.Text, _tf!, new Rect(lx + 5f, cy - boxH * 0.5f + 2f, lx + boxW - 2f, cy + boxH * 0.5f - 1f),
+            rt.DrawText(r.Text, _tf!, new Rect(lx + 5f, cy - boxH * 0.5f + 2f, boxW - 7f, boxH - 3f),
                 _bStyle, DrawTextOptions.Clip);
         }
     }
@@ -1167,15 +1182,6 @@ public sealed class OverlayRenderer : IDisposable
                     _bStyle.Color = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : ParseColor(exp.WorldPathColor, 1f);
                     rt.DrawRectangle(box, _bStyle, 1.3f);
                     rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, bw, bh), _bText!, DrawTextOptions.Clip);
-                    if (!st.PlacedNear && st.Advice.Length > 0 && NumVec2.Distance(st.Grid, ctx.PlayerGrid) <= 120 &&
-                        sp.X >= 0 && sp.X <= W && sp.Y >= 0 && sp.Y <= H)
-                    {
-                        float width = MathF.Min(W, st.Advice.Length * 7.4f + 12f);
-                        float left = Math.Clamp(sp.X - width / 2, 0, W - width);
-                        float top = box.Bottom + bh + 2 <= H ? box.Bottom + 2 : box.Top - bh - 2;
-                        rt.FillRectangle(new Vortice.RawRectF(left, top, left + width, top + bh), _bPanel!);
-                        rt.DrawText(st.Advice, _tf!, new Rect(left + 5, top + 1, width - 5, bh), _bText!, DrawTextOptions.Clip);
-                    }
                     _bStyle.Color = ParseColor(exp.WorldPathColor, 0.90f);
                 }
             }

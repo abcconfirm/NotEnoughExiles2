@@ -525,7 +525,7 @@ internal static class DashboardHtml
               <button class="chip" id="expStop" style="padding:7px 12px" hidden>&#9632; Stop</button>
               <button class="chip" id="expClear" style="padding:7px 12px">&#10005; Clear</button>
             </h3>
-            <div class="row"><div class="rl hint-row">Follow the numbered circles and avoid red X markers. Nearby Grand Expedition steps show a recipe and the new runes it can spread. Check gold borders before rerolling.</div></div>
+            <div class="row"><div class="rl hint-row">Follow the numbered circles and avoid red X markers. Open Runeshape Combinations in a Grand Expedition to see the suggested row and its new runes. Check gold borders before rerolling.</div></div>
             <div id="expSummary" class="controls" style="margin:6px 0 10px;gap:10px;flex-wrap:wrap"></div>
             <div id="expStepsWrap" hidden>
               <div style="font-size:12px;opacity:.75;margin:6px 0 4px" id="expScoreHdr"></div>

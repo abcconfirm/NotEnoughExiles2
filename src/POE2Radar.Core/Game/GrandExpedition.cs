@@ -1,4 +1,5 @@
 using System.Numerics;
+using NumVec2 = System.Numerics.Vector2;
 
 namespace POE2Radar.Core.Game;
 
@@ -75,12 +76,55 @@ public static class GrandExpedition
     public static string RuneNames(ulong mask) => string.Join("/", Enumerable.Range(0, Poe2.RuneStation.RuneCount)
         .Where(i => (mask & (1UL << i)) != 0).Select(RuneMonolithCatalog.Instance.RuneName));
 
+    public readonly record struct RuneContext(ulong Carried, ulong SameBlast, double Progress, bool HighFloor);
+
+    // A null row identifies a recipe by rune sequence only when multiple rows share a reward.
+    public static (int? Row, string Text, bool Take)? PanelAdvice(
+        IReadOnlyList<Poe2Runeforge.RuneReward> rows, IReadOnlyList<Poe2Expedition.MonolithInput> stations,
+        NumVec2 player, ExpeditionPlanner.PlanResult? plan, double priceWeight)
+    {
+        if (rows.Count == 0 || stations.Count == 0) return null;
+        // The panel exposes rewards, not a station ID. Require proximity and a matching offer.
+        var station = stations.MinBy(m => NumVec2.DistanceSquared(m.Grid, player));
+        if (station.Collected || station.Site is not { Choices.Length: > 0 } site ||
+            NumVec2.DistanceSquared(station.Grid, player) > 30 * 30) return null;
+
+        var context = plan?.RuneContexts?.GetValueOrDefault(station.Grid) ?? default;
+        var pick = Choose(site, context.Carried, context.Progress, Math.Clamp(priceWeight, 0, 10), context.SameBlast);
+        var recipe = pick.Choice.Recipe;
+        var row = -1;
+        var ambiguous = false;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (!Poe2Runeforge.Matches(rows[i], recipe)) continue;
+            if (row >= 0) ambiguous = true;
+            row = i;
+        }
+        if (row < 0) return null;
+        ambiguous |= site.Choices.Any(c => c.Recipe != recipe && Poe2Runeforge.Matches(rows[row], c.Recipe));
+
+        var (action, spread) = Verdict(site, pick, context.Progress, context.HighFloor);
+        var take = action is "Keep" or "Keep 1 div+";
+        if (pick.Added == 0 && site.SlotsKnown && recipe.SpreadMask != 0)
+            spread = $"{RuneNames(recipe.SpreadMask)} ({spread})";
+        var text = $"{(take ? "Take" : action)} | {spread}";
+        return ambiguous ? (null, $"{text}  |  {recipe.Runes}", take) : (row, text, take);
+    }
+
     public static string Describe(Site site, Pick pick, double progress, bool highFloor)
     {
+        var (action, spread) = Verdict(site, pick, progress, highFloor);
         var choice = pick.Choice;
         var r = choice.Recipe;
         var reward = r.Name.Length > 0 ? r.Name : r.Description;
         var value = choice.Ex > 0 ? $" ({choice.Ex:0.#} ex)" : " (unpriced)";
+        return $"{action} {r.Size}r | {spread} | {r.Count}x {reward}{value}";
+    }
+
+    private static (string Action, string Spread) Verdict(Site site, Pick pick, double progress, bool highFloor)
+    {
+        var choice = pick.Choice;
+        var r = choice.Recipe;
         var spread = !site.SlotsKnown ? "slots unknown" : pick.Added != 0
             ? RuneNames(pick.Added)
             : r.SpreadMask == 0 ? "no spread" : "duplicate";
@@ -94,6 +138,6 @@ public static class GrandExpedition
             !finisher && !(late && r.Size >= 7) && (site.Holes <= 5 || highFloor);
         var action = site.Locked ? "Selected" : choice.Protected ? "Keep 1 div+" :
             !site.SlotsKnown ? "Check" : reroll ? (choice.Ex > 0 ? "Reroll" : "Check value before reroll") : "Keep";
-        return $"{action} {r.Size}r | {spread} | {r.Count}x {reward}{value}";
+        return (action, spread);
     }
 }

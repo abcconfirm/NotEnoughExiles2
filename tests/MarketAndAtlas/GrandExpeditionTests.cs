@@ -69,6 +69,26 @@ internal static class GrandExpeditionTests
         Check(result.Steps[0].Note.Contains("Opulent") && result.Steps[1].Note.Contains("Power") &&
               result.Steps[2].Note.StartsWith("Keep 8") && result.TotalMonolithEx == 2,
               "Use one recipe per station and report only its actual price");
+        static Poe2Runeforge.RuneReward Row(string name, int count = 1) => new(count, name, 400, 100, 260, 40);
+        static Poe2Expedition.MonolithInput Input(Vec grid, Site site) => new(grid, 0, "", false, site);
+        var panelSite = Station(Recipe("Opulent", 4, 0, "Gold"), Recipe("Power", name: "Silver"));
+        Poe2Runeforge.RuneReward[] rows = [Row("Silver"), Row("Gold")];
+        Poe2Expedition.MonolithInput[] stations = [Input(a, panelSite), Input(b, panelSite)];
+        Check(PanelAdvice(rows, stations, a, null, 0.5) is { Row: 1, Text: "Take | Opulent", Take: true } &&
+              PanelAdvice(rows, stations, b, result, 0.5) is { Row: 0, Text: "Take | Power", Take: true },
+              "Open panel uses the local choice without a plan and skips runes from earlier blasts");
+        Check(PanelAdvice([Row("Gold"), Row("Gold")], stations, a, result, 0.5) is { Row: null, Take: true } &&
+              PanelAdvice([Row("Reward")], [Input(a, options)], a, null, 0.5) is { Row: null, Take: true } &&
+              PanelAdvice([Row("Gold", 2)], stations, a, result, 0.5) == null &&
+              PanelAdvice(rows, stations, c, result, 0.5) == null &&
+              PanelAdvice([], stations, a, result, 0.5) == null, "No guessed row, distant station or closed panel advice");
+        Check(PanelAdvice([Row("Random Currency", 5)], [Input(a, Station(Price(offer, 0, 0)))], a, null, 0.5)
+            is { Row: 0, Text: "Take | Opulent/Death" }, "Description-only stack and both spread modifiers");
+        Check(PanelAdvice([Row("Reward")], [Input(a, Station(weak))], a, null, 0.5)
+            is { Take: false, Text: "Reroll | Fire" } &&
+            PanelAdvice([Row("Reward")], [Input(a, Station(power) with { SlotsKnown = false })], a, null, 0.5)
+            is { Take: false, Text: "Check | slots unknown" }, "Preserve reroll and unknown slot guidance");
+
         Check(result.TotalScore > ExpeditionPlanner.Evaluate(route, null, cfg, [c,b,a]).TotalScore,
             "Building spread before a large remnant beats the reverse route");
         var changed = route with { Targets = [Target(1, a, Station(weak)), ..route.Targets.Skip(1)] };
@@ -79,6 +99,11 @@ internal static class GrandExpeditionTests
               solved.TotalScore >= result.TotalScore && solved.TotalWarningsHit == 0, "Solver prioritizes unpriced early Opulent");
         var pair = route with { TotalExplosives = 1, RemainingExplosives = 1,
             Targets = [Target(1, a, Station(op)), Target(2, new(145, 150), Station(valuable))] };
+        var sibling = new Vec(145, 150);
+        var joint = ExpeditionPlanner.Evaluate(pair with { Targets = [Target(1, a, panelSite), Target(2, sibling, panelSite)] },
+            null, cfg, [new Vec(145, 125)]);
+        Check(PanelAdvice(rows, [Input(a, panelSite), Input(sibling, panelSite)], sibling, joint, 0.5)
+            is { Row: 0, Text: "Take | Power" }, "Two stations under one charge receive independent advice");
         var immediate = false;
         var both = ExpeditionPlanner.SolveAsync(pair, null, cfg,
             onBest: p => immediate |= p.Running && p.Iterations == 1 && p.Steps.Count == 1).GetAwaiter().GetResult();

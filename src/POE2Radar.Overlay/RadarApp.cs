@@ -949,38 +949,50 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
     }
 
-    /// <summary>Read the open "Runeshape Combinations" panel (cheap when closed) and publish a priced label
-    /// per visible reward (stack-total = unit × count, in Exalted, colored by value tier) for the renderer
-    /// to draw on each row. Screen rects are scaled for the current game-window size. World thread.</summary>
-    private void UpdateRuneforge(nint inGameState)
+    /// <summary>Price visible rewards and mark the Grand Expedition choice even without market prices.</summary>
+    private bool UpdateRuneforge(nint inGameState, bool grand, NumVec2 player)
     {
-        var cfg = _settings.GroundItems;   // shares the ground-item pricing toggle + league
-        if (!cfg.Enabled || !_priceBook.IsLoaded)
+        var cfg = _settings.GroundItems;
+        var pricing = cfg.Enabled && _priceBook.IsLoaded;
+        if (!pricing && !grand)
         {
-            if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
-            return;
+            _runeRender = RuneRender.Closed;
+            return false;
         }
         var rewards = _runeforge.ReadRewards(inGameState, _window.Width, _window.Height);
-        if (!_settings.Monoliths.Enabled || !_runeforge.PanelOpen || rewards.Count == 0)
+        if (!_runeforge.PanelOpen || rewards.Count == 0)
         {
-            if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
-            return;
+            _runeRender = RuneRender.Closed;
+            return true;
         }
-        var labels = new List<RuneLabel>(rewards.Count);
-        foreach (var r in rewards)
+
+        var advice = grand ? GrandExpedition.PanelAdvice(rewards, _expMonoliths, player, _expPlan,
+            _settings.Expedition.MonolithExWeight) : null;
+        var labels = new List<RuneLabel>(rewards.Count + 1);
+        if (pricing && _settings.Monoliths.Enabled)
         {
-            if (_priceBook.TryByName(r.Name) is not { } pr) continue;     // unknown reward → no label
-            var count = Math.Max(1, r.Count);
-            var totalEx = pr.Exalted * count;
-            // Show ONLY the value of the offer itself (full-stack value) — no "N×" count prefix, which
-            // read confusingly next to the price (e.g. "2× greater chaos orbs" → just its value).
-            var thin = pr.LowConfidence(cfg.MinQuantity);
-            var text = _priceBook.Format(totalEx) + (thin ? " ?" : "");
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber.
-            var color = thin ? 0xFF9A9488u : totalEx >= 5.0 ? 0xFF66E066u : totalEx < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
-            labels.Add(new RuneLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(totalEx, thin, color)));
+            foreach (var r in rewards)
+            {
+                if (_priceBook.TryByName(r.Name) is not { } pr) continue;     // unknown reward → no label
+                var count = Math.Max(1, r.Count);
+                var totalEx = pr.Exalted * count;
+                // Show ONLY the value of the offer itself (full-stack value) — no "N×" count prefix, which
+                // read confusingly next to the price (e.g. "2× greater chaos orbs" → just its value).
+                var thin = pr.LowConfidence(cfg.MinQuantity);
+                var text = _priceBook.Format(totalEx) + (thin ? " ?" : "");
+                // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber.
+                var color = thin ? 0xFF9A9488u : totalEx >= 5.0 ? 0xFF66E066u : totalEx < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
+                labels.Add(new RuneLabel(r.X, r.Y, r.W, r.H, text, ValueTierColor(totalEx, thin, color)));
+            }
         }
-        _runeRender = new RuneRender(labels.Count > 0, labels);
+        if (advice is { } hint)
+        {
+            var row = hint.Row is int index ? rewards[index] : default;
+            labels.Add(new RuneLabel(row.X, row.Y, row.W, row.H, hint.Text,
+                hint.Take ? 0xFF66E096u : 0xFFFFCA65u, Advice: true));
+        }
+        _runeRender = new RuneRender(true, labels);
+        return true;
     }
 
     /// <summary>Publish available stock and a whole-lot estimate using the game's I Want / I Have order.
@@ -1707,7 +1719,7 @@ public sealed class RadarApp : IDisposable
             AtlasRouteArrowSpacing: _settings.AtlasRouteArrowSpacing,
             AtlasDrawAll: _settings.AtlasDrawAll,
             // Rune-crafting reward prices (screen-space; only when the panel is open).
-            RuneLabels: rr.Open ? rr.Labels : null,
+            RuneLabels: worldFresh && rr.Open ? rr.Labels : null,
             // Ritual tribute-shop reward prices (screen-space; gated by the price-chip toggle and freshness).
             RitualRewards: ritualShowPrice && rit.Labels.Count > 0 ? rit.Labels : null,
             // Advisor verdict labels + compact summary (independent of price chips; gone when off/stale/closed).
@@ -1719,7 +1731,7 @@ public sealed class RadarApp : IDisposable
             HoverPrice: _hoverFrame,
             // Runeshape monoliths: value-coloured map markers + nearby reward panel (world-space).
             Monoliths: monoliths,
-            ShowMonolithPanel: _settings.Monoliths.ShowPanel,
+            ShowMonolithPanel: !rr.Open && _settings.Monoliths.ShowPanel,
             MonolithPanelCollapsed: _settings.Monoliths.PanelCollapsed,
             // Currency Exchange order-book depth panel (screen-space; only when the exchange panel is open).
             // RenderContext can't reference the private ExchangeRender record, so pass its pieces.
@@ -1734,7 +1746,7 @@ public sealed class RadarApp : IDisposable
             ExchangeCollapsed: ex.Open && ex.Collapsed,
             BattlefieldPlan: worldFresh && _battlefieldRender is { } battlefield && battlefield.AreaHash == _areaHash
                 && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
-            Expedition: expOverlay,
+            Expedition: rr.Open ? null : expOverlay,
             ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height,
                 _settings.ItemHighlight, _settings.WaystoneAnalyzer) : null,
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
@@ -1897,7 +1909,7 @@ public sealed class RadarApp : IDisposable
 
         // Rune-crafting reward prices — cheap when the panel is closed (the fingerprint walk bails at the
         // visible-gate step). Publishes its own _runeRender bundle.
-        UpdateRuneforge(inGameState);
+        var runeforgeRead = UpdateRuneforge(inGameState, grand, player);
         UpdateBattlefield(inGameState, areaHash);
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
@@ -1907,7 +1919,7 @@ public sealed class RadarApp : IDisposable
         // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
         _gamePanels = new GamePanelRender(_gamePanelMonitor.Update(
             inGameState, areaInstance, _window.Width, _window.Height, _itemPanels,
-            runeforgeReadThisTick: _settings.GroundItems.Enabled && _priceBook.IsLoaded,
+            runeforgeReadThisTick: runeforgeRead,
             exchangeReadThisTick: exchangeObserved.Read, exchangePanelThisTick: exchangeObserved.Panel));
 
         UpdateRitualRewards(inGameState, areaHash);
@@ -2272,7 +2284,7 @@ public sealed class RadarApp : IDisposable
                     float dy = pe.Y / Poe2.WorldToGridRatio - s.Grid.Y;
                     return dx * dx + dy * dy <= 25f;
                 });
-                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched, s.Note);
+                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched);
             }).ToArray()
             : Array.Empty<ExpeditionStepMark>();
 

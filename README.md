@@ -121,12 +121,13 @@ game's map.
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
   avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
-  Press F5 before placing the first charge. In Grand Expeditions, nearby steps show a suggested
-  recipe, new spread runes and keep/reroll advice. Check gold borders and unpriced rewards in game.
+  Press F5 before placing the first charge. In Grand Expeditions, open Runeshape Combinations
+  to see the suggested recipe, new spread runes and take/reroll advice beside the matching row.
+  Check gold borders and unpriced rewards in game.
   The planner prefers early Opulent, counts each spread rune once, protects rewards valued at
   1 Divine or more, and favors large combinations later. A reroll refreshes the route until the
   first charge is placed. After that, only the advice changes. The planner also favors gold
-  currency chests and labels them on the route. Ordinary boxes keep their existing weight.
+  currency chests and lists them in the dashboard. Ordinary boxes keep their existing weight.
 - **Battlefield advisor** — enable in the Battlefield tab for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.

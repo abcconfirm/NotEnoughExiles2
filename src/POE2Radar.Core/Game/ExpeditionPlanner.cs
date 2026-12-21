@@ -112,7 +112,8 @@ public static class ExpeditionPlanner
         double ElapsedMs,
         bool Running,
         IReadOnlyList<WarningPin> WarningRemnants,
-        double TotalMonolithEx = 0);
+        double TotalMonolithEx = 0,
+        IReadOnlyDictionary<NumVec2, GrandExpedition.RuneContext>? RuneContexts = null);
 
     public sealed record WarningPin(uint Id, NumVec2 Grid, Vector3 World, string Reason);
 
@@ -515,6 +516,7 @@ public static class ExpeditionPlanner
         var relicHit = new bool[env.Relics.Length];
         var lootHit = new bool[env.Loot.Length];
         var steps = new List<PlannedStep>(path.Count);
+        Dictionary<NumVec2, GrandExpedition.RuneContext>? runeContexts = null;
         double runningScore = 0.0, totalMonoEx = 0.0;
         ulong carried = 0;
         bool poisoned = false;
@@ -564,6 +566,8 @@ public static class ExpeditionPlanner
                         if (item.Site is { } site)
                         {
                             var progress = Progress(env, p);
+                            // A single blast can cover multiple stations. Preserve each one's incoming runes.
+                            (runeContexts ??= new())[new(item.X, item.Y)] = new(carried, sameBlast, progress, env.HighFloor);
                             var pick = GrandExpedition.Choose(site, carried, progress, env.PriceWeight, sameBlast);
                             local += pick.Score;
                             sameBlast |= pick.Added;
@@ -601,7 +605,7 @@ public static class ExpeditionPlanner
         if (iterations > 0 && env.Loot.Any(item => item.Site != null || item.RareCurrency))
             while (steps.Count > 0 && steps[^1].NewLoot == 0) steps.RemoveAt(steps.Count - 1);
 
-        return new PlanResult(steps, runningScore, totalWarn, iterations, elapsedMs, running, env.Warnings, totalMonoEx);
+        return new PlanResult(steps, runningScore, totalWarn, iterations, elapsedMs, running, env.Warnings, totalMonoEx, runeContexts);
     }
 
     // ── obstacle- & warning-avoiding steering + multi-goal chain seeding ─────────────────────────

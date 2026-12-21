@@ -61,11 +61,11 @@ public readonly record struct AtlasMark(float X, float Y, bool Selected, bool Ha
 /// null → default); <see cref="Hops"/> is the number of map steps (drawn as a chip at the target).</summary>
 public readonly record struct AtlasRouteInfo(IReadOnlyList<NumVec2> Points, string? Color, int Hops);
 
-/// <summary>One priced reward row in the "Runeshape Combinations" panel. <see cref="X"/>/<see cref="Y"/>/
+/// <summary>One reward price or modifier recommendation in the "Runeshape Combinations" panel. <see cref="X"/>/<see cref="Y"/>/
 /// <see cref="W"/>/<see cref="H"/> are the reward row's SCREEN rect (already scaled, from Poe2Runeforge);
 /// the renderer draws <see cref="Text"/> (e.g. "5.4 ex") in <see cref="Color"/> (packed 0xAARRGGBB) just
-/// outside the row's right edge. Built at world rate in RadarApp; the renderer only positions + draws.</summary>
-public readonly record struct RuneLabel(float X, float Y, float W, float H, string Text, uint Color);
+/// outside the row. Advice without a unique row has a zero-sized rect and uses a banner.</summary>
+public readonly record struct RuneLabel(float X, float Y, float W, float H, string Text, uint Color, bool Advice = false);
 
 /// <summary>A priced reward in the post-ritual TRIBUTE SHOP. <see cref="X"/>/<see cref="Y"/>/<see cref="W"/>/
 /// <see cref="H"/> are the reward tile's SCREEN rect (already scaled, from <c>Poe2Live.ReadRitualRewards</c>);
@@ -267,8 +267,8 @@ public sealed record MonolithMarker(
     NumVec2 Grid, int Holes, bool IsUnique, bool Collected, string AnchorName,
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
 
-/// <summary>One planned step, with nearby recipe advice for Grand Expeditions.</summary>
-public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear, string Advice);
+/// <summary>One numbered explosive placement on the route.</summary>
+public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear);
 
 /// <summary>One dangerous/bricking remnant to mark with a red X so the user sees why the explosive path curves around it.</summary>
 public readonly record struct ExpeditionWarningMark(NumVec2 Grid, Vector3 World, string Reason);

@@ -171,7 +171,7 @@ public sealed class ItemModTranslator
 
     // [Reference|Display] -> Display ; [Text] -> Text
     private static readonly Regex TagRx = new(@"\[([^\]]*)\]", RegexOptions.Compiled);
-    private static string CleanTags(string s) =>
+    internal static string CleanTags(string s) =>
         TagRx.Replace(s, m => { var inner = m.Groups[1].Value; var bar = inner.LastIndexOf('|'); return bar >= 0 ? inner[(bar + 1)..] : inner; });
 
     private static ItemModTranslator LoadEmbedded()
