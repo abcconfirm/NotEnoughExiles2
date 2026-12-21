@@ -120,7 +120,8 @@ game's map.
 - **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
-  avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
+  avoid. Each link from the detonator through the charge sequence must cross walkable terrain.
+  The overlay draws the resulting numbered suggestions and blast circles for manual placement.
   Press F5 before placing the first charge. In Grand Expeditions, open Runeshape Combinations
   to see the suggested recipe, new spread runes and take/reroll advice beside the matching row.
   Check gold borders and unpriced rewards in game.

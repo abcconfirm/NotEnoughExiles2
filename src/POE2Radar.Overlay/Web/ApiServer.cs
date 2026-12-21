@@ -1344,7 +1344,6 @@ public sealed class ApiServer : IDisposable
             e.MaxSearchSeconds          = Flt(root, "maxSearchSeconds",          e.MaxSearchSeconds,          0.5f, 30f);
             e.SearchThreads             = Int(root, "searchThreads",             e.SearchThreads,             1, 4);
             e.PopulationSize            = Int(root, "populationSize",            e.PopulationSize,            20, 200);
-            e.ValidatedIntermediatePoints = Int(root, "validatedIntermediatePoints", e.ValidatedIntermediatePoints, 0, 5);
 
             if (root.TryGetProperty("warnKeys", out var wk) && wk.ValueKind == JsonValueKind.Array)
             {

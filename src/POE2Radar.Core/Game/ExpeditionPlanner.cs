@@ -89,7 +89,6 @@ public static class ExpeditionPlanner
         public int PopulationSize { get; init; } = 100;
         public float MutateChance { get; init; } = 0.5f;
         public float NewRandomPathRate { get; init; } = 1.0f;
-        public int ValidatedIntermediatePoints { get; init; } = 1;
     }
 
     public sealed record PlannedStep(
@@ -165,16 +164,36 @@ public static class ExpeditionPlanner
         public required NumVec2 ExclMin;
         public required NumVec2 ExclMax;
         public required Poe2Live.TerrainData? Terrain;
-        public required int ValidatedSegments;
 
-        public bool IsWalkable(NumVec2 p)
+        // Walk the actual segment through grid boundaries. The detonator can be fractional and
+        // a wall can fall entirely between two samples, even on a short link.
+        public bool HasClearLink(NumVec2 from, NumVec2 to)
         {
-            if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || p.X < 0 || p.Y < 0) return false;
+            if (!(from.X >= 0 && from.Y >= 0 && to.X >= 0 && to.Y >= 0)) return false;
             if (Terrain is not { } t) return true;
-            int gx = (int)p.X, gy = (int)p.Y;
-            if (gx < 0 || gy < 0 || gx >= t.Width || gy >= t.Height) return false;
-            var index = (long)gy * t.Width + gx;
-            return index < t.Walkable.Length && t.Walkable[(int)index] > 0;
+            if (from.X >= t.Width || from.Y >= t.Height || to.X >= t.Width || to.Y >= t.Height ||
+                (long)t.Width * t.Height > t.Walkable.Length) return false;
+
+            int x = (int)from.X, y = (int)from.Y, endX = (int)to.X, endY = (int)to.Y;
+            int sx = Math.Sign(endX - x), sy = Math.Sign(endY - y);
+            float dx = MathF.Abs(to.X - from.X), dy = MathF.Abs(to.Y - from.Y);
+            // Compare distances to the next grid lines by cross multiplication (no division by zero).
+            float nextX = (sx > 0 ? x + 1 - from.X : from.X - x) * dy;
+            float nextY = (sy > 0 ? y + 1 - from.Y : from.Y - y) * dx;
+            while (t.Walkable[y * t.Width + x] != 0)
+            {
+                if (x == endX && y == endY) return true;
+                if (y == endY || (x != endX && nextX < nextY)) { x += sx; nextX += dy; }
+                else if (x == endX || nextY < nextX) { y += sy; nextY += dx; }
+                else
+                {
+                    // A diagonal cannot squeeze between two blocked corners.
+                    if (t.Walkable[y * t.Width + x + sx] == 0 && t.Walkable[(y + sy) * t.Width + x] == 0) return false;
+                    x += sx; nextX += dy;
+                    y += sy; nextY += dx;
+                }
+            }
+            return false;
         }
 
         public bool HitsWarning(NumVec2 pos)
@@ -195,13 +214,7 @@ public static class ExpeditionPlanner
             float distanceSq = dx * dx + dy * dy;
             if (!float.IsFinite(distanceSq) || distanceSq < 1f || distanceSq > RangeSq) return false;
             if (pos.X >= ExclMin.X && pos.X <= ExclMax.X && pos.Y >= ExclMin.Y && pos.Y <= ExclMax.Y) return false;
-            for (int i = 1; i <= ValidatedSegments; i++)
-            {
-                float t = i / (float)ValidatedSegments;
-                var sample = new NumVec2(prev.X + dx * t, prev.Y + dy * t);
-                if (!IsWalkable(sample)) return false;
-            }
-            return true;
+            return HasClearLink(prev, pos);
         }
 
         public Vector3 ToWorld(NumVec2 grid)
@@ -425,7 +438,6 @@ public static class ExpeditionPlanner
             ExclMin = exclMin,
             ExclMax = exclMax,
             Terrain = terrain,
-            ValidatedSegments = Math.Clamp(cfg.ValidatedIntermediatePoints, 0, 5) + 1,
         };
     }
 
@@ -907,6 +919,10 @@ public static class ExpeditionPlanner
         float rangeOverride = 0f)
     {
         var env = BuildEnv(snap, terrain, cfg, points.Count, radiusOverride, rangeOverride);
+        if (terrain != null)
+            for (int i = 0; i < points.Count; i++)
+                if (!env.HasClearLink(i == 0 ? env.Start : points[i - 1], points[i]))
+                    return BuildDetailed([], env, 0, 0, false);
         return BuildDetailed(points.ToList(), env, 0, 0, false);
     }
 

@@ -629,7 +629,6 @@ public sealed record ExpeditionSettings
     public float MaxSearchSeconds { get; set; } = 5f;
     public int SearchThreads { get; set; } = 2;
     public int PopulationSize { get; set; } = 64;
-    public int ValidatedIntermediatePoints { get; set; } = 1;
 
     public Core.Game.ExpeditionPlanner.Config ToPlannerConfig() => new()
     {
@@ -653,7 +652,6 @@ public sealed record ExpeditionSettings
         MaxSearchSeconds = Math.Max(0.5f, Weight(MaxSearchSeconds, 30)),
         SearchThreads = SearchThreads,
         PopulationSize = PopulationSize,
-        ValidatedIntermediatePoints = ValidatedIntermediatePoints,
     };
 
     private static float Weight(float value, float max) => float.IsFinite(value) ? Math.Clamp(value, 0, max) : 0;

@@ -138,6 +138,32 @@ internal static class GrandExpeditionTests
         Check(avoid.TotalScore <= normal.TotalScore && avoid.Steps.All(s => Vec.Distance(s.Grid, b) > 31.5f),
               "A rare currency chest never overrides a warning");
 
+        // Both landing cells and the midpoint are clear. A wall near the start still breaks the link.
+        var terrain = new Poe2Live.TerrainData(Enumerable.Repeat((byte)1, 240 * 200).ToArray(), 240, 200);
+        for (int y = 0; y < terrain.Height; y++) terrain.Walkable[y * terrain.Width + 117] = 0;
+        var across = new Vec(180, 100);
+        var walled = pair with { Targets = [Target(1, across, Station(valuable))] };
+        Check(ExpeditionPlanner.Evaluate(walled, terrain, cfg, [across]).Steps.Count == 0,
+            "A fixed route cannot be refreshed across an intervening wall");
+        var blocked = ExpeditionPlanner.SolveAsync(walled, terrain, cfg).GetAwaiter().GetResult();
+        Check(blocked.Steps.Count == 0, "No high-value seed or mutation can jump a solid wall");
+
+        for (int y = 118; y <= 160; y++) terrain.Walkable[y * terrain.Width + 117] = 1;
+        var via = new Vec(110, 140);
+        Check(ExpeditionPlanner.Evaluate(walled, terrain, cfg, [via, across]).Steps.Count == 2 &&
+              ExpeditionPlanner.Evaluate(walled, terrain, cfg, [new(110, 100), across]).Steps.Count == 0,
+            "Allow a detour through an opening and check every later link");
+
+        // A diagonal can clip a cell even when the cell-center raster line misses it.
+        var diagonal = walled with { DetonatorGrid = new(100.5f, 100.5f) };
+        terrain.Walkable[101 * terrain.Width + 100] = 0;
+        Check(ExpeditionPlanner.Evaluate(diagonal, terrain, cfg, [new(110, 125)]).Steps.Count == 0,
+            "Fractional start must not skip the first crossed cell");
+        terrain.Walkable[100 * terrain.Width + 101] = 0;
+        Check(ExpeditionPlanner.Evaluate(diagonal, terrain, cfg, [new(110, 110)]).Steps.Count == 0 &&
+              ExpeditionPlanner.Evaluate(diagonal, terrain, cfg, [new(100, 80)]).Steps.Count == 1,
+            "No diagonal squeeze between blocked cells, clear vertical link remains valid");
+
         var guarded = pair with { Remnants = [new(5, a, default, [])] };
         var safe = ExpeditionPlanner.SolveAsync(guarded, null, cfg).GetAwaiter().GetResult();
         Check(safe.Steps.All(s => Vec.Distance(s.Grid, a) > 31.5f), "Never chase Opulent through an unresolved warning");
