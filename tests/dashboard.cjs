@@ -17,6 +17,11 @@ async function check(browser) {
   const responses = {
     '/api/display-rules': { rules },
     '/api/icons': [],
+    '/api/atlas': {
+      nodes: { total: 3, hasContent: 3 },
+      allTags: ['Corrupted Nexus', 'Breach', 'Ritual'].map(tag => ({ tag, count: 1 })),
+      highlightTags: ['Breach'], navTags: ['Ritual'], arrowTags: ['Corrupted Nexus']
+    },
     '/state': { currencyExchange: {
       open: true, haveQty: 7,
       offered: [{ get: 3, give: 2, stock: 15, cum: 15 }],
@@ -63,6 +68,35 @@ async function check(browser) {
       if (id === 'guidance') assert(await page.isVisible('[data-gd="enabled"]'));
     }
   }
+  await page.selectOption('#mobileNav', 'atlas');
+  const mode = page.locator('#atlasArrowMode');
+  const arrow = tag => page.getByLabel('Arrow ' + tag, { exact: true });
+  assert.equal(await mode.inputValue(), 'custom');
+  assert(await arrow('Corrupted Nexus').isChecked());
+  const modeSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await mode.selectOption('highlights');
+  assert.deepEqual((await modeSave).postDataJSON(), { atlasArrowMode: 'highlights' });
+  assert(await arrow('Breach').isChecked());
+  assert(await arrow('Breach').isDisabled());
+  assert(!await arrow('Ritual').isChecked());
+  assert(!await arrow('Corrupted Nexus').isChecked());
+  const rulesSave = page.waitForRequest(r => r.url().endsWith('/api/atlas-highlight'));
+  await page.getByText('Corrupted Nexus', { exact: true }).click();
+  assert(await arrow('Corrupted Nexus').isChecked());
+  const targets = (await rulesSave).postDataJSON().rules;
+  assert.deepEqual(targets.filter(t => t.arrow).map(t => t.tag), ['Corrupted Nexus']);
+  assert.deepEqual(targets.filter(t => t.nav).map(t => t.tag), ['Ritual']);
+  await mode.selectOption('off');
+  assert.equal(await page.locator('.hlarw:checked').count(), 0);
+  await mode.selectOption('custom');
+  assert(await arrow('Corrupted Nexus').isChecked());
+  assert(!await arrow('Breach').isChecked());
+  await page.click('#atlasArrowClear');
+  assert.equal(await page.locator('.hlarw:checked').count(), 0);
+  await arrow('Breach').click();
+  assert(await arrow('Breach').isChecked());
+  assert.equal(await page.locator('.hltrk:checked').count(), 2);
+  assert.equal(await page.locator('.hlnav:checked').count(), 1);
   await page.selectOption('#mobileNav', 'guidance');
   const guidanceSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.check('[data-gd="enabled"]');

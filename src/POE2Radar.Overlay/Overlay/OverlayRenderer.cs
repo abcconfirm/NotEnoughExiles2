@@ -309,7 +309,7 @@ public sealed class OverlayRenderer : IDisposable
 
     /// <summary>
     /// Atlas overlay: highlight atlas map nodes on the open Atlas screen. Each node's canvas-space
-    /// position (RelativePos) is projected to screen via the atlas transform. Tracked/arrowed maps draw a
+    /// position (RelativePos) is projected to screen via the atlas transform. Highlighted maps draw a
     /// ring in their rule colour; off-screen arrowed maps get an edge arrow pointing toward them.
     /// </summary>
     private void DrawAtlas(ID2D1RenderTarget rt, RenderContext ctx)
@@ -328,23 +328,24 @@ public sealed class OverlayRenderer : IDisposable
             var sx = (h0 * n.X + h1 * n.Y + h2) / w;
             var sy = (h3 * n.X + h4 * n.Y + h5) / w;
             var onScreen = sx >= 0 && sx <= W && sy >= 0 && sy <= H;
-            var col = string.IsNullOrEmpty(n.Color) ? new Color4(0.235f, 0.86f, 1f, 1f) : ParseColor(n.Color, 1f);
+            if (!onScreen && n.ArrowLabel == null) continue;
+            var color = onScreen ? n.Color : n.ArrowColor;
+            var col = string.IsNullOrEmpty(color) ? new Color4(0.235f, 0.86f, 1f, 1f) : ParseColor(color, 1f);
 
-            // OFF-SCREEN: if this map has the arrow rule, draw an edge arrow pointing toward it; else skip.
             if (!onScreen)
             {
-                if (n.Arrow) DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, n.Label);
+                DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, n.ArrowLabel);
                 continue;
             }
 
             var c = new NumVec2(sx, sy);
-            if (n.Selected || n.Arrow || n.Nav)
+            if (n.Selected || n.Nav)
             {
                 // ONE clean ring in the rule colour (Citadel gold / Boss red / …) + a small filled centre.
                 // Biome (when enabled) is conveyed by the CENTRE-DOT colour rather than a second full ring,
                 // so a tracked node reads as a single target instead of a stack of concentric rings. Primary
-                // targets (ring/arrow rules) are drawn a touch larger than nav-only route endpoints.
-                var r = (n.Selected || n.Arrow) ? 12f : 9f;
+                // targets (highlight rules) are drawn a touch larger than nav-only route endpoints.
+                var r = n.Selected ? 12f : 9f;
                 _bStyle!.Color = col;
                 rt.DrawEllipse(new Ellipse(c, r, r), _bStyle, 2.5f);
                 _bStyle.Color = ctx.AtlasBiomeBorder ? BiomeColor(n.Biome) : col;
@@ -373,7 +374,7 @@ public sealed class OverlayRenderer : IDisposable
             // co-exist on a fogged tracked node. ring radius below mirrors the ring drawn above.
             if (ctx.AtlasContentIcons && !n.Visible && n.ContentIcons is { Count: > 0 } && _atlasIcons != null)
             {
-                float ringR = (n.Selected || n.Arrow) ? 12f : (n.Nav ? 9f : (ctx.AtlasDrawAll ? 11f : 0f));
+                float ringR = n.Selected ? 12f : (n.Nav ? 9f : (ctx.AtlasDrawAll ? 11f : 0f));
                 DrawAtlasContentIcons(rt, n.ContentIcons, sx, sy - ringR, ctx.AtlasContentIconSize);
             }
 

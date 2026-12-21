@@ -3623,6 +3623,8 @@ public sealed class RadarApp : IDisposable
             : (long)Math.Round(cxSum / onCount) * 73856093L
             ^ (long)Math.Round(cySum / onCount) * 19349663L
             ^ (long)Math.Round(_atlasZoom * 2000f) * 83492791L;
+        var arrowMode = _settings.AtlasArrowMode;
+        stateHash.Add(arrowMode);
         long inputSig = (long)(startGrid?.GetHashCode() ?? 0)
             ^ ((long)(goalGrid?.GetHashCode() ?? 0) << 1)
             ^ ((long)(_settings.AtlasHighlightTags?.Count ?? 0) << 20)
@@ -3685,10 +3687,14 @@ public sealed class RadarApp : IDisposable
             var selected = sel.Contains(n.Element);
             var mTrack = Match(hlTrack, n);
             var mNav = Match(hlNav, n);
-            var mArrow = Match(hlArrow, n);
             var isTracked = selected || mTrack != null;   // Highlight (ring)
             var isNav = mNav != null;                     // Nav-to (route line)
-            var isArrow = mArrow != null;                 // Arrow (off-screen pointer)
+            var arrowLabel = arrowMode switch
+            {
+                "off" => null,
+                "highlights" => mTrack ?? (selected ? n.Tags.FirstOrDefault() ?? n.MapName : null),
+                _ => Match(hlArrow, n)
+            };
 
             // #3 declutter: hide done maps (and optionally accessible-now ones). Manual route endpoints are
             // drawn separately (BuildAtlasRoute), so they survive. Completed maps are already nav-excluded.
@@ -3710,16 +3716,18 @@ public sealed class RadarApp : IDisposable
             // renderer draws icons only for !Visible nodes), so we reveal content on un-revealed maps. Otherwise
             // only highlighted/nav/arrow maps draw. AtlasDrawAll debug overrides this to draw every node.
             bool foggedIconNode = contentIcons is { Count: > 0 } && !n.Visible;
-            if (!_settings.AtlasDrawAll && !isTracked && !isNav && !isArrow && !foggedIconNode) continue;
-            var matched = mTrack ?? mNav ?? mArrow;
-            var label = matched ?? (isTracked || isNav || isArrow
+            if (!_settings.AtlasDrawAll && !isTracked && !isNav && arrowLabel == null && !foggedIconNode) continue;
+            var matched = mTrack ?? mNav;
+            var label = matched ?? (isTracked
                 ? (n.Tags is { Count: > 0 } ? n.Tags[0] : (string.IsNullOrEmpty(n.MapName) ? null : n.MapName))
                 : null);   // icon-only fogged marks carry no label (icons alone)
             string? color = matched != null && _settings.AtlasHighlightColors.TryGetValue(matched, out var c) ? c
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            var arrowColor = arrowLabel != null && _settings.AtlasHighlightColors.TryGetValue(arrowLabel, out var ac) ? ac : color;
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType,
+                label, color, arrowLabel, arrowColor, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
@@ -3797,6 +3805,7 @@ public sealed class RadarApp : IDisposable
     public void SetAtlasSelection(IReadOnlyList<long> els)
     {
         lock (_atlasLock) { _atlasSel.Clear(); foreach (var e in els) _atlasSel.Add((nint)e); }
+        System.Threading.Interlocked.Increment(ref _atlasRulesVersion);
     }
 
     /// <summary>API: set the active atlas highlight rules (tag + ring colour). Only nodes whose content
