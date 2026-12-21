@@ -11,7 +11,7 @@ namespace POE2Radar.Overlay;
 internal static class UpdateChecker
 {
     public const string ReleasesPage = "https://github.com/abcconfirm/POE2Radar/releases";
-    private const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6yDVsZRwZJCSmAeYoqPrlcPTyfTJ6BlePg/f51H3h6rX1BUWyhm4sAZCBkXkz+qaRuqIomZcFtZ+f/IPeNB27w==";
+    private const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIW6APL0Eiak5952kc8DyRiLTqOzsaKsN/338NEO03HLDrSHVfXi5UK2gwGuIxVlWzDIDa8PTPt7Ypzk+zoOegA==";
     private const string RestartEvent = "POE2RADAR_UPDATE_READY";
     public static string Current => Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
     public sealed record Result(string Current, string? Latest, bool UpdateAvailable, string Url);
@@ -37,7 +37,7 @@ internal static class UpdateChecker
         return _checked!;
     }
 
-    // Only the single-file GitHub build calls this, before opening the game or dashboard.
+    // Only the single-file release build calls this, before opening the game or dashboard.
     public static bool Start(string[] args)
     {
         if (Environment.GetEnvironmentVariable(RestartEvent) is { } name)

@@ -1,22 +1,43 @@
 # Publish a self-contained Windows x64 executable with .\publish.ps1
+param(
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$ReleaseVersion,
+    [switch]$Upload,
+    [string]$Notes
+)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
-# A running overlay locks publish/POE2Radar.Overlay.exe; fail early with a clear message.
-# The published exe gets a random name each build, so match any process running from publish/.
-$publishDir = [System.IO.Path]::GetFullPath((Join-Path $root "publish"))
-$running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    try { $_.Path -and $_.Path.StartsWith($publishDir, [System.StringComparison]::OrdinalIgnoreCase) }
-    catch { $false }
-}
-if ($running) {
-    $pids = ($running | ForEach-Object { $_.Id }) -join ", "
-    throw "POE2Radar is still running from publish/ (PID $pids). Close the overlay first (F9 or tray icon -> Exit), then run publish.ps1 again."
-}
-
-# Clear old exe names so publish/ only contains this build's randomized executable.
-if (Test-Path -LiteralPath $publishDir) {
-    Get-ChildItem -LiteralPath $publishDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+$publishDir = Join-Path $root "publish"
+$releaseArgs = @()
+if ($Upload -and !$ReleaseVersion) { throw "Specify -ReleaseVersion X.Y.Z to upload." }
+if ($ReleaseVersion) {
+    $repo = "abcconfirm/POE2Radar"
+    $keyName = "POE2Radar.Release.abcconfirm"
+    if (![Security.Cryptography.CngKey]::Exists($keyName)) { throw "Missing local Windows release signing key." }
+    $commit = git -C $root rev-parse HEAD
+    if ($LASTEXITCODE) { throw "Cannot identify release commit." }
+    if ($Upload) {
+        $changes = git -C $root status --porcelain
+        if ($LASTEXITCODE -or $changes) { throw "Upload requires a clean checkout." }
+        $latest = gh api "repos/$repo/releases/latest" --jq .tag_name
+        if ($LASTEXITCODE -or [version]$ReleaseVersion -le [version]$latest.TrimStart('v')) { throw "Choose a version newer than $latest." }
+    }
+    dotnet build "$root/POE2Radar.slnx" -c Release
+    if ($LASTEXITCODE) { throw "Release build failed." }
+    dotnet run --project "$root/tests/MarketAndAtlas" -c Release
+    if ($LASTEXITCODE) { throw "Regression tests failed." }
+    $publishDir = Join-Path $publishDir "v$ReleaseVersion"
+    $releaseArgs = @("-p:Version=$ReleaseVersion", "-p:RadarRelease=true")
+} else {
+    # Ordinary local builds retain their original randomized filename and never install updates.
+    $running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $publishDir }
+        catch { $false }
+    }
+    if ($running) { throw "Close the overlay running in publish/ before rebuilding it." }
+    if (Test-Path -LiteralPath $publishDir) {
+        Get-ChildItem -LiteralPath $publishDir -Filter "*.exe" -File | Remove-Item -Force
+    }
 }
 
 # Randomize the executable/assembly identity and version metadata for this build.
@@ -30,7 +51,7 @@ dotnet publish "$root/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj" `
     -p:RandomAppName=$appName `
     -p:DebugType=none -p:DebugSymbols=false `
     -p:Deterministic=true -p:ContinuousIntegrationBuild=true `
-    -o "$publishDir"
+    @releaseArgs -o "$publishDir"
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
@@ -39,11 +60,53 @@ if ($LASTEXITCODE -ne 0) {
 Remove-Item "$publishDir/*.pdb" -Force -ErrorAction SilentlyContinue
 
 $builtExe = Join-Path $publishDir $exeName
-if (!(Test-Path -LiteralPath $builtExe)) {
-    $anyExe = Get-ChildItem -LiteralPath $publishDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $anyExe) { throw "Expected published executable not found in $publishDir" }
-    Move-Item -LiteralPath $anyExe.FullName -Destination $builtExe -Force
+if (!(Test-Path -LiteralPath $builtExe)) { throw "Missing published executable." }
+if (!$ReleaseVersion) {
+    Copy-Item "$root/README.md", "$root/LICENSE" "$publishDir/" -Force
+    Write-Host "Built: $builtExe"
+    return
 }
 
-Copy-Item "$root/README.md", "$root/LICENSE" "$publishDir/" -Force
-Write-Host "Built: $builtExe"
+if ((Get-Item -LiteralPath $builtExe).VersionInfo.ProductVersion -ne "$ReleaseVersion+$commit") {
+    throw "Published executable does not match the release version and commit."
+}
+
+# Sign the version and uppercase SHA-256 separated by a single LF.
+$exe = Join-Path $publishDir "POE2Radar.exe"
+Move-Item -LiteralPath $builtExe -Destination $exe -Force
+$hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+$data = [Text.Encoding]::UTF8.GetBytes("$ReleaseVersion`n$hash")
+$key = [Security.Cryptography.CngKey]::Open($keyName)
+$signer = [Security.Cryptography.ECDsaCng]::new($key)
+try {
+    $signature = $signer.SignData($data, [Security.Cryptography.HashAlgorithmName]::SHA256)
+} finally {
+    $signer.Dispose()
+    $key.Dispose()
+}
+$json = @{ Version=$ReleaseVersion; Sha256=$hash; Signature=[Convert]::ToBase64String($signature) } | ConvertTo-Json
+$manifest = Join-Path $publishDir "update.json"
+[IO.File]::WriteAllText($manifest, $json, [Text.UTF8Encoding]::new($false))
+
+# Verify with the same public key and manifest reader that installed clients use.
+$previousVersion = $env:VERSION
+Push-Location -LiteralPath $publishDir
+try {
+    $env:VERSION = $ReleaseVersion
+    dotnet "$root/tests/MarketAndAtlas/bin/Release/net10.0-windows/MarketAndAtlas.dll" --verify-update
+    if ($LASTEXITCODE) { throw "Release verification failed." }
+} finally {
+    $env:VERSION = $previousVersion
+    Pop-Location
+}
+Write-Host "Verified $exe ($hash)"
+if ($Upload) {
+    $main = gh api "repos/$repo/commits/main" --jq .sha
+    if ($LASTEXITCODE -or $main -ne $commit) { throw "Upload requires the current GitHub main commit." }
+    $changes = git -C $root status --porcelain
+    if ($LASTEXITCODE -or $changes -or (git -C $root rev-parse HEAD) -ne $commit) { throw "Upload requires a clean, unchanged checkout." }
+    $noteArgs = @("--generate-notes")
+    if ($Notes) { $noteArgs = @("--notes", $Notes) }
+    gh release create "v$ReleaseVersion" $exe $manifest --repo $repo --target $commit --latest @noteArgs
+    if ($LASTEXITCODE) { throw "Release upload failed." }
+}

@@ -171,13 +171,16 @@ ground routes. The Atlas has its own overlay.
 
 ## Download (no build required)
 
-Grab the latest **`POE2Radar-vX.Y.Z-win-x64.zip`** from the
-[Releases page](https://github.com/abcconfirm/POE2Radar/releases), unzip to a writable folder, and run the included executable
-**as Administrator** (reading another process's memory requires it) with PoE2 already running.
-Install this fork manually once. On startup, release builds check only abcconfirm/POE2Radar
-for a signed update. The app verifies the download, replaces only its executable, keeps
-the previous version as `.previous` and restarts. Offline launches and local builds
-continue without installing anything. Keep the installation folder private to your user.
+Download [POE2Radar.exe](https://github.com/abcconfirm/POE2Radar/releases/latest/download/POE2Radar.exe)
+to a private, writable folder. With PoE2 running, start the overlay as Administrator.
+
+**Upgrading from v0.21.3 or earlier?** The update signing key changed in v0.21.4.
+Close the overlay and replace its executable once, keeping the same filename and folder.
+Leave your settings in place.
+
+From v0.21.4 onward, release builds check abcconfirm/POE2Radar on startup. The
+updater verifies the signed manifest and download, saves the old executable as
+`.previous` and restarts. Offline launches and local development builds skip installation.
 
 The build is self-contained — no .NET install needed.
 

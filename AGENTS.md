@@ -254,13 +254,19 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
 
 ## Releasing
 
-A GitHub release is triggered **only** by pushing a `v*` tag (`vX.Y.Z` matching the `<Version>` in
-`src/POE2Radar.Overlay/POE2Radar.Overlay.csproj`) — pushing to `main` publishes nothing.
-1. Bump `<Version>` in `src/POE2Radar.Overlay/POE2Radar.Overlay.csproj` and commit.
-2. Push the branch, then create a **lightweight** tag matching the version and push it:
-   `git tag v0.15.3 && git push origin v0.15.3` (the workflow re-derives the baked-in `Version` from the tag name).
-The workflow publishes a self-contained single-file win-x64 exe, zips it, and creates/updates the
-GitHub Release. **Don't push a release tag unless asked** — tagging is what ships a build to users.
+GitHub Actions is disabled. Branch and tag pushes do not build releases.
+Use `.\publish.ps1` for a local development build without automatic updates.
+
+**Only publish when explicitly asked.** From a clean worktree at the current GitHub
+main commit, run `.\publish.ps1 -ReleaseVersion X.Y.Z -Upload` with a version newer
+than the latest release. Omit `-Upload` to test packaging locally. The script runs
+the build and regression checks, publishes a single win-x64 executable, signs and
+verifies the update manifest, then uses authenticated GitHub CLI to create the tag
+and release with only `POE2Radar.exe` and `update.json`.
+
+Releases require the non-exportable Windows CNG key `POE2Radar.Release.abcconfirm`
+in the signing user's profile. Keep the private key out of Git and GitHub. Losing
+it requires a new public key in `UpdateChecker.cs` and another manual upgrade.
 
 ## Dependency
 
