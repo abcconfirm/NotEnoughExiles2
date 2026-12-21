@@ -7,7 +7,7 @@ namespace POE2Radar.Core.Game;
 /// Pure-C# multi-threaded genetic path planner for PoE2 Expedition explosive placement, ported from
 /// <c>exApiTools/ExpeditionIcons</c> and extended for PoE2 1.0:
 /// - <c>ExpeditionRelicUpside*</c> / <c>ExpeditionRelicDownside*</c> remnant modifiers
-/// - Value-weighted Runeshape Monolith targets (<c>ValueEx * MonolithExWeight</c>) inside Grand Expeditions
+/// - Order-sensitive Grand Expedition recipes, distinct spread runes and priced rewards
 /// - Obstacle- and warning-avoiding multi-target chain seeding so far high-value rewards (e.g. 200+ ex)
 ///   are actively reached before polishing the full explosive chain via genetic mutations.
 /// </summary>
@@ -138,12 +138,15 @@ public static class ExpeditionPlanner
         bool IsMonolith,
         double BaseWeight,
         double ValueEx,
-        string Label);
+        string Label,
+        GrandExpedition.Site? Site = null);
 
     private readonly record struct HighValueGoal(NumVec2 Grid, double Weight, int LootIdx);
 
     private sealed class Env
     {
+        public required double PriceWeight;
+        public required bool HighFloor;
         public required CompiledRelic[] Relics;
         public required CompiledRelic[] WarnRelics;
         public required CompiledLoot[] Loot;
@@ -332,11 +335,13 @@ public static class ExpeditionPlanner
                 case Poe2Expedition.TargetKind.Monolith:
                 {
                     double w = t.ValueEx * Math.Max(0f, cfg.MonolithExWeight);
+                    var site = snap.IsLogbook && t.Site is { Choices.Length: > 0 } ? t.Site : null;
+                    if (site != null) w = GrandExpedition.Choose(site, 0, 0, cfg.MonolithExWeight).Score;
                     if (w > 0.01)
                     {
                         int idx = loot.Count;
-                        loot.Add(new CompiledLoot(idx, t.Grid.X, t.Grid.Y, false, false, true, w, t.ValueEx, t.Label));
-                        if (t.ValueEx >= 8.0) highGoals.Add(new HighValueGoal(t.Grid, w, idx));
+                        loot.Add(new CompiledLoot(idx, t.Grid.X, t.Grid.Y, false, false, true, w, t.ValueEx, t.Label, site));
+                        if (site != null || t.ValueEx >= 8.0) highGoals.Add(new HighValueGoal(t.Grid, w, idx));
                     }
                     break;
                 }
@@ -389,6 +394,9 @@ public static class ExpeditionPlanner
 
         return new Env
         {
+            PriceWeight = Math.Max(0, cfg.MonolithExWeight),
+            HighFloor = loot.Count(l => l.Site != null) >= 2 &&
+                loot.Where(l => l.IsMonolith).All(l => l.Site is { Holes: >= 5 }),
             Relics = relics.ToArray(),
             WarnRelics = relics.Where(r => r.IsWarning).ToArray(),
             Loot = loot.ToArray(),
@@ -411,6 +419,9 @@ public static class ExpeditionPlanner
 
     // ── fast allocation-free scoring ─────────────────────────────────────────────────────────────
 
+    private static double Progress(Env env, int step) =>
+        env.MaxExplosions <= 1 ? 1 : (double)step / (env.MaxExplosions - 1);
+
     private static double ScoreFast(List<NumVec2> path, Env env, bool[] relicHit, bool[] lootHit)
     {
         var previous = env.Start;
@@ -425,6 +436,7 @@ public static class ExpeditionPlanner
         Array.Clear(relicHit);
         Array.Clear(lootHit);
         double score = 0.0;
+        ulong carried = 0;
         bool poisoned = false;
         int warningsHit = 0;
         double mMult = 1.0, mInc = 0.0, cMult = 1.0, cInc = 0.0, runicDup = 1.0;
@@ -436,6 +448,7 @@ public static class ExpeditionPlanner
         for (int p = 0; p < path.Count; p++)
         {
             var pt = path[p];
+            ulong sameBlast = 0;
             for (int i = 0; i < relics.Length; i++)
             {
                 if (relicHit[i]) continue;
@@ -465,7 +478,13 @@ public static class ExpeditionPlanner
                 {
                     lootHit[i] = true;
                     var item = loot[i];
-                    if (item.IsMonolith)
+                    if (item.Site is { } site)
+                    {
+                        var pick = GrandExpedition.Choose(site, carried, Progress(env, p), env.PriceWeight, sameBlast);
+                        score += pick.Score;
+                        sameBlast |= pick.Added;
+                    }
+                    else if (item.IsMonolith)
                         score += item.BaseWeight; // Fixed ex-valued reward (not distorted by monster/chest remnant multipliers)
                     else if (item.IsMonster)
                         score += item.BaseWeight * monFactor * (item.IsRunic ? runicDup : 1.0);
@@ -473,6 +492,7 @@ public static class ExpeditionPlanner
                         score += item.BaseWeight * chestFactor;
                 }
             }
+            carried |= sameBlast;
         }
 
         if (warningsHit > 0) score -= warningsHit * 1000.0;
@@ -485,6 +505,7 @@ public static class ExpeditionPlanner
         var lootHit = new bool[env.Loot.Length];
         var steps = new List<PlannedStep>(path.Count);
         double runningScore = 0.0, totalMonoEx = 0.0;
+        ulong carried = 0;
         bool poisoned = false;
         int totalWarn = 0;
         double mMult = 1.0, mInc = 0.0, cMult = 1.0, cInc = 0.0, runicDup = 1.0;
@@ -492,6 +513,7 @@ public static class ExpeditionPlanner
         for (int p = 0; p < path.Count; p++)
         {
             var pt = path[p];
+            ulong sameBlast = 0;
             int newRel = 0, newLoot = 0, stepWarn = 0;
             double stepMonoEx = 0.0;
             var notes = new List<string>(2);
@@ -528,7 +550,17 @@ public static class ExpeditionPlanner
                         lootHit[i] = true;
                         newLoot++;
                         var item = env.Loot[i];
-                        if (item.IsMonolith)
+                        if (item.Site is { } site)
+                        {
+                            var progress = Progress(env, p);
+                            var pick = GrandExpedition.Choose(site, carried, progress, env.PriceWeight, sameBlast);
+                            local += pick.Score;
+                            sameBlast |= pick.Added;
+                            stepMonoEx += pick.Choice.Ex;
+                            totalMonoEx += pick.Choice.Ex;
+                            notes.Add(GrandExpedition.Describe(site, pick, progress, env.HighFloor));
+                        }
+                        else if (item.IsMonolith)
                         {
                             local += item.BaseWeight;
                             stepMonoEx += item.ValueEx;
@@ -545,10 +577,15 @@ public static class ExpeditionPlanner
                 }
             }
 
+            carried |= sameBlast;
             runningScore += local;
             steps.Add(new PlannedStep(p + 1, pt, env.ToWorld(pt), local, runningScore, newRel, newLoot, stepWarn,
                 stepMonoEx, notes.Count > 0 ? string.Join(" + ", notes) : ""));
         }
+
+        // Random tail steps explore mutations but have no placement value after the final hit.
+        if (iterations > 0 && env.Loot.Any(item => item.Site != null))
+            while (steps.Count > 0 && steps[^1].NewLoot == 0) steps.RemoveAt(steps.Count - 1);
 
         return new PlanResult(steps, runningScore, totalWarn, iterations, elapsedMs, running, env.Warnings, totalMonoEx);
     }
@@ -607,47 +644,66 @@ public static class ExpeditionPlanner
         var visited = new bool[env.HighValueGoals.Length];
         var cur = env.Start;
 
-        int maxChains = Math.Min(env.HighValueGoals.Length, 8);
+        ulong carried = 0;
+        int maxChains = env.HighValueGoals.Length;
         for (int chain = 0; chain < maxChains && path.Count < env.MaxExplosions; chain++)
         {
             int rem = env.MaxExplosions - path.Count;
             // Pick next unvisited high-value goal that is realistically reachable in remaining explosives.
             int chosen = -1;
             double bestMetric = double.NegativeInfinity;
-            var candidates = new List<(int idx, double metric)>();
 
             for (int i = 0; i < env.HighValueGoals.Length; i++)
             {
                 if (visited[i]) continue;
                 var g = env.HighValueGoals[i];
-                // Skip if already covered by an existing point in path
-                bool covered = false;
-                for (int p = 0; p < path.Count; p++)
-                    if (NumVec2.DistanceSquared(path[p], g.Grid) <= env.RadiusSq) { covered = true; break; }
-                if (covered) { visited[i] = true; continue; }
-
                 float dist = NumVec2.Distance(cur, g.Grid);
-                int minHops = Math.Max(1, (int)MathF.Ceiling(MathF.Max(0f, dist - env.Radius) / (env.Range * 0.85f)));
+                int minHops = Math.Max(1, (int)MathF.Ceiling(MathF.Max(0f, dist - env.Radius) / env.Range));
                 if (minHops > rem) continue;
 
-                double metric = g.Weight / Math.Pow(minHops, 0.75);
+                var weight = env.Loot[g.LootIdx].Site is { } site
+                    ? GrandExpedition.Choose(site, carried, Progress(env, path.Count + minHops - 1), env.PriceWeight).Score
+                    : g.Weight;
+                double metric = weight / Math.Pow(minHops, 0.75);
                 if (randomizedOrder && rng != null) metric *= 0.4 + rng.NextDouble() * 1.2;
-                candidates.Add((i, metric));
                 if (metric > bestMetric) { bestMetric = metric; chosen = i; }
             }
 
             if (chosen < 0) break;
-            visited[chosen] = true;
             var goal = env.HighValueGoals[chosen].Grid;
-
-            int guard = 0;
-            while (path.Count < env.MaxExplosions && guard++ < rem &&
-                   NumVec2.DistanceSquared(cur, goal) > env.RadiusSq)
+            // A midpoint can cover two stations with one bomb, even when neither center covers both.
+            if (env.Loot[env.HighValueGoals[chosen].LootIdx].Site != null)
             {
-                if (!TryStepToward(cur, goal, env, out var next)) break;
+                for (int i = 0; i < env.HighValueGoals.Length; i++)
+                {
+                    if (visited[i] || i == chosen) continue;
+                    var other = env.HighValueGoals[i].Grid;
+                    var mid = RoundPt((goal + other) * 0.5f);
+                    if (NumVec2.DistanceSquared(mid, goal) > env.RadiusSq ||
+                        NumVec2.DistanceSquared(mid, other) > env.RadiusSq || !env.IsValidPlacement(cur, mid) ||
+                        env.HitsWarning(mid) || path.Contains(mid)) continue;
+                    goal = mid;
+                    break;
+                }
+            }
+
+            while (path.Count < env.MaxExplosions && !visited[chosen])
+            {
+                if (!TryStepToward(cur, goal, env, out var next) || path.Contains(next)) break;
                 path.Add(next);
                 cur = next;
+                ulong sameBlast = 0;
+                for (int i = 0; i < env.HighValueGoals.Length; i++)
+                {
+                    var target = env.HighValueGoals[i];
+                    if (visited[i] || NumVec2.DistanceSquared(target.Grid, next) > env.RadiusSq) continue;
+                    visited[i] = true;
+                    if (env.Loot[target.LootIdx].Site is { } site)
+                        sameBlast |= GrandExpedition.Choose(site, carried, Progress(env, path.Count - 1), env.PriceWeight, sameBlast).Added;
+                }
+                carried |= sameBlast;
             }
+            visited[chosen] = true;
         }
 
         // Fill any remaining explosives with safe random walk steps
@@ -857,7 +913,7 @@ public static class ExpeditionPlanner
         double globalBestScore = 0;
         List<NumVec2> globalBestPath = new();
         int totalIters = 0;
-        var lastPublishMs = 0.0;
+        var lastPublishMs = double.NegativeInfinity; // Show the first viable chain immediately.
 
         var tasks = new Task[threads];
         for (int t = 0; t < threads; t++)

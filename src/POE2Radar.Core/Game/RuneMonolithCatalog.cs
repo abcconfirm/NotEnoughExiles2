@@ -55,12 +55,17 @@ public sealed class RuneMonolithCatalog
     /// <summary>One offered reward: its display name (for pricing via PriceBook.TryByName), reward stack
     /// count, recipe size, and the rune pattern (for tooltips). <paramref name="Name"/> is empty for the
     /// rare reward-less "description" recipes (e.g. dungeon keys) — those carry <paramref name="Description"/>.</summary>
-    public readonly record struct Offer(string Name, int Count, int Size, string Runes, string Description);
+    public readonly record struct Offer(string Name, int Count, int Size, string Runes, string Description,
+        ulong RuneMask, ulong SpreadMask);
+
+    public List<Offer> Offers(Poe2Live.MonolithState m, int level) =>
+        Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, level, m.SpreadSlots, m.SelectedRecipe);
 
     /// <summary>The recipes a monolith offers. <paramref name="isUnique"/> true selects the anchor-less
     /// "all size&lt;=N" branch; an unresolved or invalid anchor on an ordinary monolith returns no recipes.
     /// <paramref name="areaLevel"/> &lt;= 0 disables level gating (offers every tier).</summary>
-    public List<Offer> Offers(int anchorIdx, int anchorPos, int holeCount, bool isUnique, int areaLevel)
+    public List<Offer> Offers(int anchorIdx, int anchorPos, int holeCount, bool isUnique, int areaLevel,
+        int spreadSlots = 0, string? selectedRecipe = null)
     {
         var result = new List<Offer>();
         if (holeCount <= 0 || (!isUnique &&
@@ -68,13 +73,14 @@ public sealed class RuneMonolithCatalog
 
         foreach (var rec in _recipes)
         {
+            if (selectedRecipe != null && rec.id != selectedRecipe) continue;
             if (rec.size > holeCount) continue;
             if (areaLevel > 0 && rec.maxLevel > 0 && (areaLevel < rec.minLevel || areaLevel > rec.maxLevel)) continue;
 
             if (isUnique)
             {
                 // Anchor-less monolith: the game's offer builder bypasses the anchor + partial gates.
-                result.Add(ToOffer(rec));
+                result.Add(ToOffer(rec, spreadSlots));
                 continue;
             }
 
@@ -83,17 +89,29 @@ public sealed class RuneMonolithCatalog
             // size==N always offered; size<N only when Expedition2RunesWeights enables that partial.
             if (rec.size != holeCount && !IsPartialAllowed(anchorIdx, anchorPos, rec.size, areaLevel)) continue;
 
-            result.Add(ToOffer(rec));
+            result.Add(ToOffer(rec, spreadSlots));
         }
         return result;
     }
 
-    private static Offer ToOffer(Recipe rec) => new(
-        rec.reward?.name ?? string.Empty,
-        Math.Max(1, rec.rewardCount),
-        rec.size,
-        rec.runes is null ? string.Empty : string.Join(" · ", rec.runes),
-        rec.description ?? string.Empty);
+    private static Offer ToOffer(Recipe rec, int slots)
+    {
+        ulong all = 0, spread = 0;
+        if (rec.runeIdx != null)
+            for (var i = 0; i < rec.runeIdx.Count; i++)
+            {
+                var idx = rec.runeIdx[i];
+                if ((uint)idx >= Poe2.RuneStation.RuneCount) continue;
+                all |= 1UL << idx;
+                if ((slots & (1 << i)) != 0) spread |= 1UL << idx;
+            }
+        return new(
+            rec.reward?.name ?? string.Empty,
+            Math.Max(1, rec.rewardCount),
+            rec.size,
+            rec.runes is null ? string.Empty : string.Join(" · ", rec.runes),
+            rec.description ?? string.Empty, all, spread);
+    }
 
     private bool IsPartialAllowed(int idx, int pos, int size, int areaLevel)
     {
@@ -166,6 +184,7 @@ public sealed class RuneMonolithCatalog
 
     private sealed class Recipe
     {
+        public string? id { get; set; }
         public int size { get; set; }
         public List<int>? runeIdx { get; set; }
         public List<string>? runes { get; set; }

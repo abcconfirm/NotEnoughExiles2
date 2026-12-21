@@ -334,6 +334,7 @@ var expSnap = new Poe2Expedition.Snapshot(
     ],
     PlacedExplosives: []);
 
+GrandExpeditionTests.Run(expSnap);
 var expCfg = new ExpeditionPlanner.Config
 {
     WarnKeys = new HashSet<string>(["ImmunePhysical"], StringComparer.OrdinalIgnoreCase),

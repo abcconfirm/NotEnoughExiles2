@@ -503,7 +503,8 @@ public sealed partial class Poe2Live
     /// monolith will offer WITHOUT opening its panel. Persists out of the network bubble → readable
     /// area-wide. <paramref name="Collected"/> = the MinimapIcon completed flag (reward already claimed).</summary>
     public readonly record struct MonolithState(
-        bool Resolved, int HoleCount, int AnchorIdx, int AnchorPos, bool IsUnique, bool Collected);
+        bool Resolved, int HoleCount, int AnchorIdx, int AnchorPos, bool IsUnique, bool Collected,
+        int SpreadSlots = 0, string? SelectedRecipe = null);
 
     /// <summary>Resolve a monolith device's hole count + anchor rune. Stateless per call (no caching — the
     /// station ptr is stable per area but cheap to re-walk, and the caller throttles at world rate).</summary>
@@ -534,7 +535,12 @@ public sealed partial class Poe2Live
         if (!_reader.TryReadStruct<int>(station + Poe2.RuneStation.HoleCount, out var holes) || holes is <= 0 or > 16)
             return fail;
         if (!_reader.TryReadStruct<nint>(station + Poe2.RuneStation.AnchorRef, out var rowPtr)) return fail;
-        if (rowPtr == 0) return new MonolithState(true, holes, -1, -1, true, collected); // actual null anchor
+        var slots = ReadSpreadSlots(station, holes);
+        // Null means no selection. An unreadable selection must not unlock all possible rewards.
+        string? selected = "";
+        if (_reader.TryReadStruct<nint>(station + Poe2.RuneStation.SelectedRecipe, out var recipe))
+            selected = recipe == 0 ? null : _reader.ReadStringUtf16(Ptr(recipe), 96);
+        if (rowPtr == 0) return new MonolithState(true, holes, -1, -1, true, collected, slots, selected); // actual null anchor
         if (rowPtr < 0x10000 || rowPtr >= 0x7FFFFFFFFFFF ||
             !_reader.TryReadStruct<int>(station + Poe2.RuneStation.AnchorPos, out var pos) || pos < 0 || pos >= holes)
             return new MonolithState(true, holes, -1, -1, false, collected);
@@ -560,7 +566,24 @@ public sealed partial class Poe2Live
                     idx = (int)(delta / stride);
             }
         }
-        return new MonolithState(true, holes, idx, pos, false, collected);
+        return new MonolithState(true, holes, idx, pos, false, collected, slots, selected);
+    }
+
+    private int ReadSpreadSlots(nint station, int holes)
+    {
+        if (!_reader.TryReadStruct<StdVector>(station + Poe2.RuneStation.SpreadSlots, out var v) ||
+            v.First < 0x10000 || v.Last <= v.First || v.End < v.Last) return 0;
+        var bytes = (long)v.Last - v.First;
+        if (bytes > holes * sizeof(int) || bytes % sizeof(int) != 0) return 0;
+        Span<int> indices = stackalloc int[(int)bytes / sizeof(int)];
+        if (_reader.TryReadBytes(v.First, MemoryMarshal.AsBytes(indices)) != bytes) return 0;
+        var mask = 0;
+        foreach (var i in indices)
+        {
+            if ((uint)i >= holes || (mask & (1 << i)) != 0) return 0;
+            mask |= 1 << i;
+        }
+        return mask;
     }
 
     private Rarity ReadRarity(nint entity)

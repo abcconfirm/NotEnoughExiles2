@@ -3942,10 +3942,12 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
         if (m.AnchorIdx < 0 && !m.IsUnique) DumpMonolithAnchor(reader, device);
 
-        var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
+        var offers = catalog.Offers(m, areaLevel);
+        var slots = Enumerable.Range(1, m.HoleCount).Where(i => (m.SpreadSlots & (1 << (i - 1))) != 0);
+        Console.WriteLine($"   spread slots (1-based): {string.Join(",", slots)}  selected={m.SelectedRecipe ?? "-"}");
         Console.WriteLine($"   offers {offers.Count} recipe(s):");
         foreach (var o in offers.Take(40))
-            Console.WriteLine($"     size{o.Size} x{o.Count,-2} {(string.IsNullOrEmpty(o.Name) ? "(" + o.Description + ")" : o.Name),-34} [{o.Runes}]");
+            Console.WriteLine($"     size{o.Size} x{o.Count,-2} {(string.IsNullOrEmpty(o.Name) ? "(" + o.Description + ")" : o.Name),-34} [{o.Runes}] spread={GrandExpedition.RuneNames(o.SpreadMask)}");
     }
     return 0;
 }

@@ -267,13 +267,13 @@ public sealed record MonolithMarker(
     NumVec2 Grid, int Holes, bool IsUnique, bool Collected, string AnchorName,
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
 
-/// <summary>One planned explosive step for the Expedition overlay (strictly placement &amp; pathing).</summary>
-public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear);
+/// <summary>One planned step, with nearby recipe advice for Grand Expeditions.</summary>
+public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear, string Advice);
 
 /// <summary>One dangerous/bricking remnant to mark with a red X so the user sees why the explosive path curves around it.</summary>
 public readonly record struct ExpeditionWarningMark(NumVec2 Grid, Vector3 World, string Reason);
 
-/// <summary>Immutable per-frame Expedition overlay payload: strictly explosive placement circles, connecting path,
+/// <summary>Immutable per-frame Expedition overlay payload: explosive placement circles, connecting path,
 /// numbered markers, and red X warning markers on avoided remnants (no in-game settings/score UI).</summary>
 public sealed record ExpeditionOverlayData(
     NumVec2 DetonatorGrid,

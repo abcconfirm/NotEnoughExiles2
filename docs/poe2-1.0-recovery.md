@@ -95,6 +95,19 @@ bits, matching child-to-parent pointers, and restoration of the original bounds 
 close. The structural search for (0, -20) alone cannot identify the corner map.
 The synthetic transitions are in `tests/MarketAndAtlas/PanelMapRegression.cs`.
 
+## Grand Expedition rune checks
+
+Run `--monolith` on a fresh island. The anchor at RuneStation +28 and position at +3C
+constrain the recipe list. The +40 vector held one or two distinct zero-based indices
+within the slot count on all 17 sampled stations. These are candidate spread positions.
+Check the printed one-based slots against gold borders in the recipe panel after patches.
+The row at +60 yielded matching recipe IDs for nine selected stations. Unknown selections
+are excluded from the plan. Unreadable slot lists get no spread bonus.
+
+The route assumes the suggested recipe is chosen. It infers a high minimum from at least
+two observed stations all having five or more holes. The island modifier itself remains
+unverified. The final 35% of charges count as late for keep advice.
+
 ## v0.20.0 feature integration
 
 - PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info

@@ -514,7 +514,7 @@ internal static class DashboardHtml
               <button class="chip" id="expStop" style="padding:7px 12px" hidden>&#9632; Stop</button>
               <button class="chip" id="expClear" style="padding:7px 12px">&#10005; Clear</button>
             </h3>
-            <div class="row"><div class="rl hint-row">All Expedition settings and scoring live here in the web app. The in-game overlay strictly renders <b>explosive blast circles, pathing lines (#1&ndash;#N), and red X markers on avoided remnants</b>.</div></div>
+            <div class="row"><div class="rl hint-row">Follow the numbered circles and avoid red X markers. Nearby Grand Expedition steps show a recipe and the new runes it can spread. Check gold borders before rerolling.</div></div>
             <div id="expSummary" class="controls" style="margin:6px 0 10px;gap:10px;flex-wrap:wrap"></div>
             <div id="expStepsWrap" hidden>
               <div style="font-size:12px;opacity:.75;margin:6px 0 4px" id="expScoreHdr"></div>
@@ -574,7 +574,7 @@ internal static class DashboardHtml
 
           <div class="card">
             <h3>Target Weights</h3>
-            <div class="row"><div class="rl">Monolith value weight (per 1 ex)<small>high-value monoliths (e.g. 222 ex) pull the explosive path</small></div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="monolithExWeight"></div>
+            <div class="row"><div class="rl">Monolith value weight (per 1 ex)<small>Grand Expeditions also prioritize distinct spread runes and rewards worth at least 1 Divine</small></div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="monolithExWeight"></div>
             <div class="row"><div class="rl">Runic Monster (map)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterWeight"></div>
             <div class="row"><div class="rl">Runic Monster (logbook)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterLogbookWeight"></div>
             <div class="row"><div class="rl">Normal Monster</div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="normalMonsterWeight"></div>
@@ -2504,10 +2504,10 @@ function renderExpeditionLive(){
   if(d.plan && d.plan.steps && d.plan.steps.length){
     sw.hidden = false;
     hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
-      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+'ex</b>' : '')
+      + (d.plan.totalMonolithEx>0 ? ' · Planned rewards: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+'ex</b>' : '')
       + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
       + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
-    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
+    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>Runes and rewards</th></tr>'
       + d.plan.steps.map(s=>'<tr style="border-bottom:1px solid rgba(255,255,255,.05)">'
         +'<td style="padding:3px 6px;color:#ffd24d">#'+s.index+'</td>'
         +'<td style="padding:3px 6px">('+s.x+','+s.y+')</td>'

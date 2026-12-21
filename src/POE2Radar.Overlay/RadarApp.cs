@@ -127,6 +127,7 @@ public sealed class RadarApp : IDisposable
     private volatile ExpeditionOverlayData? _expOverlay;
     private volatile uint _expAreaHash;
     private nint _expArea;
+    private bool _refreshExpedition;
     private long _nextExpeditionRead;
     private Poe2Live.TerrainData? _expTerrain;
     private ExpeditionSettings? _expSettings;
@@ -1354,42 +1355,55 @@ public sealed class RadarApp : IDisposable
             ? name[(i + 1)..].TrimStart() : name;
     }
 
+    private IReadOnlyList<Poe2Expedition.MonolithInput> _expMonoliths = [];
+    private long _nextMonolithRead;
+
     /// <summary>Resolve every runeshape-monolith device in the area (the persistent Expedition2Encounter
     /// POI entities, already in <see cref="_entities"/>), read its hole count + anchor rune off the device→
     /// station chain, compute the rewards it will offer (<see cref="RuneMonolithCatalog"/>, level-gated),
     /// price each via the PriceBook, and publish a value-coloured <see cref="MonolithRender"/> bundle. Works
     /// area-wide and BEFORE the panel is opened (the station persists out of the network bubble).</summary>
-    private long _nextMonolithRead;                 // world thread: monolith re-read throttle (~1 Hz)
-
-    private void UpdateMonoliths(nint areaInstance, int areaLevel, uint areaHash)
+    private void UpdateMonoliths(int areaLevel, uint areaHash, bool grand)
     {
         var cfg = _settings.Monoliths;
-        if (!cfg.Enabled || !_priceBook.IsLoaded || !_monoCatalog.IsLoaded)
+        var show = cfg.Enabled && _priceBook.IsLoaded;
+        if ((!show && !grand) || !_monoCatalog.IsLoaded)
         {
+            _expMonoliths = [];
             if (_monoRender.Markers.Count > 0) _monoRender = MonolithRender.Empty;
             return;
         }
         var now = Environment.TickCount64;
-        if (_monoRender.AreaHash == areaHash && now < _nextMonolithRead) return;
-        _nextMonolithRead = now + 2000;
+        if (_monoRender.AreaHash == areaHash && now < _nextMonolithRead && (!grand || _expArea == _lastAreaInstance)) return;
+        _nextMonolithRead = now + (grand ? 500 : 2000);
+        var inputs = new List<Poe2Expedition.MonolithInput>();
+        var rate = _priceBook.ExPerDivine;
 
         var markers = new List<MonolithMarker>();
         foreach (var e in _entities)
         {
-            if (e.Metadata.IndexOf("Expedition2Encounter", StringComparison.OrdinalIgnoreCase) < 0) continue;
+            if (e.Address == 0 || !e.Metadata.EndsWith("/Expedition2Encounter", StringComparison.OrdinalIgnoreCase)) continue;
             var m = _live.ReadMonolith(e.Address);
             if (!m.Resolved) continue;
             if (cfg.HideCollected && m.Collected) continue;
 
-            var offers = _monoCatalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
+            var offers = grand ? _monoCatalog.Offers(m, areaLevel)
+                : _monoCatalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
+            var choices = grand && !m.Collected ? new List<GrandExpedition.Choice>(offers.Count) : null;
             var rewards = new List<MonolithReward>(offers.Count);
             double best = 0; var bestName = "";
             foreach (var o in offers)
             {
                 var ex = o.Name.Length > 0 && _priceBook.TryByName(o.Name) is { } pr ? pr.Exalted * Math.Max(1, o.Count) : 0;
-                rewards.Add(new MonolithReward(o.Name.Length > 0 ? o.Name : o.Description, o.Count, ex, o.Size, o.Runes, ValueTierColor(ex)));
+                choices?.Add(GrandExpedition.Price(o, ex, rate));
+                if (show) rewards.Add(new MonolithReward(o.Name.Length > 0 ? o.Name : o.Description, o.Count, ex, o.Size, o.Runes, ValueTierColor(ex)));
                 if (ex > best) { best = ex; bestName = o.Name; }
             }
+            // The display floor must not discard an unpriced source of a good rune.
+            if (choices is { Count: > 0 })
+                inputs.Add(new(e.Grid, best, bestName, false,
+                    new(m.HoleCount, m.SelectedRecipe != null, m.SpreadSlots != 0, choices.ToArray())));
+            if (!show || _hidden.IsHidden(e.Metadata)) continue;
             // Whole-structure value gate: below the floor, surface nothing (no icon/panel) — and, because
             // BuildNavTargets keys auto-pathing off a surviving marker, no auto-route either.
             if (cfg.MinValueEx > 0 && best < cfg.MinValueEx) continue;
@@ -1400,6 +1414,8 @@ public sealed class RadarApp : IDisposable
                 e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
                 ValueTierColor(best, fallback: MonolithColor(best, cfg.HighlightMinEx)), rewards));
         }
+        inputs.Sort((a, b) => a.Grid.X == b.Grid.X ? a.Grid.Y.CompareTo(b.Grid.Y) : a.Grid.X.CompareTo(b.Grid.X));
+        _expMonoliths = inputs;
         _monoRender = new MonolithRender(areaHash, markers);
     }
 
@@ -1776,17 +1792,18 @@ public sealed class RadarApp : IDisposable
         _entities = _live.Entities(areaInstance, localPlayer);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
             _settings.StashValue, _settings.WaystoneAnalyzer, _priceBook, _settings.GroundItems.MinQuantity);
-        // Read encounter observations before display filtering, so hidden markers remain usable by the planner.
-        // Pricing published by the previous world tick is sufficient for its optional monolith targets.
+        _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
+        _abyssMarkers.Update(_entities, areaInstance, areaHash, _settings.RememberAbyssMarkers);
+        _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
+        // Keep the planner independent of entity and monolith display filters.
+        var grand = _settings.Expedition.Enabled && areaCode.StartsWith("ExpeditionLogBook_", StringComparison.OrdinalIgnoreCase);
+        UpdateMonoliths(areaLevel, areaHash, grand);
         try { UpdateExpedition(inGameState, areaInstance, areaCode, areaHash); }
         catch (Exception ex)
         {
             ResetExpedition();
             Console.Error.WriteLine($"Expedition read failed: {ex.Message}");
         }
-        _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
-        _abyssMarkers.Update(_entities, areaInstance, areaHash, _settings.RememberAbyssMarkers);
-        _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
         // Guided prompts observe raw Ritual altar markers BEFORE display/objective filtering, including completed markers.
         var guidanceSettings = _settings.Guidance;
         var guidanceMarkers = guidanceSettings.Enabled
@@ -1902,11 +1919,6 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
-
-        // Runeshape monolith rewards — resolve each in-world monolith device + price its offered rewards
-        // (area-wide, before the panel is opened). Publishes its own _monoRender bundle.
-        UpdateMonoliths(areaInstance, areaLevel, areaHash);
-
 
         // Rebuild the unified navigation-target list (tiles + entity POIs) for this tick.
         var candidates = BuildNavTargets(player, areaCode, autoRadar);
@@ -2152,10 +2164,12 @@ public sealed class RadarApp : IDisposable
         }
         var now = Environment.TickCount64;
         if (now < _nextExpeditionRead && ReferenceEquals(cfg, _expSettings)) return;
-        _nextExpeditionRead = now + 1000;
+        _nextExpeditionRead = now + (_expMonoliths.Count > 0 ? 500 : 1000);
 
         var mr = _monoRender;
-        IReadOnlyList<Poe2Expedition.MonolithInput>? monoInputs = mr.AreaHash == areaHash && mr.Markers.Count > 0
+        IReadOnlyList<Poe2Expedition.MonolithInput>? monoInputs = areaCode.StartsWith("ExpeditionLogBook_", StringComparison.OrdinalIgnoreCase)
+            ? _expMonoliths
+            : mr.AreaHash == areaHash && mr.Markers.Count > 0
             ? mr.Markers.Select(m => new Poe2Expedition.MonolithInput(m.Grid, m.BestEx, m.BestName, m.Collected)).ToArray()
             : null;
 
@@ -2185,6 +2199,16 @@ public sealed class RadarApp : IDisposable
                         .Any(w => !oldWarnings.Contains((w.Id, w.Grid, w.Reason)))) ClearExpeditionSearchLocked();
                 }
             }
+            // Refresh a requested route after a reroll. Once placement starts, keep every point fixed.
+            if ((_expSearching || _expPlan != null) && GrandExpedition.Changed(_expSnap, snap))
+            {
+                _expCts?.Cancel();
+                _expSearching = false;
+                if (_expPlan is { Steps.Count: > 0 } route)
+                    _expPlan = ExpeditionPlanner.Evaluate(snap, _terrain, cfg.ToPlannerConfig(),
+                        route.Steps.Select(s => s.Grid).ToArray(), cfg.RadiusOverrideGrid, cfg.RangeOverrideGrid);
+                _refreshExpedition = true;
+            }
             _expSnap = snap;
             _expTerrain = _terrain;
             _expSettings = cfg;
@@ -2202,6 +2226,11 @@ public sealed class RadarApp : IDisposable
                 }
             }
             RebuildExpeditionOverlay(snap, plan);
+            if (_refreshExpedition && _expCts == null)
+            {
+                _refreshExpedition = false;
+                if (ExpeditionStartBlock() == null) StartExpeditionSearch();
+            }
         }
     }
 
@@ -2243,7 +2272,7 @@ public sealed class RadarApp : IDisposable
                     float dy = pe.Y / Poe2.WorldToGridRatio - s.Grid.Y;
                     return dx * dx + dy * dy <= 25f;
                 });
-                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched);
+                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched, snap.IsLogbook ? s.Note : "");
             }).ToArray()
             : Array.Empty<ExpeditionStepMark>();
 
@@ -2316,6 +2345,7 @@ public sealed class RadarApp : IDisposable
             terrain = _expTerrain;
             plannerCfg = cfg.ToPlannerConfig();
             cts = new CancellationTokenSource();
+            _refreshExpedition = false;
             _expCts = cts;
             _expPlan = null;
             _expOverlay = null;
@@ -2365,6 +2395,7 @@ public sealed class RadarApp : IDisposable
     {
         lock (_expLock)
         {
+            _refreshExpedition = false;
             _expCts?.Cancel();
             _expSearching = false;
             if (_expPlan is { } p) _expPlan = p with { Running = false };
@@ -2378,6 +2409,7 @@ public sealed class RadarApp : IDisposable
 
     private void ClearExpeditionSearchLocked()
     {
+        _refreshExpedition = false;
         _expCts?.Cancel();
         _expSearching = false;
         _expPlan = null;

@@ -241,7 +241,7 @@ public sealed class RadarSettings
     // Opt-in advisor reads the open Favours page and plans against one tribute balance.
     public RitualAdvisorSettings RitualAdvisor { get; set; } = new();
 
-    // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──
+    // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay includes nearby recipe advice). ──
     public ExpeditionSettings Expedition { get; set; } = new();
 
     private static readonly JsonSerializerOptions Json = new()

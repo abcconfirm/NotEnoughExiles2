@@ -200,6 +200,8 @@ public static class Poe2
         public const int AnchorHolder= 0x30; // ✓ → holder; (+0x28 → rune-table ptr; *ptr = per-area table base)
         public const int HoleCount   = 0x38; // ✓ int N — the authoritative recipe hole count ("slots")
         public const int AnchorPos   = 0x3c; // ✓ int — anchor hole index (0-based)
+        public const int SpreadSlots = 0x40; // Grand Expedition: vector of zero-based slot indices, check against gold borders after patches.
+        public const int SelectedRecipe = 0x60; // Expedition2Recipes row, first pointer is the UTF-16 recipe ID.
         public const int ListenerSub = 0xA0; // ✓ listener node ptr = station + 0xA0 (2026-06-25 patch shifted +0x08, was 0x98; re-validated live: N=4 Tidal @ hole 3)
         public const int RuneStride  = 0x7C; // 1.0 Steam 27464856: 34 rows × 124 bytes (PR #24)
         public const int RowNamePtr = 0x00; // Expedition2Runes row → UTF-16 rune name (PR #19)

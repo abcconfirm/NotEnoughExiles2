@@ -1165,7 +1165,16 @@ public sealed class OverlayRenderer : IDisposable
                     rt.FillRectangle(box, _bPanel!);
                     _bStyle.Color = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : ParseColor(exp.WorldPathColor, 1f);
                     rt.DrawRectangle(box, _bStyle, 1.3f);
-                    rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, box.Right + 4f, box.Bottom), _bText!, DrawTextOptions.Clip);
+                    rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, bw, bh), _bText!, DrawTextOptions.Clip);
+                    if (!st.PlacedNear && st.Advice.Length > 0 && NumVec2.Distance(st.Grid, ctx.PlayerGrid) <= 120 &&
+                        sp.X >= 0 && sp.X <= W && sp.Y >= 0 && sp.Y <= H)
+                    {
+                        float width = MathF.Min(W, st.Advice.Length * 7.4f + 12f);
+                        float left = Math.Clamp(sp.X - width / 2, 0, W - width);
+                        float top = box.Bottom + bh + 2 <= H ? box.Bottom + 2 : box.Top - bh - 2;
+                        rt.FillRectangle(new Vortice.RawRectF(left, top, left + width, top + bh), _bPanel!);
+                        rt.DrawText(st.Advice, _tf!, new Rect(left + 5, top + 1, width - 5, bh), _bText!, DrawTextOptions.Clip);
+                    }
                     _bStyle.Color = ParseColor(exp.WorldPathColor, 0.90f);
                 }
             }

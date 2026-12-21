@@ -32,10 +32,12 @@ public sealed class Poe2Expedition
         Monolith,
     }
 
-    public readonly record struct MonolithInput(NumVec2 Grid, double BestEx, string BestName, bool Collected);
+    public readonly record struct MonolithInput(NumVec2 Grid, double BestEx, string BestName, bool Collected,
+        GrandExpedition.Site? Site = null);
 
     public sealed record Remnant(uint Id, NumVec2 Grid, Vector3 World, IReadOnlyList<string> Mods);
-    public sealed record Target(uint Id, NumVec2 Grid, Vector3 World, TargetKind Kind, string SubMeta, double ValueEx = 0, string Label = "");
+    public sealed record Target(uint Id, NumVec2 Grid, Vector3 World, TargetKind Kind, string SubMeta, double ValueEx = 0, string Label = "",
+        GrandExpedition.Site? Site = null);
 
     public sealed record Snapshot(
         bool HasEncounter,
@@ -229,7 +231,7 @@ public sealed class Poe2Expedition
             uint mId = 0x7F000000u;
             foreach (var m in monoliths)
             {
-                if (m.Collected || m.BestEx <= 0) continue;
+                if (m.Collected || (m.BestEx <= 0 && (!isLogbook || m.Site == null))) continue;
                 // Match the live entity's world Z if present; else fall back to detonator Z.
                 var wz = _detonatorWorld.Z;
                 foreach (var e in entities)
@@ -239,7 +241,7 @@ public sealed class Poe2Expedition
                     { wz = e.World.Z; break; }
                 }
                 var world = new Vector3 { X = m.Grid.X * Poe2.WorldToGridRatio, Y = m.Grid.Y * Poe2.WorldToGridRatio, Z = wz };
-                merged.Add(new Target(mId++, m.Grid, world, TargetKind.Monolith, "Expedition2Encounter", m.BestEx, m.BestName));
+                merged.Add(new Target(mId++, m.Grid, world, TargetKind.Monolith, "Expedition2Encounter", m.BestEx, m.BestName, isLogbook ? m.Site : null));
             }
             allTargets = merged;
         }
