@@ -2790,7 +2790,7 @@ public sealed class RadarApp : IDisposable
         // name is unusual: the REAL map name (WorldAreas +0x08), the raw internal code (never localized,
         // always a safe match key), the rolled content tags, biome and grid coord.
         var content = b.Tags.Count > 0 ? string.Join(", ", b.Tags) : "(none)";
-        Console.WriteLine($"\n[atlas tile] \"{b.MapName}\"  code={b.MapCode}  kind={b.Kind}  grid={b.Grid}  biome={b.Biome}");
+        Console.WriteLine($"\n[atlas tile] \"{b.MapName}\"  code={b.MapCode}  kind={b.Kind}  grid={b.Grid}  biome={b.CityRule ?? b.Biome.ToString()}");
         // Status cross-validation (improvement 1): deeper-model accessible/completed vs the element flag bits.
         Console.WriteLine($"            accessible={b.Accessible} completed={b.Completed}  (elem flags=0x{b.Flags:X2}: unlocked={b.Unlocked} visited={b.Visited})");
         Console.WriteLine($"             content: {content}");
@@ -3476,12 +3476,19 @@ public sealed class RadarApp : IDisposable
             nodes = new
             {
                 total = nodes.Count,
+                resolved = _atlas.AllTagsResolved,
                 visible = vis.Count,
                 hasContent = nodes.Count(n => n.HasContent),
                 unvisited = nodes.Count(n => !n.Visited),
                 unlocked = nodes.Count(n => n.Unlocked),
                 biomes = nodes.GroupBy(n => (int)n.Biome).OrderBy(g => g.Key).ToDictionary(g => g.Key.ToString(), g => g.Count()),
             },
+            allCities = new[] { Poe2Atlas.AllCities, Poe2Atlas.Ezomyte, Poe2Atlas.Faridun, Poe2Atlas.Vaal }
+                .Select(tag =>
+                {
+                    var maps = nodes.Where(n => n.CityRule is { } city && (tag == Poe2Atlas.AllCities || city == tag)).ToList();
+                    return new { tag, count = maps.Count, remaining = maps.Count(n => !n.Completed) };
+                }),
             // Every distinct content tag currently on the atlas (+ count), for the dashboard's filter /
             // highlight-rule pickers. These are the readable content/mechanic names (Powerful Map Boss,
             // Breach, Delirium, …) resolved from each node's EndgameMapAtlas row.
@@ -3534,7 +3541,7 @@ public sealed class RadarApp : IDisposable
                 .Select(n => new
                 {
                     el = ((long)n.Element).ToString(), // unique stable key (element address) for selection
-                    id = n.Id, biome = (int)n.Biome, type = n.IconType, hasContent = n.HasContent,
+                    id = n.Id, biome = (int)n.Biome, cityRule = n.CityRule, type = n.IconType, hasContent = n.HasContent,
                     unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
                     accessible = n.Accessible, completed = n.Completed, kind = n.Kind,
                     x = (int)n.X, y = (int)n.Y, map = n.MapName, code = n.MapCode,
@@ -3710,6 +3717,7 @@ public sealed class RadarApp : IDisposable
             if (sx > vm && sx < vw - vm && sy > vm && sy < vh - vm) { cxSum += n.X; cySum += n.Y; onCount++; }
             stateHash.Add(n.Grid);
             stateHash.Add(n.State);
+            stateHash.Add(n.Biome);
         }
         long viewSig = onCount == 0 ? 0
             : (long)Math.Round(cxSum / onCount) * 73856093L
@@ -3754,7 +3762,7 @@ public sealed class RadarApp : IDisposable
             // so one-click "route to all uniques / lineage / arbiter" works without listing each map.
             if (!string.IsNullOrEmpty(nd.MapType) && set.Contains(nd.MapType)) return nd.MapType;
             if (nd.MapDataTags is { Count: > 0 }) foreach (var t in nd.MapDataTags) if (set.Contains(t)) return t;
-            return null;
+            return nd.MatchCity(set);
         }
         // #7 colour groups: map display name → group colour (the first group containing it). A matched node
         // with no per-rule colour falls back to its group colour. Built once per rebuild.
@@ -3818,6 +3826,9 @@ public sealed class RadarApp : IDisposable
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
             var arrowColor = arrowLabel != null && _settings.AtlasHighlightColors.TryGetValue(arrowLabel, out var ac) ? ac : color;
+            // Show the actual city even when the shared "All Cities" rule matched.
+            label = n.CityLabel(label);
+            arrowLabel = n.CityLabel(arrowLabel);
             marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType,
                 label, color, arrowLabel, arrowColor, isNav, n.Element, contentIcons, n.Visible));
         }

@@ -45,6 +45,22 @@ Check(!Poe2Atlas.IsUsableRecruitmentOutpost(Poe2Atlas.RecruitmentOutpostCode, fa
 Check(!Poe2Atlas.IsUsableRecruitmentOutpost(Poe2Atlas.RecruitmentOutpostCode, true, true), "Consumed outpost");
 Check(Poe2Atlas.Classify("PlayerAtlasHideout") == Poe2Atlas.PlayerHideoutKind, "Player hideout");
 Check(Poe2Atlas.Classify("PlayerAtlasHideoutInert") == "Normal", "Inert hideout excluded");
+var cityMap = default(Poe2Atlas.AtlasNodeLive) with { Kind = "Normal", MapCode = "MapPit", Biome = 7 };
+var allCities = new HashSet<string> { "All Cities" };
+Check(cityMap.CityLabel(Poe2Atlas.AllCities) == "Faridun City" && cityMap.CityLabel("Breach") == "Breach",
+    "All Cities arrows identify the specific city and keep other labels intact");
+Check(cityMap.MatchCity(allCities) == "All Cities" &&
+    cityMap.MatchCity(new(StringComparer.OrdinalIgnoreCase) { "faridun city (biome)" }) == Poe2Atlas.Faridun,
+    "City filters use the biome, independently of the map name");
+Check((cityMap with { Biome = 6 }).CityRule == "Ezomyte City (biome)" &&
+    (cityMap with { Biome = 8 }).CityRule == "Vaal City (biome)" &&
+    (cityMap with { Biome = 8 }).MatchCity(new() { "Vaal City" }) == null,
+    "City biomes stay separate from the Vaal City map filter");
+Check((cityMap with { Biome = 4, MapName = "Vaal City" }).MatchCity(allCities) == null &&
+    (cityMap with { Kind = "Citadel" }).MatchCity(allCities) == null &&
+    (cityMap with { MapCode = "" }).MatchCity(allCities) == null &&
+    (cityMap with { Biome = 255 }).MatchCity(allCities) == null,
+    "Only resolved ordinary maps in verified city biomes match");
 var modResolver = MonsterModResolver.Shared;
 var modEntries = modResolver.BuildCatalog(["MonsterManaSiphonAura1", "MonsterNewPatchMod2"]);
 Check(modEntries.Any(m => m.Id == "MonsterManaSiphonAura1" && m.Label == "Mana Siphoner" && m.Seen),

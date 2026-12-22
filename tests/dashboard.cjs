@@ -31,6 +31,13 @@ async function check(browser) {
     '/api/tiles': { tiles: [] },
     '/api/atlas': {
       nodes: { total: 3, hasContent: 3 },
+      allCities: [
+        { tag: 'All Cities', count: 6, remaining: 3 },
+        { tag: 'Faridun City (biome)', count: 2, remaining: 0 },
+        { tag: 'Ezomyte City (biome)', count: 1, remaining: 1 },
+        { tag: 'Vaal City (biome)', count: 3, remaining: 2 }
+      ],
+      allMaps: [{ tag: 'Vaal City', count: 1 }],
       allTags: ['Corrupted Nexus', 'Breach', 'Ritual'].map(tag => ({ tag, count: 1 })),
       highlightTags: ['Breach'], navTags: ['Ritual'], arrowTags: ['Corrupted Nexus']
     },
@@ -150,6 +157,12 @@ async function check(browser) {
   assert.equal(await page.locator('#navList h2:visible').count(), 1);
   await page.keyboard.press('Enter');
   assert.match(await page.locator('.row.hit').innerText(), /Voice volume/);
+  await page.fill('#navSearch', 'Faridun City');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#cityHint');
+  assert.equal(await page.locator('.hlrow').count(), 4);
+  assert.equal(await page.locator('[data-tag="Faridun City (biome)"] .amono').innerText(), '0/2');
+  await page.click('[data-group="all"]');
   await page.fill('#navSearch', 'no such setting');
   assert(await page.isVisible('.navnone'));
   await page.focus('#navSearch');
@@ -190,6 +203,24 @@ async function check(browser) {
   assert(await arrow('Breach').isChecked());
   assert.equal(await page.locator('.hltrk:checked').count(), 2);
   assert.equal(await page.locator('.hlnav:checked').count(), 1);
+  await page.fill('#atlasHlFilter', '4 tablet slots');
+  assert.equal(await page.locator('.hlrow').count(), 4);
+  await page.getByLabel('Highlight All Cities', {exact:true}).click();
+  await page.getByLabel('Route Faridun City (biome)', {exact:true}).click();
+  await page.fill('#atlasHlFilter', 'vaal city');
+  const citiesSave = page.waitForRequest(r => r.url().endsWith('/api/atlas-highlight'));
+  await arrow('Vaal City (biome)').click();
+  assert(!await arrow('Vaal City').isChecked());
+  const cities = (await citiesSave).postDataJSON().rules;
+  assert(cities.some(r => r.tag === 'All Cities' && r.track && !r.nav && !r.arrow));
+  assert(cities.some(r => r.tag === 'Faridun City (biome)' && !r.track && r.nav));
+  assert(cities.some(r => r.tag === 'Vaal City (biome)' && !r.track && r.arrow));
+  assert(!cities.some(r => r.tag === 'Vaal City'));
+  responses['/api/atlas'].nodes.resolved = false;
+  await page.click('#atlasRefresh');
+  await page.waitForFunction(() => document.querySelector('#atlasStatus').textContent.includes('Reading map names'));
+  assert.equal(await page.locator('[data-tag="Vaal City (biome)"] .amono').innerText(), '\u2014');
+  responses['/api/atlas'].nodes.resolved = true;
   await page.selectOption('#mobileNav', 'guidance');
   const guidanceSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.check('[data-gd="enabled"]');

@@ -14,6 +14,13 @@ public sealed class Poe2Atlas
     /// (the WorldAreas row index), and the address of its parsed runtime object.</summary>
     public readonly record struct MapType(int Id, string Code, string Name, string Kind, long ParsedObj, long IdStr);
 
+    // Verified against Iron, Copper and Stone Citadels and their surrounding maps.
+    // Keep biome keys distinct from map-name rules, especially the map named "Vaal City".
+    public const string AllCities = "All Cities";
+    public const string Ezomyte = "Ezomyte City (biome)";
+    public const string Faridun = "Faridun City (biome)";
+    public const string Vaal = "Vaal City (biome)";
+
     public const string RecruitmentOutpostCode = "Conquerors_Endgame_Recruit";
     public const string UsableOutpostKind = "Usable Outpost";
     public const string PlayerHideoutCode = "PlayerAtlasHideout";
@@ -138,6 +145,27 @@ public sealed class Poe2Atlas
         public (int X, int Y) Grid => (GridX, GridY);
         public bool Unlocked => Accessible || Completed;
         public bool Visited => Completed;
+
+        // Only ordinary maps are Tablet targets. Unresolved nodes must wait for the next read.
+        public string? CityRule => Kind == "Normal" && !string.IsNullOrEmpty(MapCode)
+            ? Biome switch { 6 => Ezomyte, 7 => Faridun, 8 => Vaal, _ => null }
+            : null;
+
+        public string? MatchCity(HashSet<string> rules)
+        {
+            if (CityRule is not { } city) return null;
+            if (rules.Contains(city)) return city;
+            return rules.Contains(AllCities) ? AllCities : null;
+        }
+
+        public string? CityLabel(string? rule) => (rule == AllCities ? CityRule : rule) switch
+        {
+            Ezomyte => "Ezomyte City",
+            Faridun => "Faridun City",
+            Vaal => "Vaal City",
+            _ => rule
+        };
+
         public bool HasContent => Content != 0 || Tags.Count > 0;
     }
 

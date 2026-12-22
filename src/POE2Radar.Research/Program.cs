@@ -300,6 +300,12 @@ if (HasFlag(args, "--atlas-live"))
         var hits = liveNodes.Where(n => n.MapCode == m.Code).Select(n => n.Grid.ToString()).ToArray();
         Console.WriteLine($"{m.Code,-36} {m.Name,-26} loaded={hits.Length} {string.Join(" ", hits)}");
     }
+    foreach (var group in liveNodes.Where(n => n.CityRule != null || n.Kind == "Citadel").GroupBy(n => n.Biome).OrderBy(g => g.Key))
+    {
+        var maps = group.Where(n => n.CityRule != null).ToArray();
+        var citadels = group.Where(n => n.Kind == "Citadel").Select(n => n.MapCode).Distinct();
+        Console.WriteLine($"Biome {group.Key}: {maps.FirstOrDefault().CityRule ?? "unknown"} unfinished={maps.Count(n => !n.Completed)}/{maps.Length} citadels={string.Join(",", citadels)}");
+    }
     var outposts = liveNodes.Where(n => n.MapCode == Poe2Atlas.RecruitmentOutpostCode).ToArray();
     Console.WriteLine($"Recruitment Outposts: {outposts.Length} loaded, {outposts.Count(n => n.Kind == Poe2Atlas.UsableOutpostKind)} usable");
     foreach (var n in outposts)

@@ -11,7 +11,9 @@ writes memory or sends input.
 
 - **Map and radar:** terrain, monsters, NPCs, chests, exits and points of interest on the Tab map and minimap, plus optional HP bars.
 - **Navigation:** colored routes to landmarks, bosses and objectives, with optional automatic campaign targets.
-- **Atlas:** highlights for maps and content, plus the shortest route between two nodes.
+- **Atlas** highlights maps and content and routes between nodes. Under **Targets -> Cities**, choose
+  All Cities or a single city biome. Counts show unfinished / total ordinary maps, excluding Citadels.
+  The Vaal City map name remains a separate filter. A fourth Tablet depends on your Atlas passives.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.

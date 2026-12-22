@@ -599,6 +599,7 @@ internal static class DashboardHtml
             <!-- group filter + search -->
             <div class="controls" style="gap:6px;margin:0 0 8px;flex-wrap:wrap">
               <button class="chip on" data-group="all">All</button>
+              <button class="chip" data-group="Cities" data-search="all cities citys city biome faridun city ezomyte city vaal city 4 tablets 4 tablet slots">Cities</button>
               <button class="chip" data-group="Kind">Kind</button>
               <button class="chip" data-group="Type">Type</button>
               <button class="chip" data-group="Content">Content</button>
@@ -609,6 +610,7 @@ internal static class DashboardHtml
               <input type="search" id="atlasHlFilter" placeholder="search&hellip;" style="width:160px">
             </div>
 
+            <div class="hint-row" id="cityHint" style="margin:8px 0" hidden>Unfinished / total maps, excluding Citadels. For a fourth Tablet, choose the extra slot in History of the Precursors.</div>
             <div id="atlasHlTable" style="max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:6px">
               <span class="hint-row" style="padding:8px;display:block">Open the Atlas in-game + Refresh to list filters.</span>
             </div>
@@ -1010,10 +1012,10 @@ function syncMasters(){
 function pageRows(id){
   const inFilters=mechanics[id]||id==='exchange'||id==='stash';
   return $$(inFilters?'[data-page="'+id+'"]':'[data-view="'+id+'"]')
-    .flatMap(el=>[...(el.matches('.row')?[el]:[]),...el.querySelectorAll('h3,.row,#atlasOpts label,.hpshared label,#giCats button')])
+    .flatMap(el=>[...(el.matches('.row')?[el]:[]),...el.querySelectorAll('h3,.row,[data-search],#atlasOpts label,.hpshared label,#giCats button')])
     .filter(el=>id!=='filters'||!el.closest('[data-page]'));
 }
-const rowMatches=(el,q)=>((el.matches('.row')?el.querySelector('.rl'):el)?.textContent||'').toLowerCase().includes(q);
+const rowMatches=(el,q)=>el.dataset.search?.includes(q)||((el.matches('.row')?el.querySelector('.rl'):el)?.textContent||'').toLowerCase().includes(q);
 function initNavSearch(){
   const search=$('#navSearch');
   const shown=()=>$$('.tab').filter(t=>!t.parentElement.hidden);
@@ -1054,6 +1056,12 @@ function showSearchHit(id,title){
   const hit=pageRows(id).find(r=>rowMatches(r,q));
   const part=hit?.closest('[data-part]')?.dataset.part;
   if(part) $$('.subnav button').find(b=>b.textContent===part)?.click();
+  if(hit?.dataset.group==='Cities'){
+    $('#atlasHlFilter').value='';
+    atlasHlSelOnly=false;
+    $('#atlasHlSelOnly').classList.remove('on');
+    hit.click();
+  }
   hit?.classList.add('hit');
   hit?.scrollIntoView({block:'center'});
 }
@@ -2224,6 +2232,7 @@ function renderAtlas(){
   const d=atlasData; if(!d){ return; }
   const st=$('#atlasStatus'); const nd=d.nodes;
   if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
+  else if(nd.resolved===false) st.textContent='Reading map names. Refresh in a moment.';
   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
         +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
@@ -2234,11 +2243,12 @@ function renderAtlas(){
 function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
 function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
 // Per-category colour (badge tint).
-const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
+const CATCOL={City:'#e9ad67',Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
 function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="padding-left:6px;border-left:3px solid '+c+';font-size:12px;color:var(--ink-dim)">'+esc(cat)+'</span>'; }
 // Build the unified filter list (content + map) with {title,count,cat,group}.
 function atlasFilterRows(d){
   const rows=[];
+  (d.allCities||[]).forEach(t=>rows.push({title:t.tag,count:t.count,remaining:t.remaining,group:'Cities',cat:'City'}));
   // Kind rows first: tracking one (e.g. "Tower") rings + routes to EVERY map of that archetype.
   (d.allKinds||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Kind',cat:t.tag}));
   // Type rows (#7): maps.json type/tags — unique / lineage / arbiter. One-click route-to-all-of-a-kind.
@@ -2261,8 +2271,10 @@ function renderAtlasHighlight(d){
   if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; return; }
   if(atlasGroup!=='all') rows=rows.filter(r=>r.group===atlasGroup);
   const flt=($('#atlasHlFilter')?.value||'').trim().toLowerCase();
-  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt));
+  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt)
+    ||(r.group==='Cities' && ('4 tablets 4 tablet slots biome'.includes(flt)||flt==='citys')));
   if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||arrows.has(k);});
+  $('#cityHint').hidden=!rows.some(r=>r.group==='Cities') || (atlasGroup==='all'&&!flt);
   const k=atlasHlSort.key, dir=atlasHlSort.dir;
   rows.sort((a,b)=>{
     const ak=a.title.toLowerCase(), bk=b.title.toLowerCase();
@@ -2285,11 +2297,12 @@ function renderAtlasHighlight(d){
     +'<button data-sort="cat" style="cursor:pointer">Category'+sa('cat')+'</button></div>';
   html+=rows.map(r=>{
     const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=arrows.has(key);
+    const count=r.group!=='Cities'?r.count:!d.nodes?.total||d.nodes.resolved===false?'&mdash;':r.remaining+'/'+r.count;
     const toggle=(name,on,cls,disabled=false)=>'<input type="checkbox" class="'+cls+'" aria-label="'+name+' '+esc(r.title)+'" title="'+(disabled?'Switch to Custom to edit arrows':name)+'"'+(on?' checked':'')+(disabled?' disabled':'')+'>';
     return '<div class="hlrow atlasRule" data-tag="'+esc(r.title)+'" style="cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:var(--selected)':'')+'">'
       +toggle('Highlight',trk,'hltrk')+toggle('Route',nav,'hlnav')+toggle('Arrow',arw,'hlarw',mode!=='custom')
       +'<span title="'+esc(r.desc||r.title)+'">'+esc(r.title)+'</span>'
-      +'<span class="amono" style="text-align:right">'+r.count+'</span>'
+      +'<span class="amono" style="text-align:right"'+(r.remaining==null?'':' title="Unfinished / total"')+'>'+count+'</span>'
       +'<span>'+catBadge(r.cat)+'</span></div>';
   }).join('');
   box.innerHTML=html;

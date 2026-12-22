@@ -441,23 +441,22 @@ public sealed class OverlayRenderer : IDisposable
         return aFirst ? (ax, ay, bx, by) : (bx, by, ax, ay);
     }
 
-    // Atlas biome index (0..12) → border colour (improvement 2). Order matches the dashboard BIOMES list:
-    // Grass, Sand, Swamp, Forest, Snow, Stone, Volcanic, Coast, Cave, Vaal, Water, Desert, Special.
+    // Atlas biome palette. Only the three city indices have verified names.
     private static readonly Color4[] BiomeColors =
     {
-        new(0.45f, 0.78f, 0.36f, 1f), // 0 Grass
-        new(0.85f, 0.74f, 0.36f, 1f), // 1 Sand
-        new(0.40f, 0.62f, 0.35f, 1f), // 2 Swamp
-        new(0.22f, 0.55f, 0.30f, 1f), // 3 Forest
-        new(0.80f, 0.86f, 0.92f, 1f), // 4 Snow
-        new(0.62f, 0.60f, 0.58f, 1f), // 5 Stone
-        new(0.86f, 0.40f, 0.25f, 1f), // 6 Volcanic
-        new(0.38f, 0.70f, 0.82f, 1f), // 7 Coast
-        new(0.55f, 0.45f, 0.65f, 1f), // 8 Cave
-        new(0.80f, 0.30f, 0.40f, 1f), // 9 Vaal
-        new(0.30f, 0.55f, 0.85f, 1f), // 10 Water
-        new(0.88f, 0.78f, 0.45f, 1f), // 11 Desert
-        new(0.75f, 0.55f, 0.85f, 1f), // 12 Special
+        new(0.45f, 0.78f, 0.36f, 1f), // 0
+        new(0.85f, 0.74f, 0.36f, 1f), // 1
+        new(0.40f, 0.62f, 0.35f, 1f), // 2
+        new(0.22f, 0.55f, 0.30f, 1f), // 3
+        new(0.80f, 0.86f, 0.92f, 1f), // 4
+        new(0.62f, 0.60f, 0.58f, 1f), // 5
+        new(0.86f, 0.40f, 0.25f, 1f), // 6 Ezomyte City
+        new(0.38f, 0.70f, 0.82f, 1f), // 7 Faridun City
+        new(0.55f, 0.45f, 0.65f, 1f), // 8 Vaal City
+        new(0.80f, 0.30f, 0.40f, 1f), // 9
+        new(0.30f, 0.55f, 0.85f, 1f), // 10
+        new(0.88f, 0.78f, 0.45f, 1f), // 11
+        new(0.75f, 0.55f, 0.85f, 1f), // 12
     };
     private static Color4 BiomeColor(int b) => (b >= 0 && b < BiomeColors.Length) ? BiomeColors[b] : new Color4(0.6f, 0.6f, 0.6f, 1f);
 
