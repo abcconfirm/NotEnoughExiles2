@@ -619,3 +619,12 @@ complete. An altar that was never loaded cannot be counted.
 
 Only offline checks ran. Still to confirm in the game: the wisp path and its position, whether wisps exist
 before or after the Ritual, the real radius, and that a boss death falls within the boss room distance.
+
+### Character helpers (2026-12-22, NOT validated live)
+
+The low life warning uses the existing vitals, but its timing has only been tested offline. The buff
+offsets come from GameHelper2 (2026-12-21) and were never read from a running game: `Buffs` status effect
+vector `+0x160`, effect definition `+0x08`, total time `+0x18`, time left `+0x1C`, charges `+0x40`, and the
+UTF-16 key pointer at definition `+0x00`. Implausible data shows as "Not readable" in the dashboard.
+Run Research `--buffs` in game with an aura, a flask and a timed buff active and compare the names, times and
+stacks. Then mark the offsets in `Poe2Offsets.cs` as validated.

@@ -198,7 +198,8 @@ silently hides the very fields you are looking for.
 
 Other probes: `--hp` (value-scan), `--vitals`
 (dump the local player's Life component — what the configured Health/Mana/ES offsets read + every
-valid VitalStruct in the component; the per-patch re-validation for the displayed vitals), `--chain`,
+valid VitalStruct in the component; the per-patch re-validation for the displayed vitals), `--buffs`
+(raw and parsed local-player buffs; the offsets still need live validation), `--chain`,
 `--entity`, `--find`/`--find-entities`/`--find-terrain`/`--find-map`, `--tiles`, `--rarity`,
 `--info`, `--inventory` (player inventory + item structure: lists every inventory with box dims, dumps
 each item's slot/rarity/identified/art/stack/components, `--inv N` for one inventory by id, `--itemmods`

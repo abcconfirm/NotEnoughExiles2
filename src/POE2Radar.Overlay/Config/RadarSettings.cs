@@ -58,6 +58,18 @@ public sealed class RadarSettings
     {
         lock (_settingsGate) Guidance = edit(Guidance);
     }
+
+    private CharacterSettings _character = new();
+    public CharacterSettings Character
+    {
+        get => Volatile.Read(ref _character);
+        set => Volatile.Write(ref _character, (value ?? new CharacterSettings()).Sanitized());
+    }
+
+    public void EditCharacter(Func<CharacterSettings, CharacterSettings> edit)
+    {
+        lock (_settingsGate) Character = edit(Character);
+    }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;

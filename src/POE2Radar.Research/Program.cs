@@ -86,6 +86,12 @@ if (HasFlag(args, "--chaindbg"))
 if (HasFlag(args, "--vitals"))
     return RunVitals(process, reader);
 
+if (HasFlag(args, "--buffs"))
+{
+    var player = ResolveChain(process, reader).localPlayer;
+    return BuffProbe.Run(reader, player, player == 0 ? 0 : ResolveComponentAddr(reader, player, "Buffs"));
+}
+
 if (HasFlag(args, "--find-entities"))
     return RunFindEntities(process, reader, TryGetIntArg(args, "--window") ?? 0x4000);
 

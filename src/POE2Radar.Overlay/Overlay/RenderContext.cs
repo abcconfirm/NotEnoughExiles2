@@ -448,4 +448,5 @@ public sealed record RenderContext(
     // Optional immutable HUD snapshot (preformatted at world rate; null when disabled/hidden/not in map).
     GrindHudSnapshot? GrindHud = null,
     GuidancePrompt? Guidance = null,
-    RitualRangeFrame? RitualRange = null);
+    RitualRangeFrame? RitualRange = null,
+    IReadOnlyList<BuffChip>? BuffBar = null);
