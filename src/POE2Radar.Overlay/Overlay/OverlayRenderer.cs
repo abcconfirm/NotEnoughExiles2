@@ -1761,7 +1761,7 @@ public sealed class OverlayRenderer : IDisposable
 
         _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.94f);
         rt.FillRectangle(box, _bStyle);
-        _bStyle.Color = guidance.Kind == GuidancePromptKind.Completion
+        _bStyle.Color = guidance.Kind != GuidancePromptKind.Approach
             ? new Color4(1f, 0.82f, 0.29f, 1f)
             : new Color4(0.36f, 0.95f, 0.92f, 1f);
         rt.DrawRectangle(box, _bStyle, 1.8f);

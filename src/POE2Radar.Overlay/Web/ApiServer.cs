@@ -729,6 +729,13 @@ public sealed class ApiServer : IDisposable
                         Enabled = ReadAutoRadarBool(guidance, "enabled", current.Enabled),
                         RitualCompletion = ReadAutoRadarBool(guidance, "ritualCompletion", current.RitualCompletion),
                         RitualApproach = ReadAutoRadarBool(guidance, "ritualApproach", current.RitualApproach),
+                        BossDefeated = ReadAutoRadarBool(guidance, "bossDefeated", current.BossDefeated),
+                        ValuableDrops = ReadAutoRadarBool(guidance, "valuableDrops", current.ValuableDrops),
+                        LootMinEx = guidance.TryGetProperty("lootMinEx", out var lootMin) && TryFloat(lootMin, out var minEx)
+                            ? Math.Max(0, minEx) : current.LootMinEx,
+                        Voice = ReadAutoRadarBool(guidance, "voice", current.Voice),
+                        VoiceVolume = guidance.TryGetProperty("voiceVolume", out var volume) && TryInt(volume, out var level)
+                            ? Math.Clamp(level, 0, 100) : current.VoiceVolume,
                     });
                     applied.Add(p.Name);
                     break;

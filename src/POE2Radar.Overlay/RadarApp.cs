@@ -306,6 +306,9 @@ public sealed class RadarApp : IDisposable
     private const string RitualRoute = "ritual-tour";
     private NavTarget[] _ritualStops = [];
     private RitualGrindPlanner.Tour? _ritualTour;
+    private readonly MapCues _mapCues = new();
+    private readonly VoiceCues _voice = new();
+    private long _spokenGuided, _spokenCue;   // expiry of the last spoken prompt, which identifies it
     private readonly GuidedPlay _guidedPlay = new(); // world-thread guided prompts; display-only, no game reads
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
     // Background A* replanner (single reused PathPlanner on a worker thread) + one RouteTracker per
@@ -2017,7 +2020,7 @@ public sealed class RadarApp : IDisposable
         _legend = BuildLegend(_selectedSnapshot);
 
         // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
-        var guidancePrompt = UpdateGuidance(areaHash, player, guidanceSettings, guidanceMarkers);
+        var guidancePrompt = UpdateGuidance(areaHash, areaCode, player, guidanceSettings, guidanceMarkers);
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
@@ -2026,16 +2029,26 @@ public sealed class RadarApp : IDisposable
     }
 
     /// <summary>World-thread Guided Play update. Uses only existing observations and display/focus gates.</summary>
-    private GuidancePrompt? UpdateGuidance(uint areaHash, NumVec2 player, GuidanceSettings settings,
+    private GuidancePrompt? UpdateGuidance(uint areaHash, string areaCode, NumVec2 player, GuidanceSettings settings,
         IReadOnlyList<GuidedPlay.RitualMarker> markers)
     {
+        void Speak(GuidancePrompt? prompt, ref long last)
+        {
+            if (prompt == null || prompt.ExpiresAtMs == last) return;
+            last = prompt.ExpiresAtMs;
+            if (settings.Voice) _voice.Say(MapCues.Spoken(prompt), settings.VoiceVolume);
+        }
+
         var focused = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         var suppressed = GuidedPlay.IsSuppressed(focused, _atlasRender.Open, _gamePanels.Open,
             ritualRewardsOpen: _ritualRender.Open || _ritualShop != null,
             runeforgeOpen: _runeRender.Open, currencyExchangeOpen: _exchangeRender.Open);
         if (!settings.Enabled || suppressed)
+        {
+            _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities, static _ => null);
             return _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
                 Array.Empty<NavTarget>(), null, null);
+        }
 
         // A selected target can still be unreachable or waiting for the path worker.
         var routeOrder = new List<string>(_selectedPaths.Count);
@@ -2043,8 +2056,24 @@ public sealed class RadarApp : IDisposable
             routeOrder.AddRange(_ritualTour.Order);
         foreach (var path in _selectedPaths)
             if (path.TargetId != RitualRoute) routeOrder.Add(path.TargetId);
-        return _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
+        var guided = _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
             _navTargets, routeOrder, _selectedSnapshot);
+        var inMap = MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
+        var cue = _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities,
+            inMap ? ValueDrop : static _ => null);
+        Speak(guided, ref _spokenGuided);
+        Speak(cue, ref _spokenCue);
+        return guided ?? cue;
+    }
+
+    /// <summary>Name and stack value of a ground drop with a trustworthy price. Chase uniques always count.</summary>
+    private (string Name, double Exalted)? ValueDrop(Poe2Live.EntityDot e)
+    {
+        var price = e.Rarity == Poe2Live.Rarity.Unique
+            ? _priceBook.TryByArt(e.ItemArt, e.ItemName)
+            : e.ItemName is { Length: > 0 } name ? _priceBook.TryByName(name) : null;
+        if (price is not { } p || (p.LowConfidence(_settings.GroundItems.MinQuantity) && !RitualAdvisor.IsChase(p.Name))) return null;
+        return (p.Name, p.Exalted * Math.Max(1, _live.GroundItemStack(e.Address)));
     }
 
     /// <summary>

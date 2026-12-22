@@ -63,6 +63,9 @@ Console.WriteLine("Atlas: open it in-game; rings are auto-positioned. F10 over a
 Console.WriteLine("Ctrl+C to exit.");
 
 using var app = new RadarApp(process, reader, slot);
+// Windows ends the process right after these, so without a line here it looks like a crash.
+using var consoleClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, _ => LogLifecycle("console window closed"));
+using var signedOut = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => LogLifecycle("Windows shutdown"));
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; app.RequestShutdown(); };
 try
 {

@@ -476,6 +476,7 @@ MapGrindTests.Run(Check);
 
 RitualAdvisorTests.Run();
 GuidedPlayTests.Run();
+MapCuesTests.Run();
 PanelMapRegression.Run();
 BossRoomRoutingChecks.Run();
 

@@ -893,6 +893,16 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-gd="ritualCompletion" aria-label="Ritual completion prompt"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Altar nearby<small>Alert once as you approach an unfinished altar on your selected route.</small></div>
               <label class="sw"><input type="checkbox" data-gd="ritualApproach" aria-label="Ritual altar nearby cue"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Boss defeated<small>Alert once a unique enemy you fought stays dead.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="bossDefeated" aria-label="Boss defeated prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Valuable drops<small>Alert once per ground drop in a map.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="valuableDrops" aria-label="Valuable drop prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Minimum drop value (ex)</div>
+              <input class="numin" type="number" step="1" min="0" data-gd="lootMinEx" aria-label="Minimum drop value"></div>
+            <div class="row"><div class="rl">Voice<small>Speak every prompt with the Windows voice, so you do not have to watch the screen.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="voice" aria-label="Speak prompts"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Voice volume (0-100)</div>
+              <input class="numin" type="number" step="5" min="0" max="100" data-gd="voiceVolume" aria-label="Voice volume"></div>
             <div class="row"><div class="rl hint-row">Example &nbsp; <b>Ritual complete &middot; Follow the route to the next altar</b></div></div>
             <div style="margin-top:12px"><span class="saved" id="savedMsgGuidance">&#10003; saved to config</span></div>
           </div>
@@ -1186,11 +1196,15 @@ function renderAutoRadar(settings){
 /* ── Guidance tab ── */
 function renderGuidance(settings){
   if(!settings) return;
-  $$('[data-gd]').forEach(el=>{ el.checked=!!settings[el.dataset.gd]; });
+  $$('[data-gd]').forEach(el=>{
+    const v=settings[el.dataset.gd];
+    if(el.type==='checkbox') el.checked=!!v; else if(v!=null) el.value=v;
+  });
 }
 function wireGuidance(){
   $$('[data-gd]').forEach(el=>el.addEventListener('change',()=>{
-    saveSetting('guidance',{[el.dataset.gd]:el.checked});
+    const v=el.type==='checkbox'?el.checked:parseFloat(el.value);
+    if(!Number.isNaN(v)) saveSetting('guidance',{[el.dataset.gd]:v});
   }));
 }
 
