@@ -600,4 +600,9 @@ their range (`poe2_unique_rolls.json`) become joint minimum filters: exact for a
 price is the median of the five cheapest instant-buyout sellers. Average rolls send nothing and keep the
 poe.ninja price. Quotes last 30 minutes, failures 5. Requests stay below the published limits and pause on
 `Retry-After`. Stash and ground labels keep the average to avoid bulk searches. `hoverPrice.rollPrices`
-turns the feature off.
+turns the feature off. Uniques averaging below `hoverPrice.rollMinAverageEx` (5 ex) are not searched
+unless they have two or more high rolls and at least 90% overall quality; 0 searches all.
+
+trade2 is an internal website API. GGG's [developer docs](https://www.pathofexile.com/developer/docs) do not
+list it and say endpoints outside the documentation may not be reverse-engineered (Terms of Use 7i). Staying
+below the rate limits does not make its use approved.

@@ -1114,6 +1114,7 @@ public sealed class RadarApp : IDisposable
                 : string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art.Trim();
             // Good rolls can be worth far more than the average. With no similar listing the value is unknown.
             if (tribute != null && unique && r.Identified && price is { } average && RollProfileFor(average.Name, r.Item) is { } rolls &&
+                Pricing.RollPricer.WorthSearching(rolls, average.Exalted, _settings.HoverPrice.RollMinAverageEx) &&
                 _rollPricer.Get(rolls, request: true) is { } quote)
                 price = quote.Exalted is { } market
                     ? average with { Exalted = market, Quantity = quote.Listings, Supply = quote.Listings } : null;
@@ -1331,7 +1332,8 @@ public sealed class RadarApp : IDisposable
         {
             // Only a unique the cursor rests on is searched, not everything it passes.
             if (_hoverRollKey != rolls.Key) { _hoverRollKey = rolls.Key; _hoverRollSince = Environment.TickCount64; }
-            var quote = _rollPricer.Get(rolls, request: Environment.TickCount64 - _hoverRollSince >= 500, urgent: true);
+            var quote = Pricing.RollPricer.WorthSearching(rolls, average.Exalted, _settings.HoverPrice.RollMinAverageEx)
+                ? _rollPricer.Get(rolls, request: Environment.TickCount64 - _hoverRollSince >= 500, urgent: true) : null;
             details.Insert(0, $"rolls {rolls.Quality * 100:0}%");
             if (quote is { Exalted: { } market })
             {

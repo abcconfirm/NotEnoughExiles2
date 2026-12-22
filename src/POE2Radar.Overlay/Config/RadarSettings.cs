@@ -812,6 +812,7 @@ public sealed class HoverPriceSettings
     public bool Enabled { get; set; } = true;
     public bool ShowItemInspection { get; set; }
     public bool RollPrices { get; set; } = true;         // price uniques with standout rolls from similar trade listings
+    public double RollMinAverageEx { get; set; } = 5.0;  // never search uniques averaging less, unless nearly perfect; 0 = all
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
 }
 

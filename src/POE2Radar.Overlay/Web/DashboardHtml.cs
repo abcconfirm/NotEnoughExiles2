@@ -971,8 +971,10 @@ internal static class DashboardHtml
             <h3>On Hover</h3>
             <div class="row"><div class="rl">Show item value on hover<small>a price chip beside the game tooltip in inventory / stash / vendor / reward UIs</small></div>
               <label class="sw"><input type="checkbox" data-hv="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Price unique rolls<small>search the official trade site for similar listings when a unique you hover, or see in the Ritual shop, has rolls in the top 20% of their range; sends the item name and rolls to pathofexile.com</small></div>
+            <div class="row"><div class="rl">Price unique rolls<small>search the official trade site for similar listings when a unique you hover, or see in the Ritual shop, has rolls in the top 20% of their range; sends the item name and rolls to pathofexile.com, through a site API that GGG does not document for third-party tools</small></div>
               <label class="sw"><input type="checkbox" data-hv="rollPrices"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Skip cheap uniques (ex)<small>no search when the poe.ninja average is below this, unless at least two rolls are high and all rolls together reach 90%; 0 = search all</small></div>
+              <input class="numin" type="number" step="1" min="0" data-hv="rollMinAverageEx"></div>
             <div class="row"><div class="rl">Gear inspection<small>Show item level, sockets and rolled explicit mods on hover (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-hv="showItemInspection"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Highlight threshold<small>emphasize the chip at or above this (stack) value (Ex)</small></div>

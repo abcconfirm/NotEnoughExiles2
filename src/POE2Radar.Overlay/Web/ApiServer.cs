@@ -1016,6 +1016,7 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<HoverPriceSettings>(el.GetRawText(), Json);
             if (parsed == null) return false;
             parsed.HighlightMinEx = Math.Max(0, parsed.HighlightMinEx);
+            parsed.RollMinAverageEx = Math.Max(0, parsed.RollMinAverageEx);
             h = parsed;
             return true;
         }

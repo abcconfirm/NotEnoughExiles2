@@ -25,6 +25,13 @@ internal static class RollPricerTests
         Check(Mask(50) is { Quality: 0.5, Filters.Length: 0 }, "An average roll needs no search");
         Check(RollPricer.Profile("X", [new ItemModRoll("NotARealMod", [1])]) is null, "Unknown mods give no profile");
 
+        var both = RollPricer.Profile("The Three Dragons", [new ItemModRoll(Evasion, [60]), new ItemModRoll("UniqueAllResistances5", [20])])!;
+        var oneOfTwo = RollPricer.Profile("The Three Dragons", [new ItemModRoll(Evasion, [60]), new ItemModRoll("UniqueAllResistances5", [12])])!;
+        Check(!RollPricer.WorthSearching(perfect, 0.74, 5) && !RollPricer.WorthSearching(oneOfTwo, 0.74, 5), "One high roll on a cheap unique is ignored");
+        Check(RollPricer.WorthSearching(both, 0.74, 5), "A cheap unique with every roll high is searched");
+        Check(RollPricer.WorthSearching(oneOfTwo, 5, 5) && RollPricer.WorthSearching(oneOfTwo, 0.74, 0), "The limit is inclusive and zero disables it");
+        Check(!RollPricer.WorthSearching(Mask(50), 100, 5), "Average rolls are never worth a search");
+
         // Every unique mod must survive low, middle and high rolls.
         using (var table = typeof(ItemModTranslator).Assembly.GetManifestResourceStream(typeof(ItemModTranslator).Assembly
             .GetManifestResourceNames().Single(n => n.EndsWith("poe2_unique_rolls.json")))!)
@@ -64,6 +71,18 @@ internal static class RollPricerTests
         totals.Enqueue(0); totals.Enqueue(0);
         Check(Wait(pricer, Mask(58)) is { Exalted: null, Listings: 0 } && sent.Count(s => s.Contains("\"min\":52")) == 1,
             "Rare rolls retry once with a wider range, then report no similar listing");
+
+        // Twenty different uniques at once must stay inside the limiter's first window.
+        var burstSearches = 0;
+        var burst = new RollPricer(() => "Test League", _ => 1, async request =>
+        {
+            if (request.RequestUri!.AbsolutePath.Contains("/search/")) Interlocked.Increment(ref burstSearches);
+            return await Send(request);
+        });
+        lock (totals) for (var i = 0; i < 20; i++) totals.Enqueue(12);
+        for (var i = 0; i < 20; i++) burst.Get(perfect with { Name = "Unique " + i, Key = "Unique " + i }, request: true);
+        Thread.Sleep(1500);
+        Check(burstSearches == 3, "A burst of twenty uniques sends three searches, then waits");
 
         limit = "429";
         var blocked = new RollPricer(() => "Test League", _ => 1, Send);

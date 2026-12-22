@@ -15,7 +15,7 @@ public sealed record RollFilter(string[] Templates, double Min, double LooseMin)
 /// <summary>A unique's roll quality (0..1) and its standout rolls. No filters means the average price applies.</summary>
 public sealed record RollProfile(string Name, double Quality, RollFilter[] Filters)
 {
-    public string Key { get; } = Name + "|" + string.Join("|", Filters.Select(f =>
+    public string Key { get; init; } = Name + "|" + string.Join("|", Filters.Select(f =>
         f.Templates[0] + f.Min.ToString(CultureInfo.InvariantCulture)));
 }
 
@@ -122,6 +122,11 @@ public sealed class RollPricer
         }
         return rolled == 0 ? null : new RollProfile(name, total / rolled, filters.ToArray());
     }
+
+    /// <summary>Whether a search is worth a request. Cheap uniques only qualify when nearly perfect with several
+    /// high rolls: one maximum roll on them is common and adds nothing, the full combination can be valuable.</summary>
+    public static bool WorthSearching(RollProfile profile, double averageEx, double minAverageEx) =>
+        profile.Filters.Length > 0 && (averageEx >= minAverageEx || profile is { Quality: >= 0.9, Filters.Length: >= 2 });
 
     private static double[] Numbers(string line) =>
         Number.Matches(line).Select(m => double.Parse(m.Value, CultureInfo.InvariantCulture)).ToArray();
