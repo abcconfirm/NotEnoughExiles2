@@ -471,6 +471,7 @@ var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])
 Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 PriceBookRegression.Run();
+RollPricerTests.Run();
 MapGrindTests.Run(Check);
 
 RitualAdvisorTests.Run();

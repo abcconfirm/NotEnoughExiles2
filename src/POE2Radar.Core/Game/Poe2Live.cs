@@ -1457,7 +1457,7 @@ public sealed partial class Poe2Live
     /// uniques key off <see cref="Art"/>, everything else off the base-type <see cref="Name"/>) and its tile's
     /// SCREEN rect (already scaled). Value lookup + drawing happen overlay-side.</summary>
     public readonly record struct RitualReward(Rarity Rarity, string? Art, string? Name, bool Identified, float X, float Y, float W, float H, int Stack = 1,
-        int? TributeCost = null, int? DeferCost = null);
+        int? TributeCost = null, int? DeferCost = null, nint Item = 0);
 
     /// <summary>Read Ritual, War Spoils and War Provisions offered rewards (full item entities) so the overlay can
     /// price each. The reward tiles are item-slot UiElements carrying their item Entity at
@@ -1558,7 +1558,7 @@ public sealed partial class Poe2Live
                 costs = offer.Merge(samePage ? _ritualPrices.GetValueOrDefault(key) : default);
                 prices[key] = costs;
             }
-            result.Add(new RitualReward(rarity, art, name, identified, x, y, w, h, stack, costs.Purchase, costs.Defer));
+            result.Add(new RitualReward(rarity, art, name, identified, x, y, w, h, stack, costs.Purchase, costs.Defer, item));
         }
         if (tribute != null && prices != null)
         {

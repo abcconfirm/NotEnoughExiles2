@@ -590,3 +590,14 @@ puts these at `+10` and `+750` / `+760`, respectively.
 | Map size and visibility diagnostics | Adapted into `--map-probe` and the Tab toggle capture. Use the samples to verify the fork's corner widget and ultrawide layout behavior in 1.0. |
 | Terrain height and sleeping POIs | Useful follow-up candidates after a live baseline. Height sampling and sleeping entities each add an independent read path. |
 | Atlas badge content and completion | Useful targeted probes after reaching the Atlas. The prior-season node fields and badge tree need live confirmation. |
+
+### Unique roll pricing (2026-12-22)
+
+poe.ninja lists one average per unique. `RollPricer` searches the official trade2 API for identified
+uniques that are hovered for 500 ms or offered in the Ritual shop. Explicit rolls in the top 20% of
+their range (`poe2_unique_rolls.json`) become joint minimum filters: exact for a perfect roll, otherwise
+10% of the range below the item's value, widened once to 30% when fewer than three listings match. The
+price is the median of the five cheapest instant-buyout sellers. Average rolls send nothing and keep the
+poe.ninja price. Quotes last 30 minutes, failures 5. Requests stay below the published limits and pause on
+`Retry-After`. Stash and ground labels keep the average to avoid bulk searches. `hoverPrice.rollPrices`
+turns the feature off.

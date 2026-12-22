@@ -146,8 +146,9 @@ the verified task branch push and hand their commit to the parent.
 - `Game/LifeValidator.cs` — value-scan to find the Life component by HP (Research `--hp`).
 - `Game/ItemModTranslator.cs` — renders item mods (internal mod id + rolled values read from memory) to
   the game's English stat lines (e.g. `IncreasedLife5 [67]` → "+67 to maximum Life"). Two embedded RePoE
-  PoE2 tables (`poe2_mod_stats.json` mod→stat-ids, `poe2_stat_descriptions.json` GGG stat descriptions),
-  regenerated per patch via `resources/poe2-data/regenerate.py`. Validate with `--inventory --itemmods`.
+  PoE2 tables (`poe2_mod_stats.json` mod→stat-ids, `poe2_stat_descriptions.json` GGG stat descriptions).
+  Refresh the mod ids and unique roll ranges (`poe2_unique_rolls.json`) per patch from the repository root via
+  `python src/POE2Radar.Core/Game/regenerate_mods.py`. Validate with `--inventory --itemmods`.
 - `Pathfinding/MapProjection.cs` + `GridConstants.cs` — isometric grid→screen projection and the
   grid↔world scale (250/23 ≈ 10.87).
 

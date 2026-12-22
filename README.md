@@ -12,7 +12,7 @@ writes memory or sends input.
 - **Map and radar:** terrain, monsters, NPCs, chests, exits and points of interest on the Tab map and minimap, plus optional HP bars.
 - **Navigation:** colored routes to landmarks, bosses and objectives, with optional automatic campaign targets.
 - **Atlas:** highlights for maps and content, plus the shortest route between two nodes.
-- **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards.
+- **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.
 - **Mapping tools:** dangerous monster mods, Waystone and Tablet analyzer, session tracker and guided prompts.

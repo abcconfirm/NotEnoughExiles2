@@ -19,6 +19,7 @@
     <EmbeddedResource Include="Game\world_areas.json" />
     <EmbeddedResource Include="Game\zone_notes.json" />
     <EmbeddedResource Include="Game\poe2_mod_stats.json" />
+    <EmbeddedResource Include="Game\poe2_unique_rolls.json" />
     <EmbeddedResource Include="Game\poe2_item_tiers.json" />
     <EmbeddedResource Include="Game\i18n\zh-TW\items_to_en.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.items_to_en.json" />
     <EmbeddedResource Include="Game\poe2_stat_descriptions.json" />

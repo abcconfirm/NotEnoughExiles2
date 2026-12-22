@@ -177,6 +177,9 @@ public sealed class RadarApp : IDisposable
         string? CardTitle = null, IReadOnlyList<string>? CardLines = null, uint CardColor = 0);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
+    private readonly Pricing.RollPricer _rollPricer;
+    private string? _hoverRollKey;                               // unique under the cursor, and since when
+    private long _hoverRollSince;
     private volatile WaystoneHoverInfo? _hoverWaystone;           // latest hovered waystone/tablet for dashboard
     private DateTime _lastHoverScanUtc = DateTime.MinValue;
     private int _lastHoverX = int.MinValue, _lastHoverY = int.MinValue;
@@ -702,6 +705,7 @@ public sealed class RadarApp : IDisposable
         _landmarkStoreGen = _landmarkStore.Generation;
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
+        _rollPricer = new Pricing.RollPricer(() => _priceBook.League, CurrencyToExalted);
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
@@ -1108,6 +1112,11 @@ public sealed class RadarApp : IDisposable
             var name = unique && (price?.Name ?? r.Art) is { Length: > 0 } uniqueName ? uniqueName.Trim()
                 : !string.IsNullOrWhiteSpace(r.Name) ? r.Name.Trim()
                 : string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art.Trim();
+            // Good rolls can be worth far more than the average. With no similar listing the value is unknown.
+            if (tribute != null && unique && r.Identified && price is { } average && RollProfileFor(average.Name, r.Item) is { } rolls &&
+                _rollPricer.Get(rolls, request: true) is { } quote)
+                price = quote.Exalted is { } market
+                    ? average with { Exalted = market, Quantity = quote.Listings, Supply = quote.Listings } : null;
             // The advisor's floors also hide cheap price chips. War rewards carry no tribute and keep all chips.
             if (labels is not null && price is { } labelPrice &&
                 RitualAdvisor.StackTotal(labelPrice.Exalted, stack) is var total &&
@@ -1266,7 +1275,7 @@ public sealed class RadarApp : IDisposable
         _lastHoverX = pt.X; _lastHoverY = pt.Y;
         var (cx, cy) = ScreenToClientPoint(pt);
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
-        if (hov is not { } h) { _hoverPrice = null; _hoverWaystone = null; return; }
+        if (hov is not { } h) { _hoverPrice = null; _hoverWaystone = null; _hoverRollKey = null; return; }
 
         // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
@@ -1318,6 +1327,22 @@ public sealed class RadarApp : IDisposable
             var analyzed = WaystoneAnalyzer.Analyze(inspection, h.Name, h.Identified);
             if (analyzed.Kind != WaystoneTabletAnalyzer.UnknownKind) wayAnalysis = analyzed;
         }
+        if (isUnique && h.Identified && pr is { } average && RollProfileFor(average.Name, h.Item, inspection) is { } rolls)
+        {
+            // Only a unique the cursor rests on is searched, not everything it passes.
+            if (_hoverRollKey != rolls.Key) { _hoverRollKey = rolls.Key; _hoverRollSince = Environment.TickCount64; }
+            var quote = _rollPricer.Get(rolls, request: Environment.TickCount64 - _hoverRollSince >= 500, urgent: true);
+            details.Insert(0, $"rolls {rolls.Quality * 100:0}%");
+            if (quote is { Exalted: { } market })
+            {
+                details.Insert(1, $"{quote.Listings} similar");
+                details.Insert(2, $"avg {_priceBook.Format(average.Exalted)}");
+                pr = average with { Exalted = market, Quantity = quote.Listings, Supply = quote.Listings };
+            }
+            else if (quote != null) details.Insert(1, "none similar listed, avg price");
+            else if (_rollPricer.IsPending(rolls)) details.Insert(1, "checking trade");
+        }
+        else _hoverRollKey = null;
         string? baseEstimate = null;
         if (pr is { } est)
             baseEstimate = _priceBook.Format(est.Exalted) + (est.LowConfidence(_settings.GroundItems.MinQuantity) ? " ?" : "");
@@ -1361,6 +1386,26 @@ public sealed class RadarApp : IDisposable
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, ValueTierColor(p.Exalted * stack, thin),
             CardTitle: cardTitle, CardLines: cardLines));
     }
+
+    /// <summary>Trade currency id to its Exalted value, or null when unknown.</summary>
+    private double? CurrencyToExalted(string id) => id switch
+    {
+        "exalted" => 1,
+        "divine" => _priceBook.ExPerDivine,
+        "chaos" => _priceBook.ExPerChaos,
+        "regal" => _priceBook.TryByName("Regal Orb")?.Exalted,
+        "alch" => _priceBook.TryByName("Orb of Alchemy")?.Exalted,
+        "annul" => _priceBook.TryByName("Orb of Annulment")?.Exalted,
+        "vaal" => _priceBook.TryByName("Vaal Orb")?.Exalted,
+        "mirror" => _priceBook.TryByName("Mirror of Kalandra")?.Exalted,
+        _ => null,
+    };
+
+    /// <summary>Explicit rolls of an identified unique, or null when roll pricing is off or nothing can roll.</summary>
+    private Pricing.RollProfile? RollProfileFor(string name, nint item, Poe2Live.ItemInspection? inspection = null) =>
+        _settings.HoverPrice.RollPrices && (inspection ?? _live.InspectItem(item, identified: true)) is { } i
+            ? Pricing.RollPricer.Profile(name, i.Affixes.Where(a => a.Kind == Poe2Live.AffixKind.Explicit)
+                .Select(a => new ItemModRoll(a.Id, a.Values.ToArray()))) : null;
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
     /// matches the PriceBook key; returns the input trimmed when there's no count prefix.</summary>
