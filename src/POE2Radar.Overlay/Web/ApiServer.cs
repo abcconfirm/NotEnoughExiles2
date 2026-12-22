@@ -175,6 +175,7 @@ public sealed class ApiServer : IDisposable
                     areaAct = ZoneGuide.Shared.Area(s.AreaCode)?.Act ?? 0,
                     mapVisible = s.MapVisible, zoom = s.Zoom,
                     hpPct = s.HpPct, manaPct = s.ManaPct, esPct = s.EsPct,
+                    buffs = s.Buffs is { } b ? new { available = b.Buffs != null, active = b.Buffs ?? [] } : null,
                     player = new { x = s.Player.X, y = s.Player.Y },
                     entityCount = s.Entities.Count,
                     poiCount = s.Entities.Count(e => e.Poi),
@@ -641,6 +642,7 @@ public sealed class ApiServer : IDisposable
         cleanObjectiveMarkers = _settings.CleanObjectiveMarkers,
         autoRadar = _settings.AutoRadar,
         guidance = _settings.Guidance,
+        character = _settings.Character,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
@@ -737,6 +739,11 @@ public sealed class ApiServer : IDisposable
                         VoiceVolume = guidance.TryGetProperty("voiceVolume", out var volume) && TryInt(volume, out var level)
                             ? Math.Clamp(level, 0, 100) : current.VoiceVolume,
                     });
+                    applied.Add(p.Name);
+                    break;
+                case "character" when p.Value.ValueKind == JsonValueKind.Object:
+                    var character = p.Value;
+                    _settings.EditCharacter(current => ReadCharacter(character, current));
                     applied.Add(p.Name);
                     break;
                 case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
@@ -1234,6 +1241,19 @@ public sealed class ApiServer : IDisposable
     private static bool ReadAutoRadarBool(JsonElement settings, string name, bool current) =>
         settings.TryGetProperty(name, out var value) && TryBool(value, out var parsed) ? parsed : current;
 
+    public static CharacterSettings ReadCharacter(JsonElement character, CharacterSettings current) => (current with
+    {
+        Enabled = ReadAutoRadarBool(character, "enabled", current.Enabled),
+        LowLife = ReadAutoRadarBool(character, "lowLife", current.LowLife),
+        LowLifePercent = character.TryGetProperty("lowLifePercent", out var percent) && TryInt(percent, out var value)
+            ? value : current.LowLifePercent,
+        BuffBar = ReadAutoRadarBool(character, "buffBar", current.BuffBar),
+        BuffExpiry = ReadAutoRadarBool(character, "buffExpiry", current.BuffExpiry),
+        Watchlist = character.TryGetProperty("watchlist", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray()
+            : current.Watchlist,
+    }).Sanitized();
+
     private static bool TryFloat(JsonElement e, out float v)
     {
         if (e.ValueKind == JsonValueKind.Number && e.TryGetSingle(out v)) return true;
@@ -1439,7 +1459,9 @@ public sealed record RadarState(
     float PresentMs = 0,
     bool GpuOverlay = false,
     // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint (null when closed/off).
-    RitualShopSnapshot? RitualShop = null)
+    RitualShopSnapshot? RitualShop = null,
+    // Local player's buffs (null when the Character helpers are off or not in game).
+    Navigation.BuffSnapshot? Buffs = null)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

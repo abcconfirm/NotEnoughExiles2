@@ -715,6 +715,25 @@ public static class Poe2
         public const int HoveredEntity = 0x18; // + 0x18 → hovered entity/element
     }
 
+    /// <summary>Buffs component. ⚠ NOT validated live: offsets are facts from GameHelper2 (2026-12-21).
+    /// Check with Research <c>--buffs</c>.</summary>
+    public static class BuffsComponent
+    {
+        public const int Owner         = 0x008; // ComponentHeader.EntityPtr
+        public const int StatusEffects = 0x160; // StdVector of pointers to StatusEffect
+    }
+
+    /// <summary>One active buff. ⚠ NOT validated live: offsets are facts from GameHelper2 (2026-12-21).</summary>
+    public static class StatusEffect
+    {
+        public const int Definition    = 0x08; // → BuffDefinitions.dat row
+        public const int TotalTime     = 0x18; // float seconds, +Infinity for auras
+        public const int TimeLeft      = 0x1C; // float seconds, +Infinity for auras
+        public const int Charges       = 0x40; // short
+        public const int ReadSize      = 0x42;
+        public const int DefinitionKey = 0x00; // BuffDefinitions row → UTF-16 key
+    }
+
     /// <summary>Animated component — holds the spawned animated object entity (e.g. ExpeditionMarker's
     /// elitemarker.ao / ChestCurrency.ao). ✓ validated live 2026-12-18 in Frigid Bluffs Logbook.</summary>
     public static class Animated

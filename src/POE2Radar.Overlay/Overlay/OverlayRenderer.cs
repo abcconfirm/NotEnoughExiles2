@@ -173,6 +173,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
                 DrawBattlefield(rt, ctx);
+                DrawBuffBar(rt, ctx);
                 DrawGuidancePrompt(rt, ctx);            // short-lived next-step prompt (upper center, non-interactive)
             }
         }
@@ -1759,14 +1760,50 @@ public sealed class OverlayRenderer : IDisposable
         float top = Math.Clamp(MathF.Round(height * 0.075f), 44f, Math.Max(44f, height - 180f));
         var box = new Vortice.RawRectF(left, top, left + boxW, top + boxH);
 
-        _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.94f);
+        var danger = guidance.Kind == GuidancePromptKind.Danger;
+        _bStyle!.Color = danger ? new Color4(0.72f, 0.02f, 0.04f, 0.96f) : new Color4(0.035f, 0.04f, 0.055f, 0.94f);
         rt.FillRectangle(box, _bStyle);
-        _bStyle.Color = guidance.Kind != GuidancePromptKind.Approach
+        _bStyle.Color = danger ? new Color4(1f, 1f, 1f, 1f) : guidance.Kind != GuidancePromptKind.Approach
             ? new Color4(1f, 0.82f, 0.29f, 1f)
             : new Color4(0.36f, 0.95f, 0.92f, 1f);
         rt.DrawRectangle(box, _bStyle, 1.8f);
         rt.DrawText(guidance.Text, _tfPrompt!,
             new Rect(left + margin, top, boxW - margin * 2f, boxH), _bText!, DrawTextOptions.Clip);
+    }
+
+    /// <summary>Watched buffs as centered text chips below the prompt slot.</summary>
+    private void DrawBuffBar(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.AtlasOpen || ctx.BuffBar is not { Count: > 0 } chips) return;
+        const float chipH = 20f, gap = 5f, charW = 6.7f, pad = 7f;
+        var now = Environment.TickCount64;
+        var maxW = ctx.WindowWidth * 0.5f;
+        var y = Math.Max(44f, MathF.Round(ctx.WindowHeight * 0.075f)) + 34f + 8f;
+        for (var i = 0; i < chips.Count;)
+        {
+            var row = new List<(string Text, float Width, bool Ending)>();
+            var rowW = -gap;
+            for (; i < chips.Count; i++)
+            {
+                var text = chips[i].Text(now);
+                var w = Math.Min(maxW, text.Length * charW + pad * 2f);
+                if (row.Count > 0 && rowW + gap + w > maxW) break;
+                row.Add((text, w, chips[i].EndsAtMs - now <= 3000));
+                rowW += gap + w;
+            }
+            var x = (ctx.WindowWidth - rowW) * 0.5f;
+            foreach (var (text, w, ending) in row)
+            {
+                var box = new Vortice.RawRectF(x, y, x + w, y + chipH);
+                _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.85f);
+                rt.FillRectangle(box, _bStyle);
+                _bStyle.Color = ending ? new Color4(1f, 0.62f, 0.2f, 1f) : new Color4(0.36f, 0.95f, 0.92f, 0.7f);
+                rt.DrawRectangle(box, _bStyle, 1f);
+                rt.DrawText(text, _tf!, new Rect(x + pad, y + 2f, w - pad, chipH - 2f), _bText!, DrawTextOptions.Clip);
+                x += w + gap;
+            }
+            y += chipH + gap;
+        }
     }
 
     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);

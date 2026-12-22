@@ -369,7 +369,8 @@ public sealed partial class Poe2Live
     /// </summary>
     public Vitals? PlayerVitals(nint localPlayer)
     {
-        if (localPlayer != _plLifeFor) { _plLifeFor = localPlayer; _plLife = ResolveComponent(localPlayer, "Life"); }
+        // Retry a miss: right after an area load the component can be absent for a moment.
+        if (localPlayer != _plLifeFor || _plLife == 0) { _plLifeFor = localPlayer; _plLife = ResolveComponent(localPlayer, "Life"); }
         if (_plLife == 0) return null;
         EnsureVitalOffsets(_plLife);
         if (!_reader.TryReadStruct<VitalStruct>(_plLife + _healthOff, out var hp) || hp.Max <= 0) return null;

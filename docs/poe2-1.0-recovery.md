@@ -606,3 +606,12 @@ unless they have two or more high rolls and at least 90% overall quality; 0 sear
 trade2 is an internal website API. GGG's [developer docs](https://www.pathofexile.com/developer/docs) do not
 list it and say endpoints outside the documentation may not be reverse-engineered (Terms of Use 7i). Staying
 below the rate limits does not make its use approved.
+
+### Character helpers (2026-12-22, NOT validated live)
+
+The low life warning uses the existing vitals, but its timing has only been tested offline. The buff
+offsets come from GameHelper2 (2026-12-21) and were never read from a running game: `Buffs` status effect
+vector `+0x160`, effect definition `+0x08`, total time `+0x18`, time left `+0x1C`, charges `+0x40`, and the
+UTF-16 key pointer at definition `+0x00`. Implausible data shows as "Not readable" in the dashboard.
+Run Research `--buffs` in game with an aura, a flask and a timed buff active and compare the names, times and
+stacks. Then mark the offsets in `Poe2Offsets.cs` as validated.

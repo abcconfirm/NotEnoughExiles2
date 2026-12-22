@@ -906,6 +906,26 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row">Example &nbsp; <b>Ritual complete &middot; Follow the route to the next altar</b></div></div>
             <div style="margin-top:12px"><span class="saved" id="savedMsgGuidance">&#10003; saved to config</span></div>
           </div>
+          <div class="card" style="grid-column:1/-1">
+            <h3>Character <span class="tag">&middot; opt-in &middot; experimental &middot; display only</span></h3>
+            <div class="row"><div class="rl">Character helpers<small>Warnings and timers for your own character. They never use a flask or press a key.</small></div>
+              <label class="sw"><input type="checkbox" data-ch="enabled" aria-label="Character helpers enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Low life warning<small>Shows a red alert and speaks once when life drops. Uses energy shield when that is your real pool. Silent in town.</small></div>
+              <label class="sw"><input type="checkbox" data-ch="lowLife" aria-label="Low life warning"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Warn below (%)</div>
+              <input class="numin" type="number" step="5" min="5" max="90" data-ch="lowLifePercent" aria-label="Low life percent"></div>
+            <div class="row"><div class="rl">Buff bar<small>Shows time left and stacks for your watched buffs.</small></div>
+              <label class="sw"><input type="checkbox" data-ch="buffBar" aria-label="Buff bar"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Announce expired buffs<small>Speaks when a watched timed buff runs out in a map.</small></div>
+              <label class="sw"><input type="checkbox" data-ch="buffExpiry" aria-label="Announce expired buffs"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl hint-row">Speech uses the Voice switch and volume from Guided Play.</div></div>
+            <div class="row"><div class="rl">Watched buffs<small>Click to remove. Up to 20.</small></div></div>
+            <div class="chips" id="chWatch"></div>
+            <div class="row"><div class="rl">Active buffs<small>Click to watch.</small></div></div>
+            <div class="chips" id="chActive"></div>
+            <div class="hint-row" id="chStatus"></div>
+            <div style="margin-top:12px"><span class="saved">&#10003; saved to config</span></div>
+          </div>
         </div>
       </section>
 
@@ -1141,6 +1161,7 @@ async function tick(){
     renderState();
     if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
     if(activeTab==='expedition') pollExpedition(false);
+    if(activeTab==='guidance') renderBuffs();
     if(activeTab==='campaign'||activeTab==='ritual') pollAutoRadar();
   }catch(e){ setConn(false); }
 }
@@ -1169,6 +1190,7 @@ async function loadSettings(){
     if(activeTab==='value') loadModVocab().then(()=>renderWaystone());
     renderAutoRadar(s.autoRadar);
     renderGuidance(s.guidance);
+    renderCharacter(s.character);
     renderGrindCfg();
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
   }catch(e){}
@@ -1206,6 +1228,43 @@ function wireGuidance(){
     const v=el.type==='checkbox'?el.checked:parseFloat(el.value);
     if(!Number.isNaN(v)) saveSetting('guidance',{[el.dataset.gd]:v});
   }));
+}
+
+/* ── Character card ── */
+let chWatch=[], chBuffSig='';
+function renderCharacter(settings){
+  if(!settings) return;
+  $$('[data-ch]').forEach(el=>{
+    const v=settings[el.dataset.ch];
+    if(el.type==='checkbox') el.checked=!!v; else if(v!=null) el.value=v;
+  });
+  chWatch=settings.watchlist||[];
+  renderBuffs();
+}
+function wireCharacter(){
+  $$('[data-ch]').forEach(el=>el.addEventListener('change',()=>{
+    const v=el.type==='checkbox'?el.checked:parseInt(el.value,10);
+    if(!Number.isNaN(v)) saveSetting('character',{[el.dataset.ch]:v});
+  }));
+}
+function renderBuffs(){
+  const b=state&&state.buffs, watched=k=>chWatch.some(w=>w.toLowerCase()===k.toLowerCase());
+  const keys=(b&&b.active||[]).map(x=>x.key).filter(k=>!watched(k)).sort();
+  const status=!b?'Turn on Character helpers and enter the game to list your buffs.'
+    :!b.available?'Not readable. The buff data does not match this game version.'
+    :b.active.length?'':'No active buffs found.';
+  const sig=JSON.stringify([chWatch,keys,status]);
+  if(sig===chBuffSig) return;   // keep focus while nothing changed
+  chBuffSig=sig;
+  $('#chStatus').textContent=status;
+  const chips=(box,list,label,next)=>$(box).replaceChildren(...list.map(k=>{
+    const el=document.createElement('button');
+    el.type='button'; el.className='chip'; el.textContent=k; el.setAttribute('aria-label',label+' '+k);
+    el.onclick=()=>{ chWatch=next(k); saveSetting('character',{watchlist:chWatch}); renderBuffs(); };
+    return el;
+  }));
+  chips('#chWatch',chWatch,'Stop watching',k=>chWatch.filter(w=>w!==k));
+  chips('#chActive',keys,'Watch',k=>chWatch.length<20?[...chWatch,k]:chWatch);
 }
 
 /* ── ground-item pricing (nested object: POST the whole {groundItems}) ── */
@@ -2602,7 +2661,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance(); wireCharacter();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

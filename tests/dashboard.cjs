@@ -22,7 +22,7 @@ async function check(browser) {
       allTags: ['Corrupted Nexus', 'Breach', 'Ritual'].map(tag => ({ tag, count: 1 })),
       highlightTags: ['Breach'], navTags: ['Ritual'], arrowTags: ['Corrupted Nexus']
     },
-    '/state': { currencyExchange: {
+    '/state': { buffs: { available: true, active: [{ key: 'grace_aura' }, { key: 'flask_effect_life' }] }, currencyExchange: {
       open: true, haveQty: 7,
       offered: [{ get: 3, give: 2, stock: 15, cum: 15 }],
       wanted: [{ get: 2, give: 1, stock: 20, cum: 20 }],
@@ -30,7 +30,8 @@ async function check(browser) {
         fill: { avgRateText: '1.5', text: 'Spend 6 → get 9 · 1 left' },
         history: [{ atUtc: '2026-01-01T12:34:56Z', bestRateText: '1.5', depth: 15, fillStatus: 'partial' }] }
     } },
-    '/api/settings': { guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
+    '/api/settings': { guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
+      character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
   };
   const posts = [];
   await page.route('**/*', route => {
@@ -113,6 +114,28 @@ async function check(browser) {
   await page.fill('[data-gd="lootMinEx"]', '50');
   await page.press('[data-gd="lootMinEx"]', 'Tab');
   assert.deepEqual((await saveMin).postDataJSON().guidance, { lootMinEx: 50 });
+  const saveCharacter = async act => {
+    const request = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+    await act();
+    return (await request).postDataJSON().character;
+  };
+  for (const [key, on] of [['enabled', false], ['lowLife', true], ['buffBar', false], ['buffExpiry', false]]) {
+    const toggle = page.locator('[data-ch="' + key + '"]');
+    assert.equal(await toggle.isChecked(), on);
+    assert.deepEqual(await saveCharacter(() => toggle.click()), { [key]: !on });
+  }
+  assert.equal(await page.inputValue('[data-ch="lowLifePercent"]'), '35');
+  assert.deepEqual(await saveCharacter(async () => {
+    await page.fill('[data-ch="lowLifePercent"]', '50');
+    await page.press('[data-ch="lowLifePercent"]', 'Tab');
+  }), { lowLifePercent: 50 });
+  assert.deepEqual(await saveCharacter(() => page.getByLabel('Watch flask_effect_life', { exact: true }).click()),
+    { watchlist: ['onslaught', 'flask_effect_life'] });
+  assert.deepEqual(await page.locator('#chActive .chip').allInnerTexts(), ['grace_aura']);
+  assert.deepEqual(await saveCharacter(() => page.getByLabel('Stop watching onslaught', { exact: true }).click()),
+    { watchlist: ['flask_effect_life'] });
+  responses['/state'] = { ...responses['/state'], buffs: { available: false, active: [] } };
+  await page.waitForFunction(() => document.querySelector('#chStatus').textContent.startsWith('Not readable'));
   await page.selectOption('#mobileNav', 'ritual');
   assert.equal(await page.locator('#ritualBalance, #ritualRerollCost, #ritualRerolls, #ritualFinalPage, #ritualRewards, #ritualPlan, #ritualManual').count(), 0);
   assert.equal(await page.locator('[data-ra="enabled"]').count(), 1);

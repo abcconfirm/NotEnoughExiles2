@@ -4,7 +4,7 @@ using NumVec2 = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay.Navigation;
 
-public enum GuidancePromptKind { Completion, Approach, Boss, Loot }
+public enum GuidancePromptKind { Completion, Approach, Boss, Loot, Danger }
 
 /// <summary>A short-lived, immutable overlay prompt published from the world snapshot.</summary>
 public sealed record GuidancePrompt(GuidancePromptKind Kind, string Text, long ExpiresAtMs);

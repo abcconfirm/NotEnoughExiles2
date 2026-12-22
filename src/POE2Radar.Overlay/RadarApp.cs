@@ -308,6 +308,11 @@ public sealed class RadarApp : IDisposable
     private RitualGrindPlanner.Tour? _ritualTour;
     private readonly MapCues _mapCues = new();
     private readonly VoiceCues _voice = new();
+    private readonly LowLifeWarning _lowLife = new();   // render thread
+    private GuidancePrompt? _spokenDanger;              // render thread
+    private readonly BuffWatch _buffWatch = new();      // world thread
+    private long _nextBuffRead;                         // world thread
+    private volatile BuffSnapshot? _buffs;              // world thread publishes, render thread reads; null = off or not in game
     private long _spokenGuided, _spokenCue;   // expiry of the last spoken prompt, which identifies it
     private readonly GuidedPlay _guidedPlay = new(); // world-thread guided prompts; display-only, no game reads
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
@@ -947,6 +952,7 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
         _battlefieldRender = null;
+        _buffs = null;
         _nextBattlefieldRead = 0;
         ResetExpedition();
         _abyssMarkers.Reset();
@@ -1535,6 +1541,7 @@ public sealed class RadarApp : IDisposable
         NumVec2? atlasStart = null, atlasEnd = null, atlasCurrent = null;
         List<NumVec2>? atlasRoute = null;
         List<AtlasRouteInfo>? atlasAutoRoutes = null;
+        Poe2Live.Vitals? freshVitals = null;
 
         // One lock-free read each of the two published snapshots — everything drawn this frame comes from
         // these two + the live render-rate reads below.
@@ -1572,7 +1579,7 @@ public sealed class RadarApp : IDisposable
                 _nextAuxReadTicks = System.Diagnostics.Stopwatch.GetTimestamp()
                     + (long)(System.Diagnostics.Stopwatch.Frequency * AuxReadIntervalMs / 1000.0);
                 if (_liveRender.PlayerVitals(localPlayer) is { } vitals)
-                { _hpPct = vitals.HpPct; _manaPct = vitals.ManaPct; _esPct = vitals.EsPct; }
+                { _hpPct = vitals.HpPct; _manaPct = vitals.ManaPct; _esPct = vitals.EsPct; freshVitals = vitals; }
 
                 // Refresh each HP-bar mob's live position + HP from the world tick's spec (which captured the
                 // mob's Render/Life component addresses) using the RENDER reader — so bars track moving mobs
@@ -1671,6 +1678,7 @@ public sealed class RadarApp : IDisposable
         // snapshot's area hash matches the live one; otherwise draw none this frame (player blip + map still
         // draw). The API still serves the latest snapshot regardless (no visual artifact there).
         var worldFresh = inGame && snap.InGame && snap.AreaHash == _areaHash;
+        var danger = UpdateLowLife(worldFresh ? snap.AreaHash : 0, snap.AreaCode, freshVitals);
         var entities = worldFresh ? snap.Entities : Array.Empty<Poe2Live.EntityDot>();
         var landmarks = worldFresh ? snap.Landmarks : Array.Empty<Poe2Live.Landmark>();
         var terrain = worldFresh ? snap.Terrain : null;
@@ -1702,7 +1710,8 @@ public sealed class RadarApp : IDisposable
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
             PresentMs: _window.LastPresentMs,
             GpuOverlay: _window.IsGpu,
-            RitualShop: ritualShopLive);
+            RitualShop: ritualShopLive,
+            Buffs: worldFresh ? _buffs : null);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
@@ -1809,7 +1818,9 @@ public sealed class RadarApp : IDisposable
                 _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
-            Guidance: worldFresh && realActive && !ar.Open ? snap.Guidance : null,
+            Guidance: worldFresh && realActive && !ar.Open ? danger ?? snap.Guidance : null,
+            BuffBar: worldFresh && panels == GamePanelKind.None && _settings.Character is { Enabled: true, BuffBar: true } &&
+                _buffs is { } buffs && buffs.AreaHash == _areaHash && Environment.TickCount64 - buffs.AtMs < 1500 ? buffs.Chips : null,
             MapOverlay: mapOverlay,
             GrindHud: grindHud);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
@@ -1853,8 +1864,8 @@ public sealed class RadarApp : IDisposable
 
         // Tick the player's vitals on THIS (world) reader too for the side effect: it self-heals
         // _live's Health-offset (drift) which backs the monster HP reads in Entities()/ReadHp.
-        // With split readers, _live must heal independently. Result discarded.
-        _ = _live.PlayerVitals(localPlayer);
+        // With split readers, _live must heal independently.
+        var vitals = _live.PlayerVitals(localPlayer);
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
@@ -2022,10 +2033,43 @@ public sealed class RadarApp : IDisposable
         // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
         var guidancePrompt = UpdateGuidance(areaHash, areaCode, player, guidanceSettings, guidanceMarkers);
 
+        UpdateBuffs(areaHash, areaCode, localPlayer, vitals);
+
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot,
             campaignMarkers, guidancePrompt);
+    }
+
+    /// <summary>Render-thread life warning. It ignores panels and focus because the character is still in danger.</summary>
+    private GuidancePrompt? UpdateLowLife(uint areaHash, string areaCode, Poe2Live.Vitals? vitals)
+    {
+        var combat = areaCode.Length > 0 && MapGrindTracker.ClassifyArea(areaCode) != GrindAreaKind.TownHideout;
+        var prompt = _lowLife.Update(areaHash, combat, Environment.TickCount64, _settings.Character, vitals);
+        if (prompt != null && !ReferenceEquals(prompt, _spokenDanger) && _settings.Guidance is { Voice: true } voice)
+            _voice.Say(LowLifeWarning.Spoken(prompt), voice.VoiceVolume, urgent: true);
+        _spokenDanger = prompt;
+        return prompt;
+    }
+
+    /// <summary>World-thread buff read (~5 Hz) for the bar, the expiry voice and the dashboard list.</summary>
+    private void UpdateBuffs(uint areaHash, string areaCode, nint localPlayer, Poe2Live.Vitals? vitals)
+    {
+        var settings = _settings.Character;
+        if (!settings.Enabled) { _buffs = null; return; }
+        var now = Environment.TickCount64;
+        if (now < _nextBuffRead) return;
+        _nextBuffRead = now + 200;
+        var buffs = _live.PlayerBuffs(localPlayer);
+        // Keep the last good list through a brief failed read so the bar does not flicker.
+        if (buffs != null || _buffs is not { Buffs: not null } last || last.AreaHash != areaHash || now - last.AtMs > 1000)
+            _buffs = new BuffSnapshot(areaHash, now, buffs, BuffWatch.Chips(buffs, settings.Watchlist, now));
+
+        var active = MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map && vitals is not { HpCur: <= 0 };
+        var expired = _buffWatch.Update(areaHash, now, active, vitals == null ? null : buffs, settings.Watchlist);
+        if (expired.Count > 0 && settings.BuffExpiry && _settings.Guidance is { Voice: true } voice &&
+            _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd)
+            _voice.Say(string.Join(", ", expired) + " expired", voice.VoiceVolume);
     }
 
     /// <summary>World-thread Guided Play update. Uses only existing observations and display/focus gates.</summary>
