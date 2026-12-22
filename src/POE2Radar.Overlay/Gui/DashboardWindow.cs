@@ -10,8 +10,8 @@ namespace POE2Radar.Overlay.Gui;
 
 /// <summary>
 /// The settings window: an ordinary desktop window that hosts the local dashboard through WebView2.
-/// It lives on its own STA thread, so nothing here can stall or crash the overlay. Closing it only
-/// hides it. Without a usable WebView2 runtime the dashboard opens in the default browser instead.
+/// Closing requests overlay shutdown. F12 hides the window without leaving the session.
+/// Without a usable WebView2 runtime the dashboard opens in the default browser instead.
 /// </summary>
 public sealed class DashboardWindow : IDisposable
 {
@@ -25,6 +25,7 @@ public sealed class DashboardWindow : IDisposable
     private readonly Uri _home;
     private readonly string _dataFolder;
     private readonly Func<nint> _gameWindow;
+    private readonly Action _requestShutdown;
     private readonly OverlayNative.WndProc _wndProc;
     private readonly object _gate = new();
 
@@ -41,12 +42,13 @@ public sealed class DashboardWindow : IDisposable
     private bool _placed, _placing, _reload;
     private long _hiddenAt;
 
-    public DashboardWindow(RadarSettings settings, string url, string dataFolder, Func<nint> gameWindow)
+    public DashboardWindow(RadarSettings settings, string url, string dataFolder, Func<nint> gameWindow, Action requestShutdown)
     {
         _settings = settings;
         _home = new Uri(url);
         _dataFolder = dataFolder;
         _gameWindow = gameWindow;
+        _requestShutdown = requestShutdown;
         _wndProc = WndProc;
     }
 
@@ -377,7 +379,7 @@ public sealed class DashboardWindow : IDisposable
             {
                 case WmCommand: Execute(hwnd, (Command)wParam); return 0;
                 case WmDispatch: _dispatcher?.Drain(); return 0;
-                case WmClose: Hide(); return 0;
+                case WmClose: _requestShutdown(); return 0;
                 case WmSetFocus: _controller?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); return 0;
                 case WmMove or OverlayNative.WM_SIZE:
                     if (_placed && !_placing && OverlayNative.IsWindowVisible(hwnd) && !IsIconic(hwnd) && !IsZoomed(hwnd)

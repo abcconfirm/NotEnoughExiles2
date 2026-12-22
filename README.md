@@ -30,8 +30,9 @@ Several helpers are experimental and off by default. Turn them on in the setting
 3. The settings window opens on a monitor that does not hold the game. Press **F12** in game to show or
    hide it, or use the tray icon. With one monitor it opens only when you ask for it.
 
-Closing the settings window only hides it. It needs the Microsoft Edge WebView2 Runtime, which Windows 11
-includes. Without it, F12 opens the same page in your browser.
+**Closing the settings window exits the overlay.** Use **F12** to hide it and keep playing.
+If Microsoft Edge WebView2 is unavailable, F12 opens settings in your browser. Closing that browser
+tab leaves the overlay running.
 
 Start in **Radar settings**. Use **Ctrl+F** to find a page or setting, then press **Enter**.
 Under **Navigation**, select individual targets in the current area or clear routes.

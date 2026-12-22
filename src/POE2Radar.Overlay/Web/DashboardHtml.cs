@@ -650,7 +650,7 @@ internal static class DashboardHtml
           </div>
           <div class="group" data-part="General">
             <h3>Window &amp; performance</h3>
-            <div class="row"><div class="rl">Open this window at start<small>Use a separate monitor when available. Press F12 to show or hide this window.</small></div>
+            <div class="row"><div class="rl">Open this window at start<small>Use a separate monitor when available. F12 shows or hides this window. Closing it quits the overlay.</small></div>
               <label class="sw"><input type="checkbox" data-set="guiOpenAtStart"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Always show overlay<small>Keep drawing when another window has focus.</small></div>
               <label class="sw"><input type="checkbox" data-set="alwaysShowOverlay"><span class="track"></span><span class="knob"></span></label></div>
