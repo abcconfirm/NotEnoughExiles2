@@ -11,7 +11,7 @@ internal static class DashboardHtml
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>__APPNAME__ — Console</title>
+<title>__APPNAME__ — Settings</title>
 <style>
   :root{
     color-scheme:dark;
@@ -44,6 +44,10 @@ internal static class DashboardHtml
   main{display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); min-height:0; min-width:0; grid-column:1; grid-row:1}
   /* The view is always the flexible row, also while the narrow page picker is hidden. */
   .view{grid-row:2; overflow:auto; padding:10px 12px 24px; min-height:0}
+  [data-view=console]{display:flex; flex-direction:column; gap:8px}
+  .logTools{display:flex; gap:8px; align-items:center}
+  #logLines{flex:1; overflow:auto; font:13px/1.5 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere}
+  #logLines .error{color:var(--blood-bright)}
 
   /* ── feature list ── */
   nav{grid-row:1/-1; display:flex; flex-direction:column; min-height:0; background:var(--bg2); border-right:1px solid var(--line-soft)}
@@ -1050,6 +1054,14 @@ internal static class DashboardHtml
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg2">&#10003; saved to config</span></div>
       </section>
 
+      <section class="view" data-view="console" hidden>
+        <div class="logTools">
+          <button class="chip" id="logCopy">Copy</button>
+          <button class="chip" id="logClear">Clear</button>
+          <span class="hint-row" id="logStatus" role="status"></span>
+        </div>
+        <div class="card" id="logLines" role="log" aria-label="Session output" tabindex="0"></div>
+      </section>
     </main>
   </div>
 </div>
@@ -1077,6 +1089,7 @@ const pages=[
   ['landmarks','Landmarks','M5 21V4l7-1 7 3v10l-7-3-7 1'],
   ['atlas','Atlas','M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17'],
   ['settings','Settings','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
+  ['console','Console','M2 4h20v16H2zM6 8l4 4-4 4m6 0h6'],
   ['Economy'],
   ['value','Item Value','M3 9l5-6h8l5 6-9 12zM3 9h18M8 9l4 12 4-12-4-6z'],
   ['stash','Stash & inventory','M3 4h18v16H3zM3 12h18M10 8h4m-4 8h4','[data-sv="enabled"]'],
@@ -1201,6 +1214,7 @@ function showSearchHit(id,title){
   hit?.scrollIntoView({block:'center'});
 }
 function selectPage(id,title){
+  if(activeTab==='console') logFollow=atLogEnd();
   activeTab=id;
   $('#mobileNav').value=id;
   const terms=mechanics[id];
@@ -1238,13 +1252,51 @@ function selectPage(id,title){
   if(id==='landmarks') loadLandmarks();
   if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
+  if(id==='console'){
+    if(logFollow) logLines.scrollTop=logLines.scrollHeight;
+    pollConsole();
+  }
 }
+
+const logLines=$('#logLines');
+let logAfter=0, logBusy=false, logFollow=true;
+function atLogEnd(){ return logLines.scrollHeight-logLines.clientHeight-logLines.scrollTop<=2; }
+async function pollConsole(){
+  if(logBusy || document.hidden || activeTab!=='console') return;
+  logBusy=true;
+  try{
+    const lines=await getJSON('/api/console?after='+logAfter);
+    if(!lines.length || document.hidden || activeTab!=='console') return;
+    const follow=atLogEnd();
+    for(const line of lines){
+      const row=document.createElement('div');
+      if(line.error) row.className='error';
+      row.textContent=(line.error?'[error] ':'')+line.text+'\n';
+      logLines.append(row);
+      logAfter=line.sequence;
+    }
+    while(logLines.childElementCount>1000) logLines.firstChild.remove();
+    if(follow) logLines.scrollTop=logLines.scrollHeight;
+  }catch{ /* Retry on the next dashboard tick. */ }
+  finally{ logBusy=false; }
+}
+$('#logClear').onclick=()=>{
+  logLines.replaceChildren();
+  $('#logStatus').textContent='';
+};
+$('#logCopy').onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText(logLines.textContent);
+    $('#logStatus').textContent='Copied';
+  }catch{ $('#logStatus').textContent='Copy failed. Select the text and press Ctrl+C.'; }
+};
 
 /* ── polling (left rail vitals/zone/census) ── */
 async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
 function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
 
 async function tick(){
+  if(activeTab==='console') pollConsole();
   try{
     state = await getJSON('/state');
     setConn(true);

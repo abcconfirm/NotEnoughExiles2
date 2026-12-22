@@ -182,7 +182,8 @@ the verified task branch push and hand their commit to the parent.
 - `Gui/DashboardWindow.cs` — the settings window: raw Win32 window on its own STA thread that hosts the
   dashboard (`Web/DashboardHtml.cs`) through WebView2; closing hides it, a missing runtime falls back to
   the browser. Placement and navigation rules live in `Gui/WindowRules.cs`. In the dashboard's `pages`
-  list the fourth entry is the master switch shown next to a feature.
+  list the fourth entry is the master switch shown next to a feature. The overlay is a WinExe.
+  Its Console page reads stdout and stderr from a bounded in-memory log via `GET /api/console?after=N`.
 - `Web/ApiServer.cs` — read-only local HTTP API behind the settings window (`/state`, `/entities`,
   `/landmarks`, `/api/icons`). There is no web UI for users: every start picks a free port. Set the
   environment variable `POE2RADAR_API_PORT` to pin it while developing.

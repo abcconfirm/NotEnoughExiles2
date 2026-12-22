@@ -2,107 +2,87 @@ using POE2Radar.Core;
 using POE2Radar.Overlay;
 using System.Runtime.InteropServices;
 
-ConsoleQuickEdit.Disable();
-try { Console.Title = RuntimeIdentity.Name; } catch { /* no console attached */ }
-Console.WriteLine($"{RuntimeIdentity.Name} — map/radar overlay");
-Console.WriteLine("=============================");
-
+Console.SetOut(ConsoleLog.Session.Output);
+Console.SetError(ConsoleLog.Session.Error);
 AppDomain.CurrentDomain.UnhandledException += (_, e) => RecordFailure(e.ExceptionObject);
 
-static void LogLifecycle(string reason)
-{
-    try
-    {
-        File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "session.log"),
-            $"{DateTimeOffset.Now:O} {Environment.ProcessId} {reason}\n");
-    }
-    catch (IOException) { }
-    catch (UnauthorizedAccessException) { }
-}
-
-static void RecordFailure(object error)
-{
-    // A closed console pipe must not prevent the crash report from reaching disk.
-    LogLifecycle($"exception {error.GetType().Name}");
-    try
-    {
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
-            $"{DateTime.Now:O}\n{error}\n");
-    }
-    catch { /* best-effort diagnostics */ }
-    try { Console.Error.WriteLine(error); } catch (IOException) { }
-}
+Console.WriteLine($"{RuntimeIdentity.Name} — map/radar overlay");
+Console.WriteLine("=============================");
 #if AUTO_UPDATE
 if (UpdateChecker.Start(args)) return 0;
 #endif
 
 var pidIndex = Array.IndexOf(args, "--pid");
-if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex + 1], out _)))
-{
-    Console.Error.WriteLine("--pid requires a numeric game process ID.");
-    return 1;
-}
+var pid = 0;
+if (pidIndex >= 0 && (pidIndex + 1 == args.Length || !int.TryParse(args[pidIndex + 1], out pid) || pid <= 0))
+    return Fail("--pid requires a positive numeric game process ID.", 1);
 
-using var process = pidIndex < 0 ? ProcessHandle.AttachToPoE() : ProcessHandle.AttachToProcess(int.Parse(args[pidIndex + 1]));
+using var process = pidIndex < 0 ? ProcessHandle.AttachToPoE() : ProcessHandle.AttachToProcess(pid);
 if (process is null)
-{
-    Console.Error.WriteLine("PoE2 not running (no matching process found).");
-    return 1;
-}
+    return Fail("Path of Exile 2 is not running. Start the game and try again.", 1);
+
 Console.WriteLine($"Attached to {process.ProcessName} (PID {process.ProcessId})");
 
 var reader = new MemoryReader(process);
-
 var slot = Bootstrap.ResolveGameStateSlot(process, reader);
 if (slot == 0)
-    return 2;
+    return Fail("Could not resolve GameState. Load into a zone and try again.", 2);
 
 Console.WriteLine();
 Console.WriteLine("Radar running. Open the in-game map to see terrain + entities.");
 Console.WriteLine("Atlas: open it in-game; rings are auto-positioned. F10 over a tile = inspect its map/content/biome.");
-Console.WriteLine("Ctrl+C to exit.");
+Console.WriteLine("Press F9 or use the tray menu to exit.");
 
 using var app = new RadarApp(process, reader, slot);
-// Windows ends the process right after these, so without a line here it looks like a crash.
-using var consoleClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, _ => LogLifecycle("console window closed"));
-using var signedOut = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => LogLifecycle("Windows shutdown"));
-Console.CancelKeyPress += (_, e) => { e.Cancel = true; app.RequestShutdown(); };
 try
 {
-    LogLifecycle("running");
+    Program.LogLifecycle("running");
     app.Run();
-    LogLifecycle(app.ExitReason);
+    Program.LogLifecycle(app.ExitReason);
 }
 catch (Exception ex)
 {
-    RecordFailure(ex);
-    return 1;
+    return RecordFailure(ex);
 }
 
 Console.WriteLine("Done.");
 return 0;
 
-// Console selections can block Console.WriteLine and stall the overlay's worker threads.
-// This only changes the overlay's own console input mode.
-static partial class ConsoleQuickEdit
+static int Fail(string message, int code)
 {
-    private const int StdInputHandle = -10;
-    private const uint QuickEdit = 0x0040;
-    private const uint ExtendedFlags = 0x0080;
+    Console.Error.WriteLine(message);
+    Program.MessageBoxW(0, message, RuntimeIdentity.Name, 0x10); // MB_ICONERROR
+    return code;
+}
 
-    [LibraryImport("kernel32.dll")]
-    private static partial nint GetStdHandle(int handle);
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetConsoleMode(nint handle, out uint mode);
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetConsoleMode(nint handle, uint mode);
-
-    public static void Disable()
+static int RecordFailure(object error)
+{
+    Program.LogLifecycle($"exception {error.GetType().Name}");
+    var message = "The overlay stopped unexpectedly.";
+    try
     {
-        var handle = GetStdHandle(StdInputHandle);
-        if (handle != 0 && handle != -1 && GetConsoleMode(handle, out var mode) && (mode & QuickEdit) != 0)
-            SetConsoleMode(handle, (mode & ~QuickEdit) | ExtendedFlags);
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
+            $"{DateTime.Now:O}\n{error}\n");
+        message += " Check crash.log for details.";
+    }
+    catch { /* best-effort diagnostics */ }
+    Console.Error.WriteLine(error);
+    return Fail(message, 1);
+}
+
+partial class Program
+{
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int MessageBoxW(nint owner, string message, string title, uint flags);
+
+    internal static void LogLifecycle(string reason)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "session.log"),
+                $"{DateTimeOffset.Now:O} {Environment.ProcessId} {reason}\n");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

@@ -177,6 +177,12 @@ public sealed class ApiServer : IDisposable
                 WriteHtml(ctx, DashboardHtml.Page.Replace("__APPNAME__", RuntimeIdentity.Name));
                 break;
 
+            case "/api/console":
+                if (ctx.Request.HttpMethod != "GET") { Write(ctx, 405, "{}"); break; }
+                long.TryParse(q["after"], out var after);
+                Write(ctx, 200, JsonSerializer.Serialize(ConsoleLog.Session.ReadAfter(after), Json));
+                break;
+
             case "/health":
                 Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, inGame = s.InGame, pid = Environment.ProcessId }, Json));
                 break;

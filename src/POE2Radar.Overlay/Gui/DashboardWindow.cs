@@ -213,7 +213,7 @@ public sealed class DashboardWindow : IDisposable
     private void FallBack(Exception ex)
     {
         lock (_gate) _unavailable = true;
-        Log($"Settings window unavailable ({ex.Message.ReplaceLineEndings(" ").Trim()}); F12 opens {_home} in the browser.");
+        Console.Error.WriteLine($"Settings window unavailable ({ex.Message.ReplaceLineEndings(" ").Trim()}); F12 opens {_home} in the browser.");
         if (_pending != Command.AutoOpen) OpenExternal(_home.AbsoluteUri);
     }
 
@@ -221,12 +221,7 @@ public sealed class DashboardWindow : IDisposable
     {
         if (!WindowRules.IsWebLink(uri)) return;
         try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception ex) { Log($"Opening the browser failed: {ex.Message}"); }
-    }
-
-    private static void Log(string line)
-    {
-        try { Console.Error.WriteLine(line); } catch (IOException) { /* closed console pipe */ }
+        catch (Exception ex) { Console.Error.WriteLine($"Opening the browser failed: {ex.Message}"); }
     }
 
     private void Show(bool activate)
@@ -410,7 +405,7 @@ public sealed class DashboardWindow : IDisposable
         catch (Exception ex)
         {
             // An exception must never cross into native code: that would end the whole process.
-            Log($"Settings window error: {ex.Message}");
+            Console.Error.WriteLine($"Settings window error: {ex.Message}");
         }
         return OverlayNative.DefWindowProcW(hwnd, msg, wParam, lParam);
     }

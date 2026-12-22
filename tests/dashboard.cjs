@@ -34,8 +34,18 @@ async function check(browser) {
       character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
   };
   const posts = [];
+  const log = Array.from({ length: 100 }, (_, i) => ({ sequence: i + 1, text: 'line ' + i }));
+  const cursors = [];
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async text => { window.copied = text; } }
+  }));
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/console') {
+      const after = Number(new URL(route.request().url()).searchParams.get('after'));
+      cursors.push(after);
+      return route.fulfill({ json: log.filter(line => line.sequence > after) });
+    }
     if (route.request().method() === 'POST') posts.push(path);
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
     return route.fulfill({ json: responses[path] || {} });
@@ -43,7 +53,8 @@ async function check(browser) {
   await page.goto('http://dashboard.test');
   await page.waitForSelector('.drrow');
   const tabs = await page.locator('.tab').all();
-  assert.equal(tabs.length, 20);
+  assert.equal(tabs.length, 21);
+  assert.deepEqual(cursors, []);
   for (const [width, height] of [[1440, 900], [1024, 900], [768, 900], [700, 500], [390, 900]]) {
     await page.setViewportSize({ width, height });
     for (const tab of tabs) {
@@ -92,7 +103,7 @@ async function check(browser) {
   assert(await page.isVisible('.navnone'));
   await page.focus('#navSearch');
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.tab:visible').count(), 20);
+  assert.equal(await page.locator('.tab:visible').count(), 21);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
@@ -183,6 +194,25 @@ async function check(browser) {
   await page.selectOption('#mobileNav', 'filters');
   await page.fill('#ruleSearch', 'breach');
   assert.equal(await page.locator('.drnm').innerText(), 'Breach');
+  await page.selectOption('#mobileNav', 'console');
+  const output = page.locator('#logLines');
+  await page.waitForSelector('#logLines > :nth-child(100)');
+  assert(await output.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2));
+  await output.evaluate(el => { el.scrollTop = 0; });
+  log.push({ sequence: 101, error: true, text: '<img src=x>' });
+  await page.waitForSelector('#logLines .error', { state: 'attached' });
+  assert(cursors.includes(100));
+  assert.equal(await output.locator('img').count(), 0);
+  assert.equal(await output.evaluate(el => el.scrollTop), 0);
+  await page.click('#logCopy');
+  assert.match(await page.evaluate(() => window.copied), /line 99\n\[error\] <img src=x>\n$/);
+  await page.click('#logClear');
+  log.push({ sequence: 102, text: 'after clear' });
+  await page.waitForFunction(() => document.querySelector('#logLines').textContent === 'after clear\n');
+  await page.selectOption('#mobileNav', 'filters');
+  const count = cursors.length;
+  await page.waitForRequest(r => r.url().endsWith('/state'));
+  assert.equal(cursors.length, count);
   assert.deepEqual(errors, []);
 }
 

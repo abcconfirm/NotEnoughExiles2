@@ -43,6 +43,7 @@ internal static partial class OverlayNative
 
     // Common messages
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_QUIT    = 0x0012;
     public const uint WM_PAINT   = 0x000F;
     public const uint WM_SIZE    = 0x0005;

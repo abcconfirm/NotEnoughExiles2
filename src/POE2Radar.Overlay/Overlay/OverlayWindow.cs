@@ -569,6 +569,8 @@ public sealed class OverlayWindow : IDisposable
             OnClientClick?.Invoke(x, y);
             return 0;
         }
+        if (msg == OverlayNative.WM_ENDSESSION && wParam != 0)
+            Program.LogLifecycle("Windows shutdown");
         if (msg == OverlayNative.WM_DESTROY)
         {
             OverlayNative.PostQuitMessage(0);

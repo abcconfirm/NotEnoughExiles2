@@ -359,7 +359,7 @@ public sealed class RadarApp : IDisposable
 
     public string ExitReason { get; private set; } = "window quit";
 
-    public void RequestShutdown(string reason = "console interrupt")
+    private void RequestShutdown(string reason)
     {
         ExitReason = reason;
         _shutdown = true;
@@ -733,7 +733,7 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "
                           + "F9=quit  F12=settings window");
         Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
-                          + " to console for web-UI filters) and set route START->END (3rd press resets)");
+                          + " to the Console page for filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
         _ = Task.Run(async () =>
         {
