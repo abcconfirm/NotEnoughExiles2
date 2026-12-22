@@ -682,7 +682,7 @@ public sealed record AutoRadarSettings
     public bool Checkpoints { get; init; } = true;
     public bool Rewards { get; init; } = true;
     public bool Mechanics { get; init; }
-    // Draw-only ritual grinding route: auto-select ritual altars + map bosses in fastest visit order,
+    // Draw-only ritual grinding route: auto-select map bosses first, then ritual altars in fastest visit order,
     // retiring each altar once completed. Never sends input or interacts with the game.
     public bool RitualGrind { get; init; }
 }

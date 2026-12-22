@@ -12,6 +12,10 @@ public sealed class RitualGrindPlanner
     private Poe2Live.TerrainData? _terrain;
     private readonly Dictionary<(Cell, Cell), IReadOnlyList<Cell>> _legs = new();
 
+    /// <summary>Boss first, then altars. A boss-room marker the player already reached goes last, so a kill the
+    /// radar could not confirm never holds the route there.</summary>
+    private static int Rank(NavTarget target) => AutoRadarMatcher.IsRitualAltar(target) ? 1 : target.Visited ? 2 : 0;
+
     public Tour Plan(PathPlanner planner, Poe2Live.TerrainData terrain, Cell start, NavTarget[] stops)
     {
         if (!ReferenceEquals(_terrain, terrain) || _legs.Count > 128) _legs.Clear();
@@ -33,7 +37,8 @@ public sealed class RitualGrindPlanner
                 costs[i, j] = costs[j, i] = length;
             }
 
-        // At most eight selected stops. Maximize reachable stops, then minimize walking distance.
+        // At most eight selected stops. Maximize reachable stops, keep the rank order, then minimize distance.
+        var ranks = stops.Select(Rank).ToArray();
         var trial = new int[n];
         int[] best = [];
         double shortest = 0;
@@ -48,6 +53,10 @@ public sealed class RitualGrindPlanner
             for (int j = 0; j < n; j++)
             {
                 if ((mask & (1 << j)) != 0 || !double.IsFinite(costs[from, j])) continue;
+                var early = false;
+                for (int k = 0; k < n; k++)
+                    early |= (mask & (1 << k)) == 0 && ranks[k] < ranks[j] && double.IsFinite(costs[from, k]);
+                if (early) continue;
                 trial[depth] = j;
                 Visit(j, mask | (1 << j), depth + 1, length + costs[from, j]);
             }
@@ -70,7 +79,19 @@ public sealed class RitualGrindPlanner
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var target in targets)
             if (AutoRadarMatcher.IsRitualGrindTarget(target) && seen.Add(target.Id)) items.Add(target);
-        if (items.Count <= 1) return items.ConvertAll(t => t.Id);
+        var result = new List<string>(items.Count);
+        foreach (var group in items.GroupBy(Rank).OrderBy(g => g.Key))
+        {
+            var ordered = OrderGroup(start, group.ToList());
+            result.AddRange(ordered.Select(t => t.Id));
+            start = ordered[^1].Grid;
+        }
+        return result;
+    }
+
+    private static List<NavTarget> OrderGroup(NumVec2 start, List<NavTarget> items)
+    {
+        if (items.Count <= 1) return items;
 
         // Greedy nearest-neighbour seed from the player's current grid.
         var remaining = new List<int>(items.Count);
@@ -119,9 +140,7 @@ public sealed class RitualGrindPlanner
             length += bestDelta;
         }
 
-        var result = new List<string>(order.Count);
-        foreach (var index in order) result.Add(items[index].Id);
-        return result;
+        return order.ConvertAll(index => items[index]);
     }
 
     private static float Length(NumVec2 start, List<int> order, List<NavTarget> items)

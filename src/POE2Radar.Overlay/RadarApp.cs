@@ -3200,9 +3200,10 @@ public sealed class RadarApp : IDisposable
         // Collapse ritual selections into one tracker. Only its first leg follows the player.
         NavTarget[] stops = _settings.AutoRadar.RitualGrind
             ? _navTargets.Where(t => selected.Contains(t.Id) && AutoRadarMatcher.IsRitualGrindTarget(t))
-                .DistinctBy(t => t.Id).OrderBy(t => t.Id, StringComparer.Ordinal).ToArray()
+                .DistinctBy(t => t.Id).OrderBy(t => t.Id, StringComparer.Ordinal)
+                .Select(t => t with { Visited = _campaignNav.IsVisitedBossRoom(t.Id) }).ToArray()
             : [];
-        if (!stops.Select(t => t.Id).SequenceEqual(_ritualStops.Select(t => t.Id)))
+        if (!stops.Select(t => (t.Id, t.Visited)).SequenceEqual(_ritualStops.Select(t => (t.Id, t.Visited))))
         {
             _trackers.Remove(RitualRoute);
             _ritualTour = null;

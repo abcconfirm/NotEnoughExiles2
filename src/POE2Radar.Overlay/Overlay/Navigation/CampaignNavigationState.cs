@@ -15,6 +15,7 @@ public sealed class CampaignNavigationState
     // shortcut: an unobserved death (entity gone before a dead/complete read) leaves the static target active; generic unnamed markers also require an explicit boss entity path; upgrade if a trusted persistent completion marker is validated live.
     private readonly HashSet<string> _completedBosses = new(StringComparer.Ordinal);
     private readonly HashSet<string> _completedMapBosses = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _visitedBossRooms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _knownAliases = new(StringComparer.Ordinal);
     private Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     private AutoRadarSettings? _lastSettings;
@@ -56,6 +57,9 @@ public sealed class CampaignNavigationState
 
     private bool IsCompletedBossAlias(string tileId) =>
         _knownAliases.TryGetValue(tileId, out var target) && _completedMapBosses.Contains(target);
+
+    /// <summary>True once the player stood in this static boss room during this instance.</summary>
+    public bool IsVisitedBossRoom(string id) => _visitedBossRooms.Contains(id);
 
     public string ActiveId(string id) => _aliases.TryGetValue(id, out var alias) ? alias : id;
 
@@ -137,7 +141,12 @@ public sealed class CampaignNavigationState
         List<string>? grindOrder = null;
         if (settings.RitualGrind)
         {
-            grindOrder = RitualGrindPlanner.Order(player, desired);
+            const float reached = 40f;   // inside the arena; a live boss there is its own target and stays first
+            foreach (var t in desired)
+                if (!t.IsEntity && AutoRadarMatcher.IsRitualGrindTarget(t) &&
+                    NumVec2.DistanceSquared(t.Grid, player) <= reached * reached) _visitedBossRooms.Add(t.Id);
+            grindOrder = RitualGrindPlanner.Order(player,
+                desired.Select(t => t with { Visited = IsVisitedBossRoom(t.Id) }).ToArray());
             // Keep already-selected automatic grind targets in planned visit order (manual routes untouched).
             var grindIds = desired.Where(AutoRadarMatcher.IsRitualGrindTarget).Select(t => t.Id)
                 .ToHashSet(StringComparer.Ordinal);

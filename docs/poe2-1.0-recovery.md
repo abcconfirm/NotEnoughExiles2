@@ -331,6 +331,10 @@ all map to plain "Checkpoint", the reader does not observe icon colour or activa
 approach, and sleeping-map reads only surface monsters, chests and Abyss markers. Those checkpoint
 types therefore remain untrusted as boss-room signals.
 
+Ritual Grind visits the map boss first, then the altars by shortest walk. A static boss-room marker
+drops behind the altars once the player comes within 40 grid cells, so an unconfirmed kill cannot hold
+the route there. A live boss entity keeps first place until it is confirmed dead.
+
 Pending manual checks with a map open before and after boss spawn: confirm the Boss Room/Boss Arena
 target sits inside the arena rather than at a transition/entrance tile; confirm Ritual Grind (with
 Auto-Radar off) routes to the arena before spawn; confirm the live unique boss still replaces the

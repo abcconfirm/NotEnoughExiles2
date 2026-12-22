@@ -232,18 +232,37 @@ var detourCells = routeGrid.ToArray();
 detourCells[10 * 12 + 5] = 1;
 var detour = new Poe2Live.TerrainData(detourCells, 12, 12);
 var tour = grind.Plan(planner, detour, (4, 1), [across, nearby, bossEnd]);
-Check(tour.Order.SequenceEqual([nearby.Id, across.Id, bossEnd.Id]) &&
-      tour.First[^1] == (1, 1) && tour.Rest.Any(p => p.y >= 10) &&
-      tour.Rest.Contains((6, 1)) && tour.Rest[^1] == (9, 1) && !tour.Rest.Contains((4, 1)),
-    "One continuous ritual tour visits the near side first, follows the gap, then reaches the boss");
+Check(tour.Order.SequenceEqual([bossEnd.Id, across.Id, nearby.Id]) &&
+      tour.First[^1] == (9, 1) && tour.First.Any(p => p.y >= 10) && tour.Rest.Any(p => p.y >= 10) &&
+      tour.Rest.Contains((6, 1)) && tour.Rest[^1] == (1, 1),
+    "One continuous ritual tour reaches the boss first, then the altars, following the gap");
+var bossRoomEnd = new NavTarget("t:room", "Boss Room", new(9, 1), "Metadata/Terrain/Rooms/Unique/boss_01.arm", false);
+Check(grind.Plan(planner, detour, (4, 1), [across, nearby, bossRoomEnd]).Order[0] == bossRoomEnd.Id &&
+      grind.Plan(planner, detour, (9, 1), [across, nearby, bossRoomEnd with { Visited = true }]).Order
+          .SequenceEqual([across.Id, nearby.Id, bossRoomEnd.Id]),
+    "Boss room comes first until reached, then no longer holds up the altars");
 var remainingTour = grind.Plan(planner, detour, (1, 1), [across, bossEnd]);
-Check(remainingTour.Order.SequenceEqual([across.Id, bossEnd.Id]) && remainingTour.Rest[^1] == (9, 1),
+Check(remainingTour.Order.SequenceEqual([bossEnd.Id, across.Id]) && remainingTour.Rest[^1] == (6, 1),
     "Cleared altar drops out of the remaining terrain tour");
 var ritualNav = new CampaignNavigationState();
 var ritualSel = new List<string>();
 var ritualTargets = new[] { ritualA, ritualB, ritualBoss, ritualExit };
 ritualNav.Sync(ritualSel, ritualTargets, ritualSettings, new(0, 0), 8, _ => false);
 Check(ritualSel.SequenceEqual(["e:12", "e:10", "e:11"]), "Ritual Grind auto-selects the fastest visit order");
+var farBoss = ritualBoss with { Grid = new(300, 300) };
+var farRoom = bossRoomEnd with { Grid = new(300, 300) };
+Check(RitualGrindPlanner.Order(new(0, 0), [ritualA, ritualB, farBoss]).SequenceEqual(["e:12", "e:10", "e:11"]),
+    "A distant boss still comes before nearby altars");
+var bossFirstNav = new CampaignNavigationState();
+var bossFirst = new List<string>();
+bossFirstNav.Sync(bossFirst, [ritualA, farRoom], ritualSettings, new(0, 0), 8, _ => false);
+Check(bossFirst.SequenceEqual([farRoom.Id, ritualA.Id]), "Ritual Grind starts at the boss room");
+bossFirstNav.Sync(bossFirst, [ritualA, farRoom], ritualSettings, new(290, 300), 8, _ => false);
+bossFirstNav.Sync(bossFirst, [ritualA, farRoom], ritualSettings, new(100, 100), 8, _ => false);
+Check(bossFirst.SequenceEqual([ritualA.Id, farRoom.Id]), "A reached boss room stays behind the altars");
+bossFirstNav.Sync(bossFirst, [ritualA, farRoom, farBoss], ritualSettings, new(100, 100), 8, _ => false);
+Check(bossFirst.Contains(farBoss.Id) && RitualGrindPlanner.Order(new(100, 100),
+    [ritualA, farRoom with { Visited = true }, farBoss])[0] == farBoss.Id, "A live boss still leads after its room was reached");
 ritualSel.Insert(0, "manual"); ritualNav.MarkManual("manual");
 ritualNav.Sync(ritualSel, [ritualA, ritualB], ritualSettings, new(0, 19), 8, _ => false);
 Check(ritualSel.SequenceEqual(["manual", "e:11", "e:10"]), "Ritual Grind reorders remaining altars from the player while keeping manual routes");
