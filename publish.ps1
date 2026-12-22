@@ -106,7 +106,12 @@ if ($Upload) {
     $changes = git -C $root status --porcelain
     if ($LASTEXITCODE -or $changes -or (git -C $root rev-parse HEAD) -ne $commit) { throw "Upload requires a clean, unchanged checkout." }
     $noteArgs = @("--generate-notes")
-    if ($Notes) { $noteArgs = @("--notes", $Notes) }
+    if ($Notes) {
+        # Windows PowerShell breaks arguments that contain double quotes, so pass the text as a file.
+        $notesFile = Join-Path $publishDir "notes.md"
+        [IO.File]::WriteAllText($notesFile, $Notes)
+        $noteArgs = @("--notes-file", $notesFile)
+    }
     gh release create "v$ReleaseVersion" $exe $manifest --repo $repo --target $commit --latest @noteArgs
     if ($LASTEXITCODE) { throw "Release upload failed." }
 }
