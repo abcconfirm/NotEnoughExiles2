@@ -606,3 +606,16 @@ unless they have two or more high rolls and at least 90% overall quality; 0 sear
 trade2 is an internal website API. GGG's [developer docs](https://www.pathofexile.com/developer/docs) do not
 list it and say endpoints outside the documentation may not be reverse-engineered (Terms of Use 7i). Staying
 below the rate limits does not make its use approved.
+
+### Ritual range and map done cues (2026-12-22)
+
+Guided Play draws a circle around `Metadata/Monsters/LeagueRitual/RitualWispDaemon` entities and warns once
+when the player leaves it. The path and the 3 m radius (10 grid units per metre) come from GameHelper2. The
+wisps are taken out of the entity list, so they appear neither on the map nor in `/entities`. The circle lies
+on the plane of the player's feet and can be off on slopes.
+
+"Map done" needs a boss death seen in the boss room (120 grid units) and every altar seen so far to be
+complete. An altar that was never loaded cannot be counted.
+
+Only offline checks ran. Still to confirm in the game: the wisp path and its position, whether wisps exist
+before or after the Ritual, the real radius, and that a boss death falls within the boss room distance.

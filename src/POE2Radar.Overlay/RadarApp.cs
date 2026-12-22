@@ -235,6 +235,9 @@ public sealed class RadarApp : IDisposable
     // same reason HP bars re-read per frame).
     private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName, uint Color = 0);
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
+    // Ritual wisps: found at world rate, live position re-read every frame so the circle does not lag.
+    private readonly record struct WispSpec(nint Render, POE2Radar.Core.Game.Vector3 World);
+    private readonly List<POE2Radar.Core.Game.Vector3> _wispFrame = new();   // render-thread scratch
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
     private int _charLevel;                                 // world only (published in the snapshot)
@@ -253,7 +256,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<LegendEntry> Legend,
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
-        GuidancePrompt? Guidance = null)
+        GuidancePrompt? Guidance = null,
+        IReadOnlyList<WispSpec>? Wisps = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -308,8 +312,9 @@ public sealed class RadarApp : IDisposable
     private NavTarget[] _ritualStops = [];
     private RitualGrindPlanner.Tour? _ritualTour;
     private readonly MapCues _mapCues = new();
+    private readonly RitualRange _ritualRange = new();
     private readonly VoiceCues _voice = new();
-    private long _spokenGuided, _spokenCue;   // expiry of the last spoken prompt, which identifies it
+    private long _spokenGuided, _spokenCue, _spokenRange;   // expiry of the last spoken prompt, which identifies it
     private readonly GuidedPlay _guidedPlay = new(); // world-thread guided prompts; display-only, no game reads
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
     // Background A* replanner (single reused PathPlanner on a worker thread) + one RouteTracker per
@@ -1569,6 +1574,16 @@ public sealed class RadarApp : IDisposable
             if (localPlayer != _charNameFor) { _charNameFor = localPlayer; _charName = _liveRender.PlayerName(localPlayer); }
             _cameraMatrix = _liveRender.CameraMatrix(inGameState);
 
+            _wispFrame.Clear();
+            foreach (var spec in snap.Wisps ?? [])
+            {
+                // A freed component reads as garbage. Keep the last world position if the wisp seems to jump.
+                const float maxJump = 50f * Poe2.WorldToGridRatio;
+                var live = _liveRender.TryLiveBarAt(spec.Render, 0, out var w, out _, out _) &&
+                    NumVec2.Distance(new(w.X, w.Y), new(spec.World.X, spec.World.Y)) <= maxJump;
+                _wispFrame.Add(live ? w : spec.World);
+            }
+
             // HP bars, priced item labels, loot-tag chips, vitals are auxiliary render data:
             // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
             var auxDue = System.Diagnostics.Stopwatch.GetTimestamp() >= _nextAuxReadTicks;
@@ -1815,6 +1830,8 @@ public sealed class RadarApp : IDisposable
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
             Guidance: worldFresh && realActive && !ar.Open ? snap.Guidance : null,
+            RitualRange: worldFresh && panels == GamePanelKind.None && playerWorld is { } feet
+                ? RitualRangeFrame.Create(_wispFrame, feet, _settings.Guidance.RitualRangeMetres) : null,
             MapOverlay: mapOverlay,
             GrindHud: grindHud);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
@@ -1863,6 +1880,8 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
+        // Taken out of the entity list before it reaches the map, routes and HP bars.
+        var wisps = _entities.FindAll(e => RitualRange.IsWisp(e.Metadata) && e.IsAlive);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
             _settings.StashValue, _settings.WaystoneAnalyzer, _priceBook, _settings.GroundItems.MinQuantity);
         _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
@@ -1894,8 +1913,8 @@ public sealed class RadarApp : IDisposable
         // fresh List from Entities() and isn't published yet) — so the renderer, nav-target builder, and the
         // published RadarState (HTTP API) all see the same filtered list, without copying it twice.
         var culling = _hidden.Count > 0;
-        if (localPlayer != 0 || culling)
-            _entities.RemoveAll(e => e.Address == localPlayer || (culling && _hidden.IsHidden(e.Metadata)));
+        _entities.RemoveAll(e => (localPlayer != 0 && e.Address == localPlayer) || RitualRange.IsWisp(e.Metadata) ||
+            (culling && _hidden.IsHidden(e.Metadata)));
         // Accumulate any newly-seen monster mod ids into the persistent catalog (debounced write)
         // so the dashboard rule editor can offer them and they survive restarts / new content.
         _modCatalog.Observe(_entities);
@@ -2025,17 +2044,21 @@ public sealed class RadarApp : IDisposable
         _legend = BuildLegend(_selectedSnapshot);
 
         // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
-        var guidancePrompt = UpdateGuidance(areaHash, areaCode, player, guidanceSettings, guidanceMarkers);
+        var guidancePrompt = UpdateGuidance(areaHash, areaCode, player, guidanceSettings, guidanceMarkers, candidates, wisps);
+        var wispSpecs = guidanceSettings is { Enabled: true, RitualRange: true }
+            ? wisps.ConvertAll(e => new WispSpec(_live.TryBarComponents(e.Address, out var render, out _) ? render : 0, e.World))
+            : null;
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot,
-            campaignMarkers, guidancePrompt);
+            campaignMarkers, guidancePrompt, wispSpecs);
     }
 
     /// <summary>World-thread Guided Play update. Uses only existing observations and display/focus gates.</summary>
     private GuidancePrompt? UpdateGuidance(uint areaHash, string areaCode, NumVec2 player, GuidanceSettings settings,
-        IReadOnlyList<GuidedPlay.RitualMarker> markers)
+        IReadOnlyList<GuidedPlay.RitualMarker> markers, IReadOnlyList<NavTarget> candidates,
+        IReadOnlyList<Poe2Live.EntityDot> wisps)
     {
         void Speak(GuidancePrompt? prompt, ref long last)
         {
@@ -2048,9 +2071,17 @@ public sealed class RadarApp : IDisposable
         var suppressed = GuidedPlay.IsSuppressed(focused, _atlasRender.Open, _gamePanels.Open,
             ritualRewardsOpen: _ritualRender.Open || _ritualShop != null,
             runeforgeOpen: _runeRender.Open, currencyExchangeOpen: _exchangeRender.Open);
+        var inMap = MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
+        // The unfiltered candidates: a finished boss room leaves the cleaned list as soon as the boss dies.
+        var bossRooms = settings.Enabled && inMap
+            ? candidates.Where(t => !t.IsEntity && AutoRadarMatcher.Classify(t) == AutoRadarMatcher.TargetCategory.Boss)
+                .Select(t => t.Grid).ToArray()
+            : [];
+        var range = _ritualRange.Update(areaHash, Environment.TickCount64, settings, suppressed, player, wisps, markers);
+        var cue = _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities,
+            inMap ? ValueDrop : static _ => null, inMap ? markers : null, bossRooms);
         if (!settings.Enabled || suppressed)
         {
-            _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities, static _ => null);
             return _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
                 Array.Empty<NavTarget>(), null, null);
         }
@@ -2063,12 +2094,15 @@ public sealed class RadarApp : IDisposable
             if (path.TargetId != RitualRoute) routeOrder.Add(path.TargetId);
         var guided = _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
             _navTargets, routeOrder, _selectedSnapshot);
-        var inMap = MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
-        var cue = _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities,
-            inMap ? ValueDrop : static _ => null);
+        Speak(range, ref _spokenRange);
+        if (guided != null && MapCues.Replaces(cue))
+        {
+            _spokenGuided = guided.ExpiresAtMs;
+            guided = null;
+        }
         Speak(guided, ref _spokenGuided);
         Speak(cue, ref _spokenCue);
-        return guided ?? cue;
+        return range ?? guided ?? cue;
     }
 
     /// <summary>Name and stack value of a ground drop with a trustworthy price. Chase uniques always count.</summary>
