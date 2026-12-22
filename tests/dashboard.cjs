@@ -30,7 +30,7 @@ async function check(browser) {
         fill: { avgRateText: '1.5', text: 'Spend 6 → get 9 · 1 left' },
         history: [{ atUtc: '2026-01-01T12:34:56Z', bestRateText: '1.5', depth: 15, fillStatus: 'partial' }] }
     } },
-    '/api/settings': { guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
+    '/api/settings': { guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
   };
   const posts = [];
   await page.route('**/*', route => {
@@ -101,7 +101,7 @@ async function check(browser) {
   const guidanceSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.check('[data-gd="enabled"]');
   assert.deepEqual((await guidanceSave).postDataJSON().guidance, { enabled: true });
-  for (const key of ['ritualCompletion', 'ritualApproach', 'bossDefeated', 'valuableDrops', 'voice']) {
+  for (const key of ['ritualCompletion', 'ritualApproach', 'bossDefeated', 'mapDone', 'ritualRange', 'valuableDrops', 'voice']) {
     const toggle = page.locator('[data-gd="' + key + '"]');
     assert(await toggle.isChecked());
     const saveCue = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
@@ -113,6 +113,11 @@ async function check(browser) {
   await page.fill('[data-gd="lootMinEx"]', '50');
   await page.press('[data-gd="lootMinEx"]', 'Tab');
   assert.deepEqual((await saveMin).postDataJSON().guidance, { lootMinEx: 50 });
+  assert.equal(await page.inputValue('[data-gd="ritualRangeMetres"]'), '3');
+  const saveRange = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await page.fill('[data-gd="ritualRangeMetres"]', '3.5');
+  await page.press('[data-gd="ritualRangeMetres"]', 'Tab');
+  assert.deepEqual((await saveRange).postDataJSON().guidance, { ritualRangeMetres: 3.5 });
   await page.selectOption('#mobileNav', 'ritual');
   assert.equal(await page.locator('#ritualBalance, #ritualRerollCost, #ritualRerolls, #ritualFinalPage, #ritualRewards, #ritualPlan, #ritualManual').count(), 0);
   assert.equal(await page.locator('[data-ra="enabled"]').count(), 1);

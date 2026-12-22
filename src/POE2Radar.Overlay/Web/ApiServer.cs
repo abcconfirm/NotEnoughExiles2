@@ -730,6 +730,10 @@ public sealed class ApiServer : IDisposable
                         RitualCompletion = ReadAutoRadarBool(guidance, "ritualCompletion", current.RitualCompletion),
                         RitualApproach = ReadAutoRadarBool(guidance, "ritualApproach", current.RitualApproach),
                         BossDefeated = ReadAutoRadarBool(guidance, "bossDefeated", current.BossDefeated),
+                        MapDone = ReadAutoRadarBool(guidance, "mapDone", current.MapDone),
+                        RitualRange = ReadAutoRadarBool(guidance, "ritualRange", current.RitualRange),
+                        RitualRangeMetres = guidance.TryGetProperty("ritualRangeMetres", out var range) && TryFloat(range, out var metres)
+                            ? Math.Clamp(metres, 1f, 10f) : current.RitualRangeMetres,
                         ValuableDrops = ReadAutoRadarBool(guidance, "valuableDrops", current.ValuableDrops),
                         LootMinEx = guidance.TryGetProperty("lootMinEx", out var lootMin) && TryFloat(lootMin, out var minEx)
                             ? Math.Max(0, minEx) : current.LootMinEx,

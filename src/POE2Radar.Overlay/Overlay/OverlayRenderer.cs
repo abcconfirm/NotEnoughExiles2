@@ -44,6 +44,8 @@ public sealed class OverlayRenderer : IDisposable
         new(1.00f, 0.40f, 0.40f, 1f), // salmon
     };
 
+    private readonly List<(NumVec2 From, NumVec2 To)> _ringSegments = new();   // scratch, rebuilt per frame
+
     /// <summary>The color a guidance path (and its legend swatch) draws in, by selection-order color slot.</summary>
     private static Color4 PathColor(int slot) => PathPalette[((slot % PathPalette.Length) + PathPalette.Length) % PathPalette.Length];
 
@@ -137,6 +139,7 @@ public sealed class OverlayRenderer : IDisposable
             }
             else if (ctx.Active && ctx.InGame)
             {
+                DrawRitualRange(rt, ctx);                  // range circles around active Ritual wisps
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
@@ -508,6 +511,19 @@ public sealed class OverlayRenderer : IDisposable
             rt.FillRectangle(new Vortice.RawRectF(lx - 3f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
             rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
         }
+    }
+
+    /// <summary>Ground circles around the Ritual wisps: green while the player is inside one, orange outside.</summary>
+    private void DrawRitualRange(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.CameraMatrix is not { } m || ctx.RitualRange is not { } range) return;
+        _ringSegments.Clear();
+        foreach (var centre in range.Centres)
+            RitualRange.Project(centre, range.RadiusWorld, m, ctx.WindowWidth, ctx.WindowHeight, _ringSegments);
+        _bStyle!.Color = new Color4(0f, 0f, 0f, 0.6f);
+        foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 7f);
+        _bStyle.Color = range.Inside ? new Color4(0.25f, 1f, 0.45f, 1f) : new Color4(1f, 0.45f, 0.05f, 1f);
+        foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 4f);
     }
 
     /// <summary>

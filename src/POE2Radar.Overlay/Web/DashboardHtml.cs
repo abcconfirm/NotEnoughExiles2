@@ -895,6 +895,12 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-gd="ritualApproach" aria-label="Ritual altar nearby cue"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Boss defeated<small>Alert once a unique enemy you fought stays dead.</small></div>
               <label class="sw"><input type="checkbox" data-gd="bossDefeated" aria-label="Boss defeated prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Map done<small>Alert once the map boss and all known Ritual altars are done. Needs the boss room, which Ritual Grind and Auto-Radar find.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="mapDone" aria-label="Map done prompt"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ritual range<small>Draw the range around Ritual wisps: green inside, orange outside. Warn once when you leave it.</small></div>
+              <label class="sw"><input type="checkbox" data-gd="ritualRange" aria-label="Ritual range circle and warning"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ritual range radius (m)</div>
+              <input class="numin" type="number" step="0.5" min="1" max="10" data-gd="ritualRangeMetres" aria-label="Ritual range radius"></div>
             <div class="row"><div class="rl">Valuable drops<small>Alert once per ground drop in a map.</small></div>
               <label class="sw"><input type="checkbox" data-gd="valuableDrops" aria-label="Valuable drop prompt"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Minimum drop value (ex)</div>

@@ -7,6 +7,9 @@ public sealed record GuidanceSettings
     public bool RitualCompletion { get; init; } = true;
     public bool RitualApproach { get; init; } = true;
     public bool BossDefeated { get; init; } = true;
+    public bool MapDone { get; init; } = true;
+    public bool RitualRange { get; init; } = true;   // circle on the ground plus a warning when leaving it
+    public float RitualRangeMetres { get; init; } = 3;
     public bool ValuableDrops { get; init; } = true;
     public double LootMinEx { get; init; } = 30;     // announce drops worth at least this many Exalted
     public bool Voice { get; init; } = true;         // also speak every prompt

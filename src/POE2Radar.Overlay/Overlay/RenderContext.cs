@@ -447,4 +447,5 @@ public sealed record RenderContext(
     MapOverlayDecision MapOverlay = default,
     // Optional immutable HUD snapshot (preformatted at world rate; null when disabled/hidden/not in map).
     GrindHudSnapshot? GrindHud = null,
-    GuidancePrompt? Guidance = null);
+    GuidancePrompt? Guidance = null,
+    RitualRangeFrame? RitualRange = null);

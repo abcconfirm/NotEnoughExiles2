@@ -5,6 +5,7 @@ using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Navigation;
 using Dot = POE2Radar.Core.Game.Poe2Live.EntityDot;
 using Vector2 = System.Numerics.Vector2;
+using Vector3 = POE2Radar.Core.Game.Vector3;
 
 internal static class MapCuesTests
 {
@@ -56,5 +57,158 @@ internal static class MapCuesTests
 
         Check(MapCues.Spoken(new(GuidancePromptKind.Loot, "Valuable drop · Divine Orb", 0)) == "Valuable drop. Divine Orb", "Spoken drop");
         Check(VoiceCues.Markup("A & <B>", 150) == "<volume level=\"100\"><lang langid=\"409\">A &amp; &lt;B&gt;</lang></volume>", "Voice markup is escaped");
+        MapDone();
+        Range();
+        Projection();
+    }
+
+    private static GuidedPlay.RitualMarker Altar(uint id, float x, bool done) => new(id, new Vector2(x, 0), done);
+
+    private static void MapDone()
+    {
+        var on = new GuidanceSettings { Enabled = true };
+        Vector2[] room = [new(0, 0)];
+        MapCues cues = new();
+        long now = 0;
+        uint area = 1;
+        GuidancePromptKind? Tick(GuidedPlay.RitualMarker[] altars, Dot[] dots, bool hidden = false, GuidanceSettings? settings = null) =>
+            cues.Update(area, now += 2000, settings ?? on, hidden, dots, static _ => null, altars, room)?.Kind;
+        void KillBoss(GuidedPlay.RitualMarker[] altars, float x = 0)
+        {
+            Tick(altars, [Boss(1, 50, x)]);
+            Tick(altars, [Boss(1, 0, x)]);
+        }
+        const GuidancePromptKind done = GuidancePromptKind.MapDone;
+
+        KillBoss([Altar(1, 300, false), Altar(2, 500, false)]);
+        Check(Tick([Altar(1, 300, false), Altar(2, 500, false)], []) == GuidancePromptKind.Boss, "Open altars leave the boss cue alone");
+        Tick([], []); Tick([], []);
+        Check(Tick([Altar(1, 300, true)], []) is null, "An altar out of sight still counts as open");
+        Check(Tick([Altar(2, 500, false), Altar(3, 500, true)], []) == done, "Boss first, then the last altar");
+        area = 9; Tick([], []); area = 1;
+        for (var i = 0; i < 4; i++)
+            Check(Tick([Altar(2, 500, true)], [Boss(1, 0)], hidden: i == 1) is null, "No repeat after a panel or a portal trip");
+        Tick([Altar(4, 700, false)], []);
+        Check(Tick([Altar(4, 700, true)], []) == done, "An altar found later completes the map again");
+
+        cues = new(); area = 2;
+        Tick([Altar(1, 300, false)], []);
+        Tick([Altar(1, 300, true)], []);
+        KillBoss([]);
+        Check(Tick([], []) == done, "Altars first, then one combined cue for the boss");
+
+        cues = new(); area = 3;
+        KillBoss([]); Tick([], []);
+        area = 9; Tick([], []); area = 3;
+        Tick([Altar(1, 300, false)], []);
+        Check(Tick([Altar(1, 300, true)], [], hidden: true) is null && Tick([Altar(1, 300, true)], []) == done,
+            "The boss is remembered through a portal and a cue behind a panel waits");
+
+        cues = new(); area = 4;
+        KillBoss([]);
+        Check(Tick([], []) == GuidancePromptKind.Boss, "Without altars only the boss cue shows");
+        cues = new();
+        Tick([Altar(1, 300, false)], []);
+        Check(Tick([Altar(1, 300, true)], []) is null, "Without a boss kill the map is not done");
+        KillBoss([], x: 400);
+        Check(Tick([], []) == GuidancePromptKind.Boss, "A unique outside the boss room is not the map boss");
+
+        cues = new(); area = 5;
+        Check(Tick([Altar(1, 300, true)], [Boss(1, 0)]) is null && Tick([Altar(1, 300, true)], [Boss(1, 0)]) is null,
+            "Restarting in a finished map gives no cue");
+        cues = new(); area = 6;
+        KillBoss([]); Tick([], []); Tick([], []); Tick([], []); Tick([], []);
+        Check(Tick([Altar(1, 300, true)], []) is null, "Walking past an altar finished earlier gives no cue");
+
+        cues = new(); area = 7;
+        var off = on with { MapDone = false };
+        Tick([Altar(1, 300, false)], [], settings: off); Tick([Altar(1, 300, true)], [], settings: off);
+        Tick([], [Boss(1, 50)], settings: off); Tick([], [Boss(1, 0)], settings: off);
+        Check(Tick([], [], settings: off) == GuidancePromptKind.Boss, "Its own switch turns the cue off");
+        Check(MapCues.Spoken(new(done, MapCues.MapDoneText, 0)) == "Map done. Boss and all known altars finished.", "Spoken map done");
+    }
+
+    private static Dot Wisp(uint id, float x) => new(id, 0, new Vector2(x, 0), default, Poe2Live.EntityCategory.Monster,
+        "Metadata/Monsters/LeagueRitual/RitualWispDaemon", 0, 0, false, 0, Poe2Live.Rarity.Normal, false);
+
+    private static void Range()
+    {
+        var on = new GuidanceSettings { Enabled = true };   // 3 m = 30 grid
+        Check(RitualRange.IsWisp("Metadata/Monsters/LeagueRitual/RitualWispDaemon@80") &&
+            !RitualRange.IsWisp("Metadata/Monsters/LeagueRitual/RitualRuneMonster"), "Only wisps carry the range");
+        RitualRange range = new();
+        long now = 0;
+        bool At(float x, Dot[] wisps, bool hidden = false, GuidedPlay.RitualMarker[]? altars = null, GuidanceSettings? settings = null) =>
+            range.Update(1, now += 500, settings ?? on, hidden, new Vector2(x, 0), wisps, altars ?? []) is { Kind: GuidancePromptKind.Range };
+        void Fresh() { range = new(); now += 60000; }
+        bool Leaves(Dot[] wisps, GuidedPlay.RitualMarker[]? altars = null, GuidanceSettings? settings = null)
+        {
+            At(0, wisps, altars: altars, settings: settings);
+            At(50, wisps, altars: altars, settings: settings);
+            return At(50, wisps, altars: altars, settings: settings);
+        }
+        Dot[] one = [Wisp(1, 0)];
+
+        Check(!At(50, one) && !At(50, one), "Starting outside is not leaving");
+        Check(!At(0, one) && !At(34, one) && !At(34, one) && !At(34, one), "The edge margin does not warn");
+        Check(!At(36, one) && !At(20, one) && !At(36, one), "A short step outside does not warn");
+        Check(At(36, one), "Staying outside warns");
+        for (var i = 0; i < 4; i++) At(50, one);
+        Check(!At(50, one), "The warning ends and does not repeat while outside");
+        Check(!Leaves(one), "The cooldown silences a quick second exit");
+        now += RitualRange.CooldownMs;
+        Check(!At(50, one), "A silenced exit is not announced later");
+        Check(Leaves(one), "Leaving again after the cooldown warns");
+        Check(!At(0, one), "Going back in removes the warning");
+
+        Fresh();
+        Dot[] two = [Wisp(1, 0), Wisp(2, 50)];
+        Check(!At(0, two) && !At(50, two) && !At(50, two), "Moving from one wisp to another stays inside");
+        Check(!At(100, two) && At(100, two), "Leaving every wisp warns");
+        Fresh();
+        Check(!At(0, two) && !At(0, [two[1]]) && !At(-20, [two[1]]) && !At(-20, [two[1]]), "A wisp that ends is not the player leaving");
+        Fresh();
+        Check(!At(0, one) && !At(50, one, hidden: true) && !At(50, one) && !At(50, one), "A panel starts over");
+        Fresh();
+        Check(!Leaves(one, altars: [Altar(1, 10, true), Altar(2, 10, false)]), "A completed Ritual never warns");
+        Fresh();
+        Check(Leaves(one, altars: [Altar(1, 100, true), Altar(2, 10, false)]), "Another completed altar does not silence this one");
+        Fresh();
+        Check(!Leaves(one, settings: on with { RitualRange = false }) && !Leaves(one, settings: new()), "Both switches silence the warning");
+        Check(!Leaves(one, settings: on with { RitualRangeMetres = 6 }), "The radius setting applies");
+    }
+
+    private static void Projection()
+    {
+        static Vector3 World(float x, float y, float z = 0) => new() { X = x, Y = y, Z = z };
+        List<(Vector2 From, Vector2 To)> segments = [];
+        void Project(Vector3 centre, float radius, params float[] m)
+        {
+            segments.Clear();
+            RitualRange.Project(centre, radius, m, 1000, 800, segments);
+        }
+
+        // Flat view: 1 world unit = 1 pixel around the screen centre.
+        float[] flat = [2 / 1000f, 0, 0, 0, 0, 2 / 800f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        Project(World(0, 0), 100, flat);
+        Check(segments.Count == 64 && segments[0].From == segments[^1].To &&
+            segments.All(s => Math.Abs(Vector2.Distance(s.From, new(500, 400)) - 100) < 0.1f), "A visible circle is closed and keeps its radius");
+        Project(World(5000, 0), 100, flat);
+        Check(segments.Count == 0, "A far circle draws nothing");
+        Project(World(0, 0), 100, [.. flat[..15], -1]);
+        Check(segments.Count == 0, "Points behind the camera are dropped");
+        Project(World(float.NaN, 0), 100, flat);
+        Check(segments.Count == 0, "Bad positions draw nothing");
+
+        // Perspective along Y with the camera at Y = 0 inside the circle.
+        Project(World(0, 50), 100, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 100, 0, 0);
+        Check(segments.Count is > 0 and < 64 && segments.All(s => Vector2.Distance(s.From, s.To) <= 200),
+            "A circle through the camera plane never draws long lines");
+
+        var frame = RitualRangeFrame.Create([World(0, 0, 9), World(1000, 0, 9)], World(990, 0, 4), 3);
+        Check(frame is { Inside: true, Centres.Count: 2 } && frame.Centres.All(c => c.Z == 4), "Inside any wisp counts, on the player's ground");
+        Check(RitualRangeFrame.Create([World(0, 0)], World(330, 0), 3) is { Inside: false } &&
+            RitualRangeFrame.Create([World(0, 0)], World(320, 0), 3) is { Inside: true }, "3 m are 326 world units");
+        Check(RitualRangeFrame.Create([], World(0, 0), 3) is null, "No wisp, no circle");
     }
 }
