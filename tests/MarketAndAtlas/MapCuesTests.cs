@@ -120,6 +120,17 @@ internal static class MapCuesTests
         KillBoss([]); Tick([], []); Tick([], []); Tick([], []); Tick([], []);
         Check(Tick([Altar(1, 300, true)], []) is null, "Walking past an altar finished earlier gives no cue");
 
+        cues = new(); area = 8;
+        GuidedPlay guided = new();
+        GuidancePrompt? Guided(long at, bool complete) =>
+            guided.Update(8, at, on, false, default, [Altar(1, 300, complete)], [], null, null);
+        KillBoss([Altar(1, 300, false)]); Tick([Altar(1, 300, false)], []); Tick([], []);
+        Guided(now, false);
+        GuidancePrompt? both = cues.Update(8, now += 100, on, false, [], static _ => null, [Altar(1, 300, true)], room);
+        Check(Guided(now, true) is { Kind: GuidancePromptKind.Completion } ritual && MapCues.Replaces(both) &&
+            both!.ExpiresAtMs > ritual.ExpiresAtMs, "The last altar gives one combined message that outlasts its own prompt");
+        Check(!MapCues.Replaces(null) && !MapCues.Replaces(new(GuidancePromptKind.Boss, "", 0)), "Other cues keep the Ritual prompt");
+
         cues = new(); area = 7;
         var off = on with { MapDone = false };
         Tick([Altar(1, 300, false)], [], settings: off); Tick([Altar(1, 300, true)], [], settings: off);

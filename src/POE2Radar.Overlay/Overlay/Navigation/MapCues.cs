@@ -148,6 +148,9 @@ public sealed class MapCues
             _prompt = new GuidancePrompt(GuidancePromptKind.Loot, LootPrefix + found.Name, nowMs + DurationMs);
     }
 
+    /// <summary>The finished map already covers the altar that finished it, so its own prompt stays silent.</summary>
+    public static bool Replaces(GuidancePrompt? cue) => cue is { Kind: GuidancePromptKind.MapDone };
+
     /// <summary>What the voice says for a prompt. Short, so it works while looking at another screen.</summary>
     public static string Spoken(GuidancePrompt prompt) => prompt.Kind switch
     {

@@ -2090,10 +2090,9 @@ public sealed class RadarApp : IDisposable
         var guided = _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
             _navTargets, routeOrder, _selectedSnapshot);
         Speak(range, ref _spokenRange);
-        // The finished map already covers the altar or boss that finished it.
-        if (cue is { Kind: GuidancePromptKind.MapDone })
+        if (guided != null && MapCues.Replaces(cue))
         {
-            _spokenGuided = guided?.ExpiresAtMs ?? _spokenGuided;
+            _spokenGuided = guided.ExpiresAtMs;
             guided = null;
         }
         Speak(guided, ref _spokenGuided);
