@@ -723,11 +723,11 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
+                             SetAtlasHighlight, VersionJson, ExpeditionJson, HandleExpeditionAction,
                              () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
-        try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
+        try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"Settings window API on {_api.Address}"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
-        _gui = new Gui.DashboardWindow(_settings, $"http://localhost:{_settings.ApiPort}/",
+        _gui = new Gui.DashboardWindow(_settings, _api.Address,
             Path.Combine(ConfigDir, "webview"), () => _gameHwnd);
         _window.OnOpenSettings = _gui.Open;
         Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "

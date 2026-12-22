@@ -6843,10 +6843,10 @@ static int RunAtlasCorr(ProcessHandle process, MemoryReader reader, bool solve, 
     {
         var body = System.Text.Json.JsonSerializer.Serialize(new { atlasScale = sol[0], atlasShearX = sol[1], atlasOffX = sol[2], atlasShearY = sol[3], atlasScaleY = sol[4], atlasOffY = sol[5], atlasPersX = sol[6], atlasPersY = sol[7] });
         using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-        var resp = http.PostAsync("http://localhost:7777/api/settings", new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json")).Result;
+        var resp = http.PostAsync($"http://localhost:{Environment.GetEnvironmentVariable("POE2RADAR_API_PORT")}/api/settings", new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json")).Result;
         Console.WriteLine($"POST /api/settings -> {(int)resp.StatusCode}. Homography applied; verify in-game.");
     }
-    catch (Exception e) { Console.WriteLine($"(POST failed: {e.Message})"); }
+    catch (Exception e) { Console.WriteLine($"(POST failed: {e.Message}. Start the overlay and this probe with the same POE2RADAR_API_PORT.)"); }
     return 0;
 }
 

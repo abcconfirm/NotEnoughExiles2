@@ -12,7 +12,10 @@ namespace POE2Radar.Overlay.Web;
 /// Tiny read-only HTTP API for live troubleshooting (the PoE2 stand-in for POEMCP). Serves the
 /// latest <see cref="RadarState"/> published by <see cref="RadarApp"/> each world tick.
 ///
-/// Endpoints (localhost:7777, read-only — no CORS header, so only the same-origin dashboard can read them):
+/// It exists for the settings window and has no fixed address: every start picks a free port. Set the
+/// environment variable POE2RADAR_API_PORT to pin one while developing.
+///
+/// Endpoints (read-only — no CORS header, so only the same-origin dashboard can read them):
 ///   GET /                         — the web dashboard (see <see cref="DashboardHtml"/>)
 ///   GET /health                   — liveness probe
 ///   GET /state                    — player, area, map visibility, entity counts by category
@@ -41,7 +44,7 @@ namespace POE2Radar.Overlay.Web;
 /// </summary>
 public sealed class ApiServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private HttpListener _listener = new();
     private readonly Func<RadarState> _state;
     private readonly RadarSettings _settings;
     // Navigation selection controller, supplied by RadarApp. These only mutate the draw-only path
@@ -94,7 +97,6 @@ public sealed class ApiServer : IDisposable
         Action<IReadOnlyList<long>>? atlasSelect = null,
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
-        int port = 7777,
         Func<object>? expeditionProvider = null,
         Func<string, object>? expeditionAction = null,
         Func<object>? stashProvider = null,
@@ -123,15 +125,32 @@ public sealed class ApiServer : IDisposable
         _tiles = tilesProvider;
         _knownMods = knownModsProvider;
         _prices = pricesProvider;
-        _listener.Prefixes.Add($"http://localhost:{port}/");
     }
+
+    /// <summary>Where the settings window finds the dashboard. Set by <see cref="Start"/>.</summary>
+    public string Address { get; private set; } = "";
 
     public void Start()
     {
-        _listener.Start();
+        _ = int.TryParse(Environment.GetEnvironmentVariable("POE2RADAR_API_PORT"), out var pinned);
+        for (var attempt = 1; ; attempt++)
+        {
+            Address = $"http://localhost:{(pinned > 0 ? pinned : FreePort())}/";
+            _listener = new HttpListener();
+            _listener.Prefixes.Add(Address);
+            try { _listener.Start(); break; }
+            catch (HttpListenerException) when (pinned <= 0 && attempt < 5) { /* taken in the meantime */ }
+        }
         _running = true;
         var t = new Thread(Loop) { IsBackground = true, Name = $"{RuntimeIdentity.Name}.Api" };
         t.Start();
+    }
+
+    private static int FreePort()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
 
     private void Loop()
@@ -656,7 +675,6 @@ public sealed class ApiServer : IDisposable
         scaleMul = _settings.ScaleMul,
         offX = _settings.OffX,
         offY = _settings.OffY,
-        apiPort = _settings.ApiPort, // display only — changing it needs a restart
         styles = _settings.Styles,   // per-item icon shapes/colors/sizes + mechanic overrides
         hpBars = _settings.HpBars,   // monster HP-bar geometry (width/height/offset)
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
@@ -1275,7 +1293,7 @@ public sealed class ApiServer : IDisposable
 
     private static bool IsLoopbackHost(HttpListenerRequest req)
     {
-        var host = req.UserHostName; // includes port, e.g. "localhost:7777"
+        var host = req.UserHostName; // includes the port
         if (string.IsNullOrEmpty(host)) return false;
         var name = host.Split(':')[0];
         return name is "localhost" or "127.0.0.1" or "[::1]" or "::1";

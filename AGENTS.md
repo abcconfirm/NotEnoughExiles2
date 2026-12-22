@@ -72,7 +72,7 @@ Read-only inspection can happen in any checkout.
 - Track the PID and executable path of each process you start. Before rebuilding,
   stop only your own instances after checking both. Never kill by image name or
   delete another agent's outputs to clear a lock.
-- Worktrees still share the desktop and ports 7777 and 7778. Coordinate live overlay
+- Worktrees still share the desktop and port 7778. Coordinate live overlay
   and DevTree runs. If busy, continue offline checks and report any untested behavior.
   Never assume a response from an existing server verifies your build.
 
@@ -183,8 +183,9 @@ the verified task branch push and hand their commit to the parent.
   dashboard (`Web/DashboardHtml.cs`) through WebView2; closing hides it, a missing runtime falls back to
   the browser. Placement and navigation rules live in `Gui/WindowRules.cs`. In the dashboard's `pages`
   list the fourth entry is the master switch shown next to a feature.
-- `Web/ApiServer.cs` — read-only HTTP API on `localhost:7777` (`/state`, `/entities`, `/landmarks`,
-  `/api/icons` — the icon library for the dashboard's SVG-preview shape pickers).
+- `Web/ApiServer.cs` — read-only local HTTP API behind the settings window (`/state`, `/entities`,
+  `/landmarks`, `/api/icons`). There is no web UI for users: every start picks a free port. Set the
+  environment variable `POE2RADAR_API_PORT` to pin it while developing.
 
 **Research** (`src/POE2Radar.Research/Program.cs`) — **post-patch recovery starts here**:
 `--recover [--deep]` (relaxed AOB + structural GameState validation, then brute-forces

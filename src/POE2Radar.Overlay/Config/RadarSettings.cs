@@ -219,9 +219,6 @@ public sealed class RadarSettings
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
 
-    // ── HTTP API. ──
-    public int ApiPort { get; set; } = 7777;
-
     // ── Per-item icon styling (shape / color / opacity / size) + metadata-matched "mechanic"
     //    overrides. Defaults reproduce the original hardcoded look exactly. ──
     public RadarStyles Styles { get; set; } = new();

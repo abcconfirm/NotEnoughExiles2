@@ -29,7 +29,7 @@ Several helpers are experimental and off by default. Turn them on in the setting
    hide it, or use the tray icon. With one monitor it opens only when you ask for it.
 
 Closing the settings window only hides it. It needs the Microsoft Edge WebView2 Runtime, which Windows 11
-includes. Without it, F12 opens the same page at `http://localhost:7777` in your browser.
+includes. Without it, F12 opens the same page in your browser.
 
 Windows SmartScreen or antivirus software may warn because the executable has no Windows code-signing
 certificate and reads game memory.
