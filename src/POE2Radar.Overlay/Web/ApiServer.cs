@@ -1048,9 +1048,7 @@ public sealed class ApiServer : IDisposable
         {
             var parsed = JsonSerializer.Deserialize<RitualAdvisorSettings>(el.GetRawText(), Json);
             if (parsed == null) return false;
-            parsed.ReserveTribute = double.IsFinite(parsed.ReserveTribute) ? Math.Clamp(parsed.ReserveTribute, 0, 1_000_000) : 0;
-            parsed.MinValuePerTributeEx = double.IsFinite(parsed.MinValuePerTributeEx) ? Math.Clamp(parsed.MinValuePerTributeEx, 0, 1000) : 0.005;
-            parsed.ValuableMinEx = double.IsFinite(parsed.ValuableMinEx) ? Math.Clamp(parsed.ValuableMinEx, 0, 1_000_000) : 5;
+            parsed.Sanitize();
             r = parsed;
             return true;
         }

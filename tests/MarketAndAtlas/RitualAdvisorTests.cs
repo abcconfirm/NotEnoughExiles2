@@ -19,30 +19,41 @@ internal static class RitualAdvisorTests
         int? defer = 10, float x = 0, float y = 0) =>
         new(Poe2Live.Rarity.Normal, art, name, true, x, y, 50, 50, stack, cost, defer);
 
+    // Most fixtures test one rule at a time, so they start without a reserve.
+    private static RitualPagePlan Plan(IReadOnlyList<RitualRewardOffer> offers, double? tribute, double? reroll,
+        int? rerolls, RitualAdvisorConfig config = null) =>
+        RitualAdvisor.Plan(offers, tribute, reroll, rerolls, config ?? new(ReserveTribute: 0));
+
+    private static RitualPagePlan PlanShop(IReadOnlyList<RitualShopReward> rewards, int? balance, int? reroll,
+        int? rerolls, bool staleQuotes) =>
+        RitualAdvisor.PlanShop(rewards, balance, reroll, rerolls, staleQuotes, new(ReserveTribute: 0));
+
     public static void Run()
     {
         var cfg = new RitualAdvisorConfig();
-        Check(cfg.ReserveTribute == 0 && Near(cfg.MinValuePerTributeEx, 0.005) && Near(cfg.ValuableMinEx, 5),
-            "Ritual advisor defaults use no mandatory reserve and document thresholds");
+        Check(cfg.ReserveTribute == 1000 && Near(cfg.MinValuePerTributeEx, 0.005) && Near(cfg.ValuableMinEx, 5) &&
+              cfg.MinimumFor(unique: true) == 100 && cfg.MinimumFor(unique: false) == 30,
+            "Ritual advisor defaults");
         var settings = new RitualAdvisorSettings();
-        Check(!settings.Enabled && settings.ReserveTribute == 0 && Near(settings.MinValuePerTributeEx, 0.005) &&
-              Near(settings.ValuableMinEx, 5),
-            "Ritual advisor is experimental, disabled by default, with an optional zero reserve preference");
+        Check(!settings.Enabled && settings.ReserveTribute == cfg.ReserveTribute &&
+              settings.MinValuePerTributeEx == cfg.MinValuePerTributeEx && settings.ValuableMinEx == cfg.ValuableMinEx &&
+              settings.MinValueEx == cfg.MinValueEx && settings.MinUniqueEx == cfg.MinUniqueEx,
+            "Ritual advisor is disabled by default and settings match the planner defaults");
 
         // Stack-aware pricing: unit price × stack count, matching the overlay's stack-total labels.
         Check(Near(RitualAdvisor.StackTotal(2.5, 3), 7.5) && Near(RitualAdvisor.StackTotal(2.5, 0), 2.5),
             "Ritual stack pricing uses unit price times stack count");
-        var stack = RitualAdvisor.Plan(
+        var stack = Plan(
             [new RitualRewardOffer(0, "Stacked Unique", RitualAdvisor.StackTotal(2.0, 4), 800, Stack: 4)],
             3000, 500, 2);
         var stackDecision = Decision(stack, 0);
         Check(stackDecision.Action == RitualRewardAction.Take && Near(stackDecision.ValueEx, 8) &&
               Near(stackDecision.ValuePerTribute, 0.01) && Near(stack.TributeAfterActions, 2200) &&
-              stackDecision.Stack == 4 && stack.Banner == "Keep",
+              stackDecision.Stack == 4 && stack.Banner == "Reroll",
             "Stack-aware value is planned as a good affordable Take");
 
         // Affordable take keeps the optional reserve; free reward is also a Take.
-        var take = RitualAdvisor.Plan(
+        var take = Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 1000)],
             3000, 500, 2);
         var takeDecision = Decision(take, 0);
@@ -51,13 +62,13 @@ internal static class RitualAdvisorTests
               Near(take.TotalTakenValueEx, 10) && string.IsNullOrEmpty(take.Warning) &&
               !take.Reason.Contains("King", StringComparison.OrdinalIgnoreCase),
             "Affordable good-ratio reward is taken without an invented reserve or King recommendation");
-        var free = RitualAdvisor.Plan([new RitualRewardOffer(0, "Free", 2, 0)], 0, 500, 1);
+        var free = Plan([new RitualRewardOffer(0, "Free", 2, 0)], 0, 500, 1);
         Check(Decision(free, 0).Action == RitualRewardAction.Take && Near(free.TributeAfterActions, 0) &&
               Decision(free, 0).ValuePerTribute is null,
             "Zero-cost reward is a free Take and emits no infinite ratio");
 
         // Valuable expensive item that is unaffordable now defers when the defer cost fits.
-        var unaffordable = RitualAdvisor.Plan(
+        var unaffordable = Plan(
             [new RitualRewardOffer(0, "Expensive", 20, 3000, 200)],
             2000, 5000, 2);
         var unaffordableDecision = Decision(unaffordable, 0);
@@ -68,7 +79,7 @@ internal static class RitualAdvisorTests
 
         // Configured reserve is a preference: a reserve-breaking valuable reward defers and the plan
         // warns when planned remaining falls below the preference.
-        var reserveBreak = RitualAdvisor.Plan(
+        var reserveBreak = Plan(
             [new RitualRewardOffer(0, "Reserve Breaker", 20, 1500, 900)],
             2000, 5000, 2, new RitualAdvisorConfig(ReserveTribute: 1200));
         var reserveDecision = Decision(reserveBreak, 0);
@@ -77,7 +88,7 @@ internal static class RitualAdvisorTests
               Near(reserveBreak.TributeAfterActions, 1100) && Near(reserveBreak.ReserveTribute, 1200) &&
               reserveBreak.Warning is { } warning && warning.Contains("preferred reserve", StringComparison.OrdinalIgnoreCase),
             "Configured reserve preference defers a reserve-breaking valuable reward and warns below it");
-        var reservePreferenceNotMandatory = RitualAdvisor.Plan(
+        var reservePreferenceNotMandatory = Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 1500)],
             2000, 500, 1);
         Check(Decision(reservePreferenceNotMandatory, 0).Action == RitualRewardAction.Take &&
@@ -86,7 +97,7 @@ internal static class RitualAdvisorTests
             "Default zero reserve preference allows spending the full balance without an invented mandatory reserve");
 
         // Single budget: best ratio taken, next good reward blocked by budget defers from the same balance.
-        var single = RitualAdvisor.Plan(
+        var single = Plan(
             [
                 new RitualRewardOffer(0, "First", 10, 700, 100),
                 new RitualRewardOffer(1, "Second", 10, 700, 100),
@@ -98,24 +109,24 @@ internal static class RitualAdvisorTests
             "Single budget takes the best ratio first and defers a valuable blocked reward");
 
         // Low page value relative to reroll, affordable after actions, shows post-reroll tribute.
-        var reroll = RitualAdvisor.Plan(
+        var reroll = Plan(
             [new RitualRewardOffer(0, "Low Ratio", 1, 1000)],
             5000, 500, 2);
         Check(Decision(reroll, 0).Action == RitualRewardAction.Pass &&
-              reroll.LowValueForReroll && reroll.RerollAffordable && reroll.RecommendReroll &&
+              reroll.RerollAffordable && reroll.RecommendReroll &&
               reroll.Banner == "Reroll" && Near(reroll.TributeAfterReroll, 4500) &&
               !reroll.Reason.Contains("King", StringComparison.OrdinalIgnoreCase),
             "Low-value page recommends reroll with confirmed rerolls and shows tribute after reroll");
-        var blockedReroll = RitualAdvisor.Plan(
+        var blockedReroll = Plan(
             [new RitualRewardOffer(0, "Low Ratio", 1, 1000)],
             1500, 500, 1, new RitualAdvisorConfig(ReserveTribute: 1200));
         Check(!blockedReroll.RecommendReroll && blockedReroll.Banner == "Keep" &&
-              blockedReroll.LowValueForReroll && !blockedReroll.RerollAffordable &&
+              !blockedReroll.RerollAffordable &&
               Near(blockedReroll.TributeAfterActions, 1500),
             "Reroll that would exceed the preferred reserve is declined without inventing leftover rewards");
 
         // Zero / low tribute: unaffordable and defer cannot assume missing money.
-        var zero = RitualAdvisor.Plan(
+        var zero = Plan(
             [new RitualRewardOffer(0, "Costly", 10, 500, 50)],
             0, 500, 0);
         Check(Decision(zero, 0).Action == RitualRewardAction.Pass &&
@@ -123,13 +134,13 @@ internal static class RitualAdvisorTests
               Near(zero.TributeAfterActions, 0) && !zero.RecommendReroll &&
               zero.Banner == "Keep" && zero.Reason.Contains("no rerolls remaining", StringComparison.OrdinalIgnoreCase),
             "Zero tribute passes unaffordable rewards with insufficient funds and no reroll");
-        var zeroWithReserve = RitualAdvisor.Plan(
+        var zeroWithReserve = Plan(
             [new RitualRewardOffer(0, "Costly", 10, 500, 50)],
             0, 500, 1, new RitualAdvisorConfig(ReserveTribute: 1200));
         Check(zeroWithReserve.Warning is { } zeroWarn &&
               zeroWarn.Contains("preferred reserve", StringComparison.OrdinalIgnoreCase),
             "Configured reserve preference reports when planned remaining is below it");
-        var low = RitualAdvisor.Plan(
+        var low = Plan(
             [new RitualRewardOffer(0, "Costly", 10, 500, 50)],
             100, 500, 1, new RitualAdvisorConfig(ReserveTribute: 1200));
         Check(Decision(low, 0).Action == RitualRewardAction.Defer && Near(low.TributeAfterActions, 50) &&
@@ -137,39 +148,39 @@ internal static class RitualAdvisorTests
             "Low tribute can still defer when the defer cost fits, with a below-preference warning");
 
         // Unknown price/cost, low-confidence and stale quotes are CHECK: never Pass or a confident spend.
-        var unknownCost = RitualAdvisor.Plan(
+        var unknownCost = Plan(
             [new RitualRewardOffer(0, "Mystery", 10, null, 50)], 2000, 500, 2);
         Check(Decision(unknownCost, 0).Action == RitualRewardAction.Check &&
               Decision(unknownCost, 0).Reason.Contains("Tribute cost", StringComparison.OrdinalIgnoreCase) &&
               Near(unknownCost.TributeAfterActions, 2000) && unknownCost.Banner == "Check" &&
               !unknownCost.RecommendReroll,
             "Missing tribute cost is CHECK without assuming a cost or spending");
-        var unknownValue = RitualAdvisor.Plan(
+        var unknownValue = Plan(
             [new RitualRewardOffer(0, "Mystery", null, 500, 50)], 2000, 500, 2);
         Check(Decision(unknownValue, 0).Action == RitualRewardAction.Check &&
               Decision(unknownValue, 0).Reason.Contains("Market value", StringComparison.OrdinalIgnoreCase) &&
               unknownValue.Banner == "Check" && !unknownValue.RecommendReroll,
             "Unknown market value is CHECK without assuming a price");
-        var bothUnknown = RitualAdvisor.Plan(
+        var bothUnknown = Plan(
             [new RitualRewardOffer(0, "Mystery", null, null, null)], 2000, 500, 2);
         Check(Decision(bothUnknown, 0).Action == RitualRewardAction.Check &&
               Decision(bothUnknown, 0).Reason.Contains("unknown", StringComparison.OrdinalIgnoreCase),
             "Missing cost and value together are CHECK");
-        var lowConfidence = RitualAdvisor.Plan(
+        var lowConfidence = Plan(
             [new RitualRewardOffer(0, "Thin Quote", 10, 500, LowConfidence: true)], 2000, 500, 2);
         Check(Decision(lowConfidence, 0).Action == RitualRewardAction.Check &&
               Decision(lowConfidence, 0).Reason.Contains("Low-confidence", StringComparison.OrdinalIgnoreCase) &&
               lowConfidence.Banner == "Check" && lowConfidence.Reason.Contains("Low-confidence", StringComparison.OrdinalIgnoreCase) &&
               Near(lowConfidence.TributeAfterActions, 2000) && !lowConfidence.RecommendReroll,
             "Low-confidence quote is CHECK and holds reroll advice");
-        var staleQuote = RitualAdvisor.Plan(
+        var staleQuote = Plan(
             [new RitualRewardOffer(0, "Old Quote", 10, 500, StaleQuote: true)], 2000, 500, 2);
         Check(Decision(staleQuote, 0).Action == RitualRewardAction.Check &&
               Decision(staleQuote, 0).Reason.Contains("Stale", StringComparison.OrdinalIgnoreCase) &&
               staleQuote.Banner == "Check" && staleQuote.Reason.Contains("Stale", StringComparison.OrdinalIgnoreCase) &&
               Near(staleQuote.TributeAfterActions, 2000) && !staleQuote.RecommendReroll,
             "Stale market quote is CHECK and holds reroll advice");
-        var unknownBalance = RitualAdvisor.Plan(
+        var unknownBalance = Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 500)], null, 500, 2);
         Check(unknownBalance.TributeBefore is null && unknownBalance.TributeAfterActions is null &&
               unknownBalance.TributeAfterReroll is null && unknownBalance.Banner == "Check" &&
@@ -179,7 +190,7 @@ internal static class RitualAdvisorTests
             "Unknown tribute balance holds every reward at CHECK with no spend or reroll");
 
         // Missing defer fee on a valuable blocked reward is CHECK with the exact hint, never a guessed fee.
-        var pendingFee = RitualAdvisor.Plan(
+        var pendingFee = Plan(
             [
                 new RitualRewardOffer(0, "Valuable Blocked", 20, 4000, null),
                 new RitualRewardOffer(1, "Low", 0.1, 100),
@@ -192,7 +203,7 @@ internal static class RitualAdvisorTests
               Decision(pendingFee, 1).Action == RitualRewardAction.Pass &&
               Near(pendingFee.TributeAfterActions, 1500),
             "Unknown defer fee on a valuable blocked reward is CHECK with the Open Defer hint");
-        var knownFee = RitualAdvisor.Plan(
+        var knownFee = Plan(
             [
                 new RitualRewardOffer(0, "Valuable Blocked", 20, 4000, 100),
                 new RitualRewardOffer(1, "Low", 0.1, 100),
@@ -202,42 +213,42 @@ internal static class RitualAdvisorTests
               Near(knownFee.TributeAfterActions, 1400) && knownFee.Banner == "Reroll" &&
               !knownFee.Reason.Contains("Open Defer", StringComparison.OrdinalIgnoreCase),
             "Known defer fee defers the valuable reward and releases page advice");
-        var notValuableMissingFee = RitualAdvisor.Plan(
+        var notValuableMissingFee = Plan(
             [new RitualRewardOffer(0, "Cheap Blocked", 1, 4000, null)], 1500, 500, 1);
         Check(Decision(notValuableMissingFee, 0).Action == RitualRewardAction.Pass &&
               !Decision(notValuableMissingFee, 0).Reason.Contains("Open Defer", StringComparison.OrdinalIgnoreCase),
             "Non-valuable blocked reward does not ask for a defer fee");
 
         // Unknown rerolls never enable reroll; zero rerolls does not prove deferral impossible.
-        var unknownRerolls = RitualAdvisor.Plan(
+        var unknownRerolls = Plan(
             [new RitualRewardOffer(0, "Low Ratio", 1, 1000)], 5000, 500, null);
         Check(!unknownRerolls.RecommendReroll && unknownRerolls.Banner == "Check" &&
               unknownRerolls.Reason.Contains("Rerolls remaining unknown", StringComparison.OrdinalIgnoreCase) &&
               unknownRerolls.TributeAfterReroll is null,
             "Unknown rerolls remaining never enables a reroll recommendation");
-        var zeroRerollsLowPage = RitualAdvisor.Plan(
+        var zeroRerollsLowPage = Plan(
             [new RitualRewardOffer(0, "Low Ratio", 1, 1000)], 5000, 500, 0);
         Check(!zeroRerollsLowPage.RecommendReroll && zeroRerollsLowPage.Banner == "Keep" &&
               zeroRerollsLowPage.Reason.Contains("no rerolls remaining", StringComparison.OrdinalIgnoreCase) &&
               zeroRerollsLowPage.TributeAfterReroll is null,
             "Zero rerolls declines reroll with a Keep recommendation");
-        var zeroRerollsDefer = RitualAdvisor.Plan(
+        var zeroRerollsDefer = Plan(
             [new RitualRewardOffer(0, "Valuable", 20, 3000, 900)],
             2000, 500, 0, new RitualAdvisorConfig(ReserveTribute: 1200));
         Check(Decision(zeroRerollsDefer, 0).Action == RitualRewardAction.Defer &&
-              Near(zeroRerollsDefer.ReserveTribute, 1200) && Near(zeroRerollsDefer.TributeAfterActions, 1100) &&
-              zeroRerollsDefer.Warning != null && !zeroRerollsDefer.RecommendReroll,
-            "Zero rerolls still permits deferral and keeps the configured reserve preference");
+              zeroRerollsDefer.ReserveTribute == 0 && Near(zeroRerollsDefer.TributeAfterActions, 1100) &&
+              zeroRerollsDefer.Warning == null && !zeroRerollsDefer.RecommendReroll,
+            "Zero rerolls still permits deferral and releases the reserve");
 
         // Configurable thresholds.
-        var custom = RitualAdvisor.Plan(
+        var custom = Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 1500)],
             2000, 500, 1,
             new RitualAdvisorConfig(ReserveTribute: 0, MinValuePerTributeEx: 0.02, ValuableMinEx: 5));
         Check(Decision(custom, 0).Action == RitualRewardAction.Pass &&
               Decision(custom, 0).Reason.Contains("Below minimum", StringComparison.OrdinalIgnoreCase),
             "Configured value-per-tribute threshold rejects lower-ratio rewards");
-        var highValuable = RitualAdvisor.Plan(
+        var highValuable = Plan(
             [new RitualRewardOffer(0, "Cheap Blocked", 20, 4000, null)],
             2000, 500, 1,
             new RitualAdvisorConfig(ReserveTribute: 0, ValuableMinEx: 100));
@@ -252,29 +263,29 @@ internal static class RitualAdvisorTests
             Reward("Low Confidence", "art2", cost: 500, defer: 50, x: 100, y: 200),
             Reward("Valuable Defer", "art3", cost: 3000, defer: 100, x: 200, y: 200),
         };
-        var skipped = RitualAdvisor.PlanShop([
-            new(0, "Cheap unique", "Unique", false, 1, 149.99, 149.99, false, 1, 1),
-            new(1, "Cheap rare", "Rare", true, 1, 19.99, 19.99, false, 5000, null),
+        var skipped = PlanShop([
+            new(0, "Cheap unique", "Unique", false, 1, 99.99, 99.99, false, 1, 1),
+            new(1, "Cheap rare", "Rare", true, 1, 29.99, 29.99, false, 5000, null),
             new(2, "Missing cost", "Normal", true, 1, 10, 10, false, null, null)
         ], 1017, 1000, 1, staleQuotes: false);
         Check(skipped.Rewards.All(r => r.Action == RitualRewardAction.Pass) &&
               skipped.TotalTakenValueEx == 0 && skipped.TributeAfterActions == 1017 &&
               skipped.RecommendReroll && skipped.TributeAfterReroll == 17,
             "Below-floor rewards spend nothing and cannot block rerolls");
-        var threshold = RitualAdvisor.PlanShop([
-            new(0, "Unique", "Unique", true, 1, 150, 150, false, 100, null),
-            new(1, "Stack", "Normal", true, 2, 10, 20, false, 100, null)
+        var threshold = PlanShop([
+            new(0, "Unique", "Unique", true, 1, 100, 100, false, 100, null),
+            new(1, "Stack", "Normal", true, 2, 15, 30, false, 100, null)
         ], 200, 1000, 1, staleQuotes: false);
         Check(threshold.Rewards.All(r => r.Action == RitualRewardAction.Take) &&
-              threshold.TotalTakenValueEx == 170, "Both inclusive thresholds use stack totals");
+              threshold.TotalTakenValueEx == 130, "Both inclusive thresholds use stack totals");
         var mixedShop = new List<RitualShopReward>
         {
             new(0, "Unknown Price", "Normal", true, 1, null, null, false, 500, 50),
-            new(1, "Good Take", "Normal", true, 2, 10, 20, false, 500, 50),
-            new(2, "Low Confidence", "Normal", true, 1, 10, 10, true, 500, 50),
-            new(3, "Valuable Defer", "Normal", true, 1, 20, 20, false, 3000, 100),
+            new(1, "Good Take", "Normal", true, 2, 20, 40, false, 500, 50),
+            new(2, "Low Confidence", "Normal", true, 1, 40, 40, true, 500, 50),
+            new(3, "Valuable Defer", "Normal", true, 1, 40, 40, false, 3000, 100),
         };
-        var mixedPlan = RitualAdvisor.PlanShop(mixedShop, 2000, 500, 2, staleQuotes: false);
+        var mixedPlan = PlanShop(mixedShop, 2000, 500, 2, staleQuotes: false);
         Check(mixedPlan.Rewards.Count == 4 &&
               Decision(mixedPlan, 0).Action == RitualRewardAction.Check &&
               Decision(mixedPlan, 1).Action == RitualRewardAction.Take &&
@@ -299,7 +310,7 @@ internal static class RitualAdvisorTests
             new RitualRewardOffer(1, "Good Take", 10, 500, 50),
             new RitualRewardOffer(0, "Unknown Price", null, 500, 50),
         };
-        var shuffledPlan = RitualAdvisor.Plan(shuffledOffers, 2000, 500, 2);
+        var shuffledPlan = Plan(shuffledOffers, 2000, 500, 2);
         var shuffledLabels = RitualOverlayLayout.BuildDecisionLabels(shuffledPlan, mixedRewards);
         Check(shuffledLabels.Count == 3 &&
               shuffledLabels.Single(l => l.Slot == 0).X == mixedRewards[0].X &&
@@ -311,29 +322,29 @@ internal static class RitualAdvisorTests
             "Out-of-order offers map verdicts by slot, not list position");
 
         // Summary formatting, layout and screen fit (no overlap with reward tiles).
-        var summaryPlan = RitualAdvisor.Plan(
+        var summaryPlan = Plan(
             [new RitualRewardOffer(0, "Good Reward", 10, 1000)], 3501, 1000, 2);
-        var roll = RitualAdvisor.Plan([new RitualRewardOffer(0, "Low Ratio", 1, 1000)], 1017, 1000, 1);
+        var roll = Plan([new RitualRewardOffer(0, "Low Ratio", 1, 1000)], 1017, 1000, 1);
         var rollLabel = RitualOverlayLayout.BuildSummary(roll, [], 1920, 1080);
         Check(roll.RecommendReroll && rollLabel.Line1.Contains("Tribute 1017 -> 17 ") &&
               rollLabel.Line1.Contains("cost 1000"), "Summary deducts the live reroll fee once");
         Check(RitualOverlayLayout.BuildSummary(knownFee, [], 1920, 1080).Line1.Contains("1500 -> 900 "),
             "Summary deducts both defer and reroll fees");
-        var review = RitualAdvisor.Plan([new RitualRewardOffer(0, "Unknown", null, 1000)], 1017, 1000, 1);
+        var review = Plan([new RitualRewardOffer(0, "Unknown", null, 1000)], 1017, 1000, 1);
         var reviewLabel = RitualOverlayLayout.BuildSummary(review, [], 1920, 1080);
         Check(reviewLabel.Line1.Contains("If rerolled: 17") && reviewLabel.Line2.Contains("CHECK"),
             "Conditional preview does not recommend rerolling unknown offers");
         Check(!RitualOverlayLayout.BuildSummary(zeroRerollsLowPage, [], 1920, 1080).Line1.Contains("If rerolled"),
             "No preview for exhausted rerolls");
         var summary = RitualOverlayLayout.BuildSummary(summaryPlan, mixedRewards, 1920, 1080);
-        Check(summary.Line1.Contains("Tribute 3501 -> 2501", StringComparison.Ordinal) &&
+        Check(summary.Line1.Contains("Tribute 3501 -> 1501", StringComparison.Ordinal) &&
               summary.Line1.Contains("Rerolls 2", StringComparison.Ordinal) &&
-              summary.Line2.Contains("KEEP", StringComparison.Ordinal),
+              summary.Line2.Contains("MARKED ITEMS, THEN REROLL", StringComparison.Ordinal),
             "Summary shows known tribute, planned remaining, rerolls and recommendation");
         Check(RitualOverlayLayout.FitsScreen(summary.X, summary.Y, summary.W, summary.H, 1920, 1080) &&
               mixedRewards.All(r => !RitualOverlayLayout.Intersects(summary.X, summary.Y, summary.W, summary.H, r.X, r.Y, r.W, r.H)),
             "Summary panel fits the screen and avoids covering reward tiles");
-        var unknownPlan = RitualAdvisor.PlanShop(mixedShop, null, 500, 2, staleQuotes: false);
+        var unknownPlan = PlanShop(mixedShop, null, 500, 2, staleQuotes: false);
         var unknownSummary = RitualOverlayLayout.BuildSummary(unknownPlan, mixedRewards, 1920, 1080);
         Check(unknownSummary.Line1.Contains("Tribute ? -> ?", StringComparison.Ordinal) &&
               unknownSummary.Line2.Contains("CHECK", StringComparison.Ordinal) &&
@@ -358,6 +369,40 @@ internal static class RitualAdvisorTests
         var pendingSummary = RitualOverlayLayout.BuildSummary(pendingFee, mixedRewards, 1920, 1080);
         Check(pendingSummary.Line2.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal),
             "Summary explains how to reveal missing defer fees");
+
+        // Headhunter and Mageblood get the budget before better ratios, floors, quote quality and the reserve.
+        RitualShopReward other = new(1, "Good Take", "Normal", true, 1, 500, 500, false, 1000, 50);
+        RitualPagePlan Chase(string name, double? value, int? cost, int? fee, int balance) => RitualAdvisor.PlanShop(
+            [new(0, name, "Unique", false, 1, value, value, true, cost, fee), other], balance, 500, 2, staleQuotes: true,
+            new RitualAdvisorConfig(ReserveTribute: 2000));
+        foreach (var name in new[] { "Headhunter", "Mageblood" })
+        {
+            var buyBelt = Chase(name, null, 1900, null, 2000);
+            Check(Decision(buyBelt, 0).Action == RitualRewardAction.Take && Near(buyBelt.TributeAfterActions, 100),
+                "Affordable chase belt is taken without a price and despite the reserve");
+        }
+        var deferBelt = Chase("Headhunter", 100000, 9000, 950, 1000);
+        Check(Decision(deferBelt, 0).Action == RitualRewardAction.Defer && Near(deferBelt.TributeAfterActions, 50) &&
+              Decision(deferBelt, 1).Action != RitualRewardAction.Take,
+            "Chase belt defer fee is paid before other rewards");
+        foreach (var openBelt in new[] { Chase("Mageblood", 100000, 9000, null, 5000), Chase("Mageblood", 100000, 9000, 5001, 5000) })
+        {
+            var label = RitualOverlayLayout.BuildSummary(openBelt, mixedRewards, 1920, 1080);
+            Check(Decision(openBelt, 0).Action == RitualRewardAction.Check && !openBelt.RecommendReroll &&
+                  Decision(openBelt, 1).Action == RitualRewardAction.Pass && Near(openBelt.TributeAfterActions, 5000) &&
+                  label.Line2.StartsWith("MAGEBLOOD: CHECK", StringComparison.Ordinal),
+                "Unresolved chase belt holds all tribute and blocks rerolls");
+        }
+        Check(!RitualAdvisor.PlanShop([new(0, "Headhunter", "Normal", true, 1, 1, 1, false, 10, 1)], 100, 500, 0, false)
+                .Rewards[0].Chase, "Only uniques count as chase belts");
+        Check(RitualOverlayLayout.BuildDecisionLabels(skipped, mixedRewards).Count == 0, "Ignored rewards are not marked");
+
+        // The reroll button sits above the grid and must stay visible.
+        (float X, float Y, float W, float H)[] rerollButton = [(120f, 50f, 120f, 44f)];
+        var raised = RitualOverlayLayout.BuildSummary(summaryPlan, mixedRewards, 1920, 1080, rerollButton);
+        Check(raised.H > 0 && !RitualOverlayLayout.Intersects(raised.X, raised.Y, raised.W, raised.H, 120, 50, 120, 44) &&
+              RitualOverlayLayout.Intersects(summary.X, summary.Y, summary.W, summary.H, 120, 50, 120, 44),
+            "Summary moves off the reroll button");
 
         // Page invalidation fingerprint (area + ordered grid + balance/reroll state).
         var tribute = new RitualTribute(3501, 1000, 2);

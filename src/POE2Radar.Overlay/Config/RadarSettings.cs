@@ -294,9 +294,7 @@ public sealed class RadarSettings
             loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
             loaded.RitualAdvisor ??= new RitualAdvisorSettings();
-            loaded.RitualAdvisor.ReserveTribute = double.IsFinite(loaded.RitualAdvisor.ReserveTribute) ? Math.Clamp(loaded.RitualAdvisor.ReserveTribute, 0, 1_000_000) : 0;
-            loaded.RitualAdvisor.MinValuePerTributeEx = double.IsFinite(loaded.RitualAdvisor.MinValuePerTributeEx) ? Math.Clamp(loaded.RitualAdvisor.MinValuePerTributeEx, 0, 1000) : 0.005;
-            loaded.RitualAdvisor.ValuableMinEx = double.IsFinite(loaded.RitualAdvisor.ValuableMinEx) ? Math.Clamp(loaded.RitualAdvisor.ValuableMinEx, 0, 1_000_000) : 5;
+            loaded.RitualAdvisor.Sanitize();
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())
@@ -532,15 +530,26 @@ public sealed class CurrencyExchangeSettings
 /// <summary>
 /// Ritual Reward Advisor (experimental, off by default). The pure <see cref="Core.Game.RitualAdvisor"/>
 /// uses these thresholds; the dashboard card edits preferences only and the overlay computes/shows advice
-/// from the open Favours page on the world thread. ReserveTribute is an optional preference (default 0),
-/// not a mandatory or invented reserve.
+/// from the open Favours page on the world thread.
 /// </summary>
 public sealed class RitualAdvisorSettings
 {
     public bool Enabled { get; set; }
-    public double ReserveTribute { get; set; } = 0;
+    public double ReserveTribute { get; set; } = 1000;
     public double MinValuePerTributeEx { get; set; } = 0.005;
     public double ValuableMinEx { get; set; } = 5;
+    public double MinValueEx { get; set; } = 30;
+    public double MinUniqueEx { get; set; } = 100;
+
+    public void Sanitize()
+    {
+        static double Clean(double v, double max, double fallback) => double.IsFinite(v) ? Math.Clamp(v, 0, max) : fallback;
+        ReserveTribute = Clean(ReserveTribute, 1_000_000, 1000);
+        MinValuePerTributeEx = Clean(MinValuePerTributeEx, 1000, 0.005);
+        ValuableMinEx = Clean(ValuableMinEx, 1_000_000, 5);
+        MinValueEx = Clean(MinValueEx, 1_000_000, 30);
+        MinUniqueEx = Clean(MinUniqueEx, 1_000_000, 100);
+    }
 }
 
 /// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>
@@ -550,7 +559,7 @@ public sealed record StashValueSettings
     public bool ShowSlotLabels { get; init; } = true;
     public bool ShowPanel { get; init; } = true;
     public bool IncludeInventory { get; init; } = true;
-    public double MinLabelEx { get; init; } = 0.2;
+    public double MinLabelEx { get; init; } = 30;
     public double HighlightMinEx { get; init; } = 10;
     public int TopCount { get; init; } = 6;
     public bool PanelCollapsed { get; init; }
@@ -558,7 +567,7 @@ public sealed record StashValueSettings
 
     public StashValueSettings Sanitized() => this with
     {
-        MinLabelEx = double.IsFinite(MinLabelEx) ? Math.Max(0, MinLabelEx) : 0.2,
+        MinLabelEx = double.IsFinite(MinLabelEx) ? Math.Max(0, MinLabelEx) : 30,
         HighlightMinEx = double.IsFinite(HighlightMinEx) ? Math.Max(0, HighlightMinEx) : 10,
         TopCount = Math.Clamp(TopCount, 1, 15),
     };

@@ -641,15 +641,19 @@ internal static class DashboardHtml
           </div>
           <div class="card" data-page="ritual" hidden>
             <h3>Ritual Reward Advisor <span class="tag">&middot; experimental &middot; read-only</span></h3>
-            <div class="row"><div class="rl">Enabled<small>draw Take / Defer / Pass / Check labels on reward tiles plus a compact tribute, planned remaining, rerolls and recommendation summary on the open Favours page; off by default until live-validated</small></div>
+            <div class="row"><div class="rl">Enabled<small>mark rewards to Take, Defer or Check on the open Favours page and show a tribute and reroll summary; cheap rewards stay unmarked</small></div>
               <label class="sw"><input type="checkbox" data-ra="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Preferred reserve (tribute, optional)<small>soft preference to keep tribute available for deferrals; default 0 (no required reserve)</small></div>
+            <div class="row"><div class="rl">Tribute reserve<small>kept after buying and rerolling so a late Headhunter or Mageblood can still be deferred; ignored when no rerolls remain</small></div>
               <input class="numin" type="number" step="50" min="0" data-ra="reserveTribute"></div>
-            <div class="row"><div class="rl">Good value per tribute (Ex)<small>minimum Exalted per tribute to Take; also the reroll benchmark</small></div>
+            <div class="row"><div class="rl">Good value per tribute (Ex)<small>minimum Exalted per tribute to Take</small></div>
               <input class="numin" type="number" step="0.001" min="0" data-ra="minValuePerTributeEx"></div>
+            <div class="row"><div class="rl">Minimum unique value (Ex)<small>cheaper uniques get no price or label; Headhunter and Mageblood always show</small></div>
+              <input class="numin" type="number" step="10" min="0" data-ra="minUniqueEx"></div>
+            <div class="row"><div class="rl">Minimum value for other rewards (Ex)<small>per stack; cheaper rewards get no price or label</small></div>
+              <input class="numin" type="number" step="5" min="0" data-ra="minValueEx"></div>
             <div class="row"><div class="rl">Valuable defer minimum (Ex)<small>defer unaffordable or preferred-reserve-blocked rewards at or above this value</small></div>
               <input class="numin" type="number" step="1" min="0" data-ra="valuableMinEx"></div>
-            <div class="row"><div class="rl hint-row">The advisor skips uniques below 150 Ex and other rewards below 20 Ex per stack. It uses reliable prices only and never sends game input. Missing prices, costs, quotes or rerolls show CHECK, and missing defer fees hint &ldquo;Open Defer to check fees&rdquo;.</div></div>
+            <div class="row"><div class="rl hint-row">Order: secure Headhunter or Mageblood, take or defer the marked rewards, then reroll while the reserve lasts. Clear all altars first. The advisor never sends game input. Missing prices, costs, quotes or rerolls show CHECK, and missing defer fees hint &ldquo;Open Defer to check fees&rdquo;.</div></div>
           </div>
           </div>
           <div class="card" id="ruleCard" style="grid-column:1/-1">

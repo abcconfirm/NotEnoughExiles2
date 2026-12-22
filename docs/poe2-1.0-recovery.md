@@ -177,37 +177,29 @@ page/area change or stale capture time (2 s).
 The pure planner is `RitualAdvisor.Plan`/`PlanShop` (`src/POE2Radar.Core/Game/RitualAdvisor.cs`) with
 a configurable `RitualAdvisorConfig` and `RitualAdvisorSettings` (off by default):
 
-- **ReserveTribute** (default 0): optional preference, not a mandatory or invented reserve. When
-  configured above 0 the planner prefers keeping that much tribute for future deferrals, but a
-  default zero reserve never blocks an otherwise good Take.
-- **MinValuePerTributeEx** (default 0.005 Ex/tribute): minimum value per tribute for a Take and the
-  benchmark for judging a page's taken value against the reroll cost.
-- **ValuableMinEx** (default 5 Ex): minimum absolute value for an unaffordable or reserve-breaking
-  reward to be deferred.
+- **ReserveTribute** (default 1000): kept after buying and rerolling so a late chase belt can still be
+  deferred. Ignored when no rerolls remain, because leftover tribute is lost with the map.
+- **MinValueEx / MinUniqueEx** (default 30 / 100 Ex): stack totals below these get no price chip or label.
+- **MinValuePerTributeEx** (default 0.005 Ex/tribute): minimum value per tribute for a Take.
+- **ValuableMinEx** (default 5 Ex): minimum value for a blocked reward to be deferred.
 
-Planning uses one tribute budget. Good-ratio affordable rewards are taken best density first while
-preferring the configured reserve. Valuable rewards that are unaffordable or reserve-breaking are
-deferred if the defer cost fits the same balance (paying it may dip below the configured preference
-and reports a below-preference warning); otherwise they are passed with a reason. Unknown prices or
-costs, low-confidence quotes, stale quotes and missing defer fees on valuable blocked rewards
-produce action CHECK rather than Pass or a confident spend; the missing-fee reason includes the
-exact hint `Open Defer to check fees`. The page recommendation also becomes Check while any reward
-needs CHECK. The banner recommends Reroll only when the taken value is below
-`RerollCost × MinValuePerTributeEx`, the reroll cost fits after actions and the reserve preference,
-and rerolls are confirmed positive. Zero rerolls declines reroll only (deferral and the reserve
-preference still apply); unknown rerolls never enable reroll. No King/Audience recommendation is
-made because availability is not confirmed by the live read. The overlay keeps the existing
-price-only chips on actual reward rectangles, adds color-coded TAKE/DEFER/PASS/CHECK labels on the
-matching reward tiles (slot-anchored, so unpriced or filtered rewards never shift labels), and draws
-a compact noninteractive panel-local summary of known tribute, planned remaining, rerolls and
-recommendation that fits the screen, avoids covering rewards and disappears on close, page/area
-change or stale data. The render thread only draws the published world-thread snapshot and adds no
-expensive memory reads. Price chips and advisor advice are independently toggleable; all actions
-are manual in game.
+Order of the plan, from one tribute budget:
+
+1. **Headhunter and Mageblood** (matched by market or art name, so unidentified ones count): take if
+   affordable, otherwise defer. Floors, quote quality and the reserve do not apply. If neither is possible
+   yet, the plan shows CHECK, holds all tribute and advises against rerolling.
+2. Other rewards above the floors: take by best value per tribute, or defer when blocked.
+3. Reroll whenever the cost still fits above the reserve. Missing prices, costs or defer fees on
+   rewards above the floors show CHECK and hold the reroll advice.
+
+The strategy follows the [Maxroll Ritual guide](https://maxroll.gg/poe2/resources/ritual) for 1.0: see
+many pages, skip small items, keep at least 1,000 tribute after the final reroll and spend it before
+leaving the map. PASS is not drawn. The summary avoids the reward tiles, the balance label and the
+reroll button (parent of `RerollsLabel`). War Spoils and Provisions keep all price chips.
 
 Synthetic fixtures in `tests/MarketAndAtlas/RitualAdvisorTests.cs` cover stack pricing, affordable
 Take, unaffordable Defer, configured-reserve preference/warning, single-budget allocation,
-low-value Reroll with post-reroll tribute, zero/low tribute and insufficient funds, unknown
+chase belts, Reroll with post-reroll tribute, zero/low tribute and insufficient funds, unknown
 cost/value/low-confidence/stale quotes as CHECK, unknown balance CHECK, missing-defer-fee CHECK with
 the Open Defer hint, unknown and zero rerolls (including deferral still possible with zero
 rerolls), absence of King recommendations, configurable thresholds, mixed unknown items and

@@ -61,6 +61,25 @@ public sealed partial class Poe2Live
         return new(balance, cost, left);
     }
 
+    /// <summary>Screen areas of the balance label and the reroll button (parent of its count label) on the last
+    /// read page, so the overlay can keep them visible. Labels are padded by their own height.</summary>
+    public List<(float X, float Y, float W, float H)> ReadRitualHeaderRects(float winW, float winH)
+    {
+        var rects = new List<(float X, float Y, float W, float H)>();
+        foreach (var offset in new[] { Poe2.Ritual.BalanceLabel, Poe2.Ritual.RerollsLabel })
+        {
+            var el = Ptr(_ritualPage.Panel + offset);
+            if (el != 0 && Ptr(el + Poe2.UiElement.Self) == el &&
+                TryUiElementRect(el, winW, winH, out var x, out var y, out var w, out var h))
+                rects.Add((x - h, y - h, w + 2 * h, 3 * h));
+            var button = offset == Poe2.Ritual.RerollsLabel && el != 0 ? Ptr(el + Poe2.UiElement.Parent) : 0;
+            if (button != 0 && button != _ritualPage.Panel &&
+                TryUiElementRect(button, winW, winH, out x, out y, out w, out h))
+                rects.Add((x, y, w, h));
+        }
+        return rects;
+    }
+
     private bool TryReadRitualOffer(nint tile, nint item, out RitualOffer offer)
     {
         offer = default;

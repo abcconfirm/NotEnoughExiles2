@@ -1087,6 +1087,8 @@ public sealed class RadarApp : IDisposable
         var staleQuotes = pricesLoaded && _priceBook.IsStale;
         var labels = labelsEnabled ? new List<RitualLabel>(rewards.Count) : null;
         var shopRewards = tribute != null ? new List<RitualShopReward>(rewards.Count) : null;
+        var advisorConfig = new RitualAdvisorConfig(advisorCfg.ReserveTribute, advisorCfg.MinValuePerTributeEx,
+            advisorCfg.ValuableMinEx, advisorCfg.MinValueEx, advisorCfg.MinUniqueEx);
         for (var i = 0; i < rewards.Count; i++)
         {
             var r = rewards[i];
@@ -1101,9 +1103,16 @@ public sealed class RadarApp : IDisposable
                     : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
                 if (lookup is { } p) price = p;
             }
-            if (labels is not null && price is { } labelPrice)
+            var unique = r.Rarity == Poe2Live.Rarity.Unique;
+            // An unidentified unique only shows its base type, so prefer the name resolved from its art.
+            var name = unique && (price?.Name ?? r.Art) is { Length: > 0 } uniqueName ? uniqueName.Trim()
+                : !string.IsNullOrWhiteSpace(r.Name) ? r.Name.Trim()
+                : string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art.Trim();
+            // The advisor's floors also hide cheap price chips. War rewards carry no tribute and keep all chips.
+            if (labels is not null && price is { } labelPrice &&
+                RitualAdvisor.StackTotal(labelPrice.Exalted, stack) is var total &&
+                (tribute == null || total >= advisorConfig.MinimumFor(unique) || (unique && RitualAdvisor.IsChase(name))))
             {
-                var total = RitualAdvisor.StackTotal(labelPrice.Exalted, stack);
                 var thin = labelPrice.LowConfidence(cfg.MinQuantity);
                 var text = _priceBook.Format(total) + (thin ? " ?" : "");
                 // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
@@ -1112,9 +1121,6 @@ public sealed class RadarApp : IDisposable
             }
             if (shopRewards is not null)
             {
-                var name = string.IsNullOrWhiteSpace(r.Name)
-                    ? (string.IsNullOrWhiteSpace(r.Art) ? $"Reward {i + 1}" : r.Art!.Trim())
-                    : r.Name!.Trim();
                 var thin = price is { } shopPrice && shopPrice.LowConfidence(cfg.MinQuantity);
                 shopRewards.Add(new RitualShopReward(i, name, r.Rarity.ToString(), r.Identified, stack,
                     price?.Exalted,
@@ -1132,10 +1138,10 @@ public sealed class RadarApp : IDisposable
             RitualPagePlan? plan = null;
             if (advisorEnabled)
             {
-                var config = new RitualAdvisorConfig(advisorCfg.ReserveTribute, advisorCfg.MinValuePerTributeEx, advisorCfg.ValuableMinEx);
-                plan = RitualAdvisor.PlanShop(shopRewards, tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining, staleQuotes, config);
+                plan = RitualAdvisor.PlanShop(shopRewards, tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining, staleQuotes, advisorConfig);
                 decisions = new List<RitualDecisionLabel>(RitualOverlayLayout.BuildDecisionLabels(plan, rewards));
-                summary = RitualOverlayLayout.BuildSummary(plan, rewards, _window.Width, _window.Height);
+                summary = RitualOverlayLayout.BuildSummary(plan, rewards, _window.Width, _window.Height,
+                    _live.ReadRitualHeaderRects(_window.Width, _window.Height));
             }
             shop = new RitualShopSnapshot(pageKey, shopRewards, tribute.Balance, tribute.RerollCost, tribute.RerollsRemaining,
                 plan, areaHash, staleQuotes, capturedUtc);

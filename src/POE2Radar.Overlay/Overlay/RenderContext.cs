@@ -174,13 +174,16 @@ public static class RitualOverlayLayout
         var labels = new List<RitualDecisionLabel>(plan.Rewards.Count);
         foreach (var d in plan.Rewards)
         {
-            if (d.Slot < 0 || d.Slot >= rewards.Count) continue;
+            // Ignored rewards stay unmarked so the picks stand out.
+            if (d.Action == RitualRewardAction.Pass || d.Slot < 0 || d.Slot >= rewards.Count) continue;
             var r = rewards[d.Slot];
             labels.Add(new RitualDecisionLabel(r.X, r.Y, r.W, r.H, d.Slot,
-                DecisionText(d.Action), DecisionColor(d.Action)));
+                DecisionText(d.Action), d.Chase ? ChaseColor : DecisionColor(d.Action)));
         }
         return labels;
     }
+
+    public const uint ChaseColor = 0xFFFFB000u;
 
     public static string DecisionText(RitualRewardAction action) => action switch
     {
@@ -199,7 +202,8 @@ public static class RitualOverlayLayout
     };
 
     public static RitualSummaryLabel BuildSummary(
-        RitualPagePlan plan, IReadOnlyList<Poe2Live.RitualReward> rewards, int screenWidth, int screenHeight)
+        RitualPagePlan plan, IReadOnlyList<Poe2Live.RitualReward> rewards, int screenWidth, int screenHeight,
+        IReadOnlyList<(float X, float Y, float W, float H)>? header = null)
     {
         static string Number(double? value) => value is { } v && double.IsFinite(v)
             ? v.ToString("0.##", CultureInfo.InvariantCulture) : "?";
@@ -217,14 +221,24 @@ public static class RitualOverlayLayout
                 line1 += $"  If rerolled: {Number(left - fee)}";
         }
         var recommendation = string.IsNullOrWhiteSpace(plan.Banner) ? "Check" : plan.Banner.Trim();
-        var line2 = plan.Reason.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal)
-            ? $"CHECK · {RitualAdvisor.CheckFeesHint}" : $"Recommendation: {recommendation.ToUpperInvariant()}";
-        var color = recommendation.Equals("Reroll", StringComparison.OrdinalIgnoreCase) ? 0xFFE6C84Du
+        var chase = plan.Rewards.FirstOrDefault(r => r.Chase);
+        var picks = plan.Rewards.Any(r => r.Action is RitualRewardAction.Take or RitualRewardAction.Defer);
+        var line2 = chase is not null
+                ? $"{chase.Name.ToUpperInvariant()}: {DecisionText(chase.Action)}" + (chase.Action == RitualRewardAction.Check
+                    ? chase.Reason.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal)
+                        ? $" · {RitualAdvisor.CheckFeesHint}" : " · DO NOT REROLL" : " FIRST")
+            : plan.Reason.Contains(RitualAdvisor.CheckFeesHint, StringComparison.Ordinal)
+                ? $"CHECK · {RitualAdvisor.CheckFeesHint}"
+            : plan.RecommendReroll && picks ? "Recommendation: MARKED ITEMS, THEN REROLL"
+            : $"Recommendation: {recommendation.ToUpperInvariant()}";
+        var color = chase is not null ? ChaseColor
+            : recommendation.Equals("Reroll", StringComparison.OrdinalIgnoreCase) ? 0xFFE6C84Du
             : recommendation.Equals("Keep", StringComparison.OrdinalIgnoreCase) ? 0xFF66E066u
             : 0xFF8FE3FFu;
         var desiredW = MathF.Max(150f, MathF.Max(line1.Length, line2.Length) * CharWidth + 16f);
         var rects = new List<(float X, float Y, float W, float H)>(rewards.Count);
         foreach (var r in rewards) rects.Add((r.X, r.Y, r.W, r.H));
+        if (header != null) rects.AddRange(header);
         var (x, y, w, h) = PlaceSummary(rects, screenWidth, screenHeight, desiredW, SummaryHeight);
         return new RitualSummaryLabel(x, y, w, h, line1, line2, color);
     }
