@@ -253,7 +253,7 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<HpBarSpec> HpSpecs,
         IReadOnlyList<ItemLabelSpec> ItemLabels,
         IReadOnlyList<SelectedPath> SelectedPaths,
-        IReadOnlyList<LegendEntry> Legend,
+        IReadOnlyList<NavTarget> NavTargets,
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
         GuidancePrompt? Guidance = null,
@@ -262,7 +262,7 @@ public sealed class RadarApp : IDisposable
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
             Array.Empty<HpBarSpec>(), Array.Empty<ItemLabelSpec>(), Array.Empty<SelectedPath>(),
-            Array.Empty<LegendEntry>(), Array.Empty<string>());
+            Array.Empty<NavTarget>(), Array.Empty<string>());
     }
     private volatile WorldSnapshot _world = WorldSnapshot.Empty;
     private NumVec2 _worldPlayer;          // the world tick's current player grid (for off-thread replans)
@@ -294,7 +294,6 @@ public sealed class RadarApp : IDisposable
     // proportional) UpdateLayeredWindow blit while PoE2 isn't foreground — but still push ONE blank
     // frame on focus-loss so a stale overlay never lingers over other apps.
     private List<string> _selectedSnapshot = new();
-    private IReadOnlyList<LegendEntry> _legend = Array.Empty<LegendEntry>();
     private bool _overlayHadContent;
 
     // ── Phase 1: exploration fog + draw-only path guidance (all gated by RadarSettings flags). ──
@@ -302,7 +301,7 @@ public sealed class RadarApp : IDisposable
     // landmarks AND entity POIs (bosses, expedition, waypoints…), each addressed by a STABLE STRING
     // id ("t:<path>" / "e:<entityId>"). Multi-select: each selected target draws its OWN full A*
     // route in its OWN color (by selection-order slot). F6 adds the nearest not-yet-selected target;
-    // F7 clears the whole selection; clicking a legend row toggles that target. Selection is capped
+    // F7 clears the whole selection; clicking a dashboard target toggles that target. Selection is capped
     // at the palette size so colors stay distinct (and per-tick planning stays bounded). On a zone
     // change the selection is cleared, then the persistent auto-nav patterns re-select matching
     // targets in the new zone.
@@ -354,9 +353,6 @@ public sealed class RadarApp : IDisposable
     private const int MaxRememberedZones = 64;
     private readonly Dictionary<uint, HashSet<NumVec2>> _ritualClearedByArea = new();
 
-    // ── Collapsible "POE2Radar" navigation menu widget state (drawn always-on; persisted corner). ──
-    private bool _navMenuExpanded;                                       // dropdown open? (default collapsed)
-
     public string ExitReason { get; private set; } = "window quit";
 
     private void RequestShutdown(string reason)
@@ -396,8 +392,7 @@ public sealed class RadarApp : IDisposable
         }
         _window = OverlayWindow.Create(_settings.UseGpuOverlay, initW, initH);
         _renderer = new OverlayRenderer(_window);
-        // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
-        // click lands on our own overlay window (never forwarded to the game). See UpdateClickThrough.
+        // Only the overlay’s own panel controls can receive clicks.
         _window.OnClientClick = OnOverlayClick;
         _hidden = new HiddenEntities(Path.Combine(ConfigDir, "hidden_entities.json"));
         _watched = new WatchedEntities(Path.Combine(ConfigDir, "watched_entities.json"));
@@ -1707,7 +1702,6 @@ public sealed class RadarApp : IDisposable
             && (snap.AreaCode.StartsWith("ExpeditionLogBook_", StringComparison.OrdinalIgnoreCase)
                 || expOverlay is { PlannedSteps.Count: > 0 });
         var selectedPaths = worldFresh && !suppressNavPaths ? snap.SelectedPaths : Array.Empty<SelectedPath>();
-        var legend = worldFresh ? snap.Legend : (IReadOnlyList<LegendEntry>)Array.Empty<LegendEntry>();
         var hpTargets = worldFresh ? (IReadOnlyList<HpBarTarget>)_hpFrame : Array.Empty<HpBarTarget>();
         var itemLabels = worldFresh ? (IReadOnlyList<ItemLabel>)_itemFrame : Array.Empty<ItemLabel>();
         // Monoliths are world-space (grid) → gate on the same zone-load guard, and only when the bundle's
@@ -1731,7 +1725,9 @@ public sealed class RadarApp : IDisposable
             PresentMs: _window.LastPresentMs,
             GpuOverlay: _window.IsGpu,
             RitualShop: ritualShopLive,
-            Buffs: worldFresh ? _buffs : null);
+            Buffs: worldFresh ? _buffs : null,
+            NavTargets: worldFresh ? snap.NavTargets : null,
+            RouteOrder: worldFresh ? snap.SelectedSnapshot : null);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
@@ -1768,9 +1764,6 @@ public sealed class RadarApp : IDisposable
             HpBarRare: _settings.HpBarRare,
             HpBarUnique: _settings.HpBarUnique,
             SelectedPaths: selectedPaths,
-            Legend: legend,
-            NavMenuExpanded: _navMenuExpanded,
-            NavMenuCorner: _settings.NavMenuCorner,
             Styles: _settings.Styles,
             HpBars: _settings.HpBars,
             HpBarTargets: hpTargets,
@@ -1836,7 +1829,6 @@ public sealed class RadarApp : IDisposable
                 _settings.ItemHighlight, _settings.WaystoneAnalyzer) : null,
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
                 _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
-            AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
             Guidance: worldFresh && realActive && !ar.Open ? danger ?? snap.Guidance : null,
             BuffBar: worldFresh && panels == GamePanelKind.None && _settings.Character is { Enabled: true, BuffBar: true } &&
@@ -1854,10 +1846,7 @@ public sealed class RadarApp : IDisposable
             _overlayHadContent = ctx.Active;
         }
 
-        // Make the overlay grab clicks only while the cursor is over a clickable legend row;
-        // otherwise stay click-through so the game receives the clicks. Runs after Render so
-        // LegendRowRects reflects the frame just drawn. Gate on REAL focus (never grab clicks when
-        // PoE2 isn't foreground, even if "always show overlay" is keeping it drawn).
+        // Hit-test only this frame's panel controls, even when "always show" is on.
         UpdateClickThrough(realActive);
         _renderMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
     }
@@ -2044,15 +2033,13 @@ public sealed class RadarApp : IDisposable
         // Then drain finished routes and rebuild _selectedPaths from the trackers' cursors.
         MaintainRoutes(player);
 
-        // Selection snapshot + legend are render inputs that change only with the selection /
-        // nav-target list — rebuild them here (30 Hz) rather than every render frame.
+        // Publish Ritual stops in planned order for the dashboard and guidance.
         if (_ritualTour != null)
         {
             var next = 0;
             for (int i = 0; i < _selectedSnapshot.Count; i++)
                 if (_ritualTour.Order.Contains(_selectedSnapshot[i])) _selectedSnapshot[i] = _ritualTour.Order[next++];
         }
-        _legend = BuildLegend(_selectedSnapshot);
 
         // Guided Play: pure prompt decision from the observations above; never edits selection/routes.
         var guidancePrompt = UpdateGuidance(areaHash, areaCode, player, guidanceSettings, guidanceMarkers, candidates, wisps);
@@ -2064,7 +2051,7 @@ public sealed class RadarApp : IDisposable
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
-            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot,
+            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _navTargets, _selectedSnapshot,
             campaignMarkers, guidancePrompt, wispSpecs);
     }
 
@@ -2159,16 +2146,11 @@ public sealed class RadarApp : IDisposable
         return (p.Name, p.Exalted * Math.Max(1, _live.GroundItemStack(e.Address)));
     }
 
-    /// <summary>
-    /// Per-frame click-through toggle. The overlay captures clicks (click-through OFF) only while the
-    /// overlay is active (PoE2 foreground) AND the cursor is currently over a legend row. In every
-    /// other case — overlay hidden, PoE2 not foreground, or the map closed (legend empty) — it stays
-    /// click-through so we never eat the user's game clicks. Reads only the cursor; sends nothing.
-    /// </summary>
+    /// <summary>Keep the overlay click-through outside visible panel controls or when unfocused.</summary>
     private void UpdateClickThrough(bool active)
     {
         var overWidget = active
-                         && _renderer.LegendRowRects.Count > 0
+                         && _renderer.PanelHitRects.Count > 0
                          && OverlayNative.GetCursorPos(out var pt)
                          && HitTestWidget(ScreenToClientPoint(pt)) is not null;
         _window.SetClickThrough(!overWidget);
@@ -2182,65 +2164,20 @@ public sealed class RadarApp : IDisposable
         return (p.X, p.Y);
     }
 
-    /// <summary>
-    /// Hit-test a client-space point against the renderer's navigation-menu rects. Returns the
-    /// matched Action string (e.g. "menu-toggle", "corner:TopRight", "target:e:123") or null if the
-    /// point is over no widget rect. LegendRowRects are in overlay client pixels (D2D renders at
-    /// 96 DPI into a DIB sized to the game window's physical client rect, so 1 DIP == 1 device
-    /// pixel == 1 client pixel), the same space ScreenToClient yields.
-    /// </summary>
     private string? HitTestWidget((int X, int Y) p)
     {
-        foreach (var (rect, action) in _renderer.LegendRowRects)
+        foreach (var (rect, action) in _renderer.PanelHitRects)
             if (p.X >= rect.Left && p.X < rect.Right && p.Y >= rect.Top && p.Y < rect.Bottom)
                 return action;
         return null;
     }
 
-    /// <summary>
-    /// WM_LBUTTONDOWN handler (wired to <see cref="OverlayWindow.OnClientClick"/>): dispatch the
-    /// click on the navigation-menu widget. "menu-toggle" flips the dropdown; "corner:X" pins the
-    /// widget to that screen corner (persisted); "target:&lt;id&gt;" toggles that nav target's selection;
-    /// "mono-collapse" collapses/expands the nearby-monolith reward panel (persisted).
-    /// Client coords arrive directly from the window, in the same space as LegendRowRects. Purely
-    /// local UI — nothing is ever sent to the game.
-    /// </summary>
     private void OnOverlayClick(int clientX, int clientY)
     {
         var action = HitTestWidget((clientX, clientY));
         if (action is null) return;
 
-        if (action == "menu-toggle")
-        {
-            _navMenuExpanded = !_navMenuExpanded;
-        }
-        else if (action.StartsWith("corner:", StringComparison.Ordinal))
-        {
-            _settings.NavMenuCorner = action.Substring("corner:".Length);
-            _settings.Save();
-        }
-        else if (action.StartsWith("target:", StringComparison.Ordinal))
-        {
-            TogglePathTarget(action.Substring("target:".Length));
-        }
-        else if (action.StartsWith("autoradar:", StringComparison.Ordinal))
-        {
-            var key = action["autoradar:".Length..];
-            _settings.EditAutoRadar(a => key switch
-            {
-                "enabled" => a with { Enabled = !a.Enabled },
-                "transitions" => a with { Transitions = !a.Transitions },
-                "bosses" => a with { Bosses = !a.Bosses },
-                "waypoints" => a with { Waypoints = !a.Waypoints },
-                "checkpoints" => a with { Checkpoints = !a.Checkpoints },
-                "rewards" => a with { Rewards = !a.Rewards },
-                "mechanics" => a with { Mechanics = !a.Mechanics },
-                "ritualgrind" => a with { RitualGrind = !a.RitualGrind },
-                _ => a,
-            });
-            _settings.Save();
-        }
-        else if (action == "mono-collapse")
+        if (action == "mono-collapse")
         {
             _settings.Monoliths.PanelCollapsed = !_settings.Monoliths.PanelCollapsed;
             _settings.Save();   // persist so the panel stays as the user left it across restarts
@@ -2889,8 +2826,8 @@ public sealed class RadarApp : IDisposable
     // Model: _navTargets is one list built each world tick from BOTH tile landmarks AND entity POIs,
     // each addressed by a STABLE STRING id ("t:<path>" / "e:<entityId>"). _selectedIds is the ordered
     // set of selected ids; an id's position in that list is its color SLOT (0..7), so each selected
-    // target draws its own A* route + legend swatch in its own color. F6 adds the nearest not-yet-
-    // selected target; F7 clears all; clicking a legend row toggles that target. The selection is
+    // target draws its own A* route in its own color. F6 adds the nearest not-yet-
+    // selected target; F7 clears all; clicking a dashboard target toggles that target. The selection is
     // capped at MaxSelectedTargets (palette size) so colors stay distinct and per-tick planning is
     // bounded. On a zone change the selection is cleared and the persistent auto-nav patterns re-
     // select matching targets.
@@ -3217,12 +3154,6 @@ public sealed class RadarApp : IDisposable
     }
 
     /// <summary>
-    /// Toggle a navigation target by its stable id (legend-row click / F6 / API). Delegates to the
-    /// single locked toggle core so in-game and API mutations share identical semantics.
-    /// </summary>
-    private void TogglePathTarget(string id) => ToggleSelectionCore(id);
-
-    /// <summary>
     /// THE one place the selection set is mutated. Adds the id if absent (unless at the cap), removes
     /// it if present — all under <see cref="_navLock"/>. Does NOT touch trackers (those are created/
     /// removed by the tick-thread reconciliation from _selectedIds), so it is safe to call from the
@@ -3302,7 +3233,7 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>
     /// Resolve ANY selected id to its current goal grid against the live world (not just the curated
-    /// <see cref="_navTargets"/> menu), so the dashboard can navigate to any entity/landmark:
+    /// <see cref="_navTargets"/> list), so the dashboard can navigate to any entity/landmark:
     /// <list type="bullet">
     /// <item>"t:&lt;path&gt;" → the landmark in <see cref="_landmarks"/> whose Path matches; grid = Center.</item>
     /// <item>"e:&lt;id&gt;" → the entity in <see cref="_entities"/> whose Id matches; grid = Grid.</item>
@@ -3504,20 +3435,6 @@ public sealed class RadarApp : IDisposable
         return label.Length == 0 ? "(entity)" : label;
     }
 
-    /// <summary>Build the legend rows (one per unified navigation target), marking the selected targets
-    /// and their selection-order color slot (-1 when unselected). Takes a selection snapshot so it
-    /// doesn't touch _selectedIds while the API thread may be mutating it.</summary>
-    private List<LegendEntry> BuildLegend(List<string> selected)
-    {
-        var legend = new List<LegendEntry>(_navTargets.Count);
-        foreach (var t in _navTargets)
-        {
-            var slot = selected.IndexOf(t.Id);
-            legend.Add(new LegendEntry(t, slot, slot >= 0));
-        }
-        return legend;
-    }
-
     // ── Public navigation accessors (callable from the API/HTTP thread; all _navLock-guarded). ──
 
     /// <summary>API: a snapshot of the selected ids with their slot (index in selection order).
@@ -3533,7 +3450,7 @@ public sealed class RadarApp : IDisposable
     }
 
     /// <summary>API: toggle a nav target by id — add if absent (respecting the cap), remove if present.
-    /// Shares the exact locked core the in-game toggle uses; only edits _selectedIds (trackers are
+    /// Shares the exact locked core F6 uses; only edits _selectedIds (trackers are
     /// reconciled on the tick thread). Safe to call concurrently with the tick loop.</summary>
     public void ToggleNavTarget(string id) => ToggleSelectionCore(id);
 

@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 const { chromium } = require('playwright-core');
 
 async function check(browser) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ deviceScaleFactor: 1.5 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
@@ -16,13 +16,26 @@ async function check(browser) {
   }));
   const responses = {
     '/api/display-rules': { rules },
-    '/api/icons': [],
+    '/api/nav': { areaHash: 42, selected: [{ id: 'e:1', slot: 0 }], order: ['e:1'], colors: ['#33e566'],
+      targets: [{ id: 'e:1', name: 'Ritual altar', isEntity: true }, { id: 't:door', name: 'Boss entrance' },
+        { id: 't:waypoint', name: 'Waypoint' }] },
+    '/api/icons': [
+      { name: 'Star', viewBox: '0 0 20 20', paths: ['M10 0L13 7L20 10L13 13L10 20L7 13L0 10L7 7Z'] },
+      { name: 'Diamond', viewBox: '0 0 20 20', paths: ['M10 0L20 10L10 20L0 10Z'] }
+    ],
+    '/api/expedition': { settings: { enabled: true, warnKeys: ['fire'], calculateHotkey: 'F4' },
+      dangerCatalog: [{ key: 'fire', label: 'Immune to Fire' }, { key: 'cold', label: 'Immune to Cold' }],
+      upsideCatalog: [{ key: 'loot', label: 'Chest drops', defMult: 1, defInc: 0.1 }] },
+    '/api/landmarks': { entries: [{ area: '*', source: 'user', label: 'Waypoint', pattern: 'Terrain/Features/Waypoint/Entrance' }] },
+    '/entities': [],
+    '/api/tiles': { tiles: [] },
     '/api/atlas': {
       nodes: { total: 3, hasContent: 3 },
       allTags: ['Corrupted Nexus', 'Breach', 'Ritual'].map(tag => ({ tag, count: 1 })),
       highlightTags: ['Breach'], navTags: ['Ritual'], arrowTags: ['Corrupted Nexus']
     },
-    '/state': { buffs: { available: true, active: [{ key: 'grace_aura' }, { key: 'flask_effect_life' }] }, currencyExchange: {
+    '/state': { inGame: true, areaName: 'The Lost Towers', areaCode: 'Demo', areaLevel: 80,
+      hpPct: 89, manaPct: 53, esPct: 74, entityCount: 312, poiCount: 9, counts: { Monster: 84 }, landmarkCount: 4, buffs: { available: true, active: [{ key: 'grace_aura' }, { key: 'flask_effect_life' }] }, currencyExchange: {
       open: true, haveQty: 7,
       offered: [{ get: 3, give: 2, stock: 15, cum: 15 }],
       wanted: [{ get: 2, give: 1, stock: 20, cum: 20 }],
@@ -30,8 +43,14 @@ async function check(browser) {
         fill: { avgRateText: '1.5', text: 'Spend 6 → get 9 · 1 left' },
         history: [{ atUtc: '2026-01-01T12:34:56Z', bestRateText: '1.5', depth: 15, fillStatus: 'partial' }] }
     } },
-    '/api/settings': { guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
-      character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss'] }, autoRadar: {} }
+    '/api/settings': { showTerrain: true, showPlayerBlip: true, hideJunk: true, showPath: true, guiOpenAtStart: true, fpsCap: 60,
+      terrain: { interiorColor: '#507aa1', interiorOpacity: 0.35, edgeColor: '#aad0d5', edgeOpacity: 0.9 },
+      ritualAdvisor: { enabled: true, reserveTribute: 700, minValuePerTributeEx: 0.02, minUniqueEx: 150, minValueEx: 20, valuableMinEx: 100 },
+      itemHighlight: { rules: [{ name: 'Rings', enabled: true, scope: 'Both', badge: 'Ring', color: '#ffc58c' }] },
+      waystoneAnalyzer: { profiles: [{ name: 'High tier maps', kind: 'Waystone', minTier: 14, enabled: true }] },
+      atlasGroups: [{ name: 'Towers', color: '#7ed9b3', maps: ['The Lost Towers'] }],
+      guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
+      character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss', 'Currency', 'Uniques'], uniqueMinEx: 150, currencyMinEx: 10, otherMinEx: 20, highlightMinEx: 100, enabled: true }, autoRadar: { enabled: true, ritualGrind: true } }
   };
   const posts = [];
   const log = Array.from({ length: 100 }, (_, i) => ({ sequence: i + 1, text: 'line ' + i }));
@@ -39,8 +58,16 @@ async function check(browser) {
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: async text => { window.copied = text; } }
   }));
+  let offline = false;
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
+    if (offline && path === '/state') return route.abort();
+    if (path === '/api/nav' && route.request().method() === 'POST') {
+      const nav = responses[path], command = route.request().postDataJSON();
+      nav.selected = command.clear ? [] : [...nav.selected, { id: command.toggle, slot: nav.selected.length }];
+      nav.order = nav.selected.map(t => t.id);
+      nav.colors = ['#33e566', '#ff8c19'].slice(0, nav.order.length);
+    }
     if (path === '/api/console') {
       const after = Number(new URL(route.request().url()).searchParams.get('after'));
       cursors.push(after);
@@ -51,11 +78,22 @@ async function check(browser) {
     return route.fulfill({ json: responses[path] || {} });
   });
   await page.goto('http://dashboard.test');
-  await page.waitForSelector('.drrow');
+  await page.waitForSelector('#drAdd:enabled', { state: 'attached' });
+  assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), 'settings');
+  const section = name => page.locator('.subnav').getByRole('button', { name, exact: true }).click();
+  const fit = async id => {
+    const overflow = await page.evaluate(() => {
+      const view = document.querySelector('.view:not([hidden])');
+      const nodes = [document.documentElement, document.body, view, ...view.querySelectorAll('div, button, label, span')];
+      return nodes.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'auto')
+        .map(el => [el.id || el.className || el.tagName, el.scrollWidth, el.clientWidth]);
+    });
+    assert.deepEqual(overflow, [], id + ' at ' + page.viewportSize().width);
+  };
   const tabs = await page.locator('.tab').all();
   assert.equal(tabs.length, 21);
   assert.deepEqual(cursors, []);
-  for (const [width, height] of [[1440, 900], [1024, 900], [768, 900], [700, 500], [390, 900]]) {
+  for (const [width, height] of [[1440, 900], [1100, 760], [1024, 900], [768, 900], [700, 500], [390, 900], [320, 560]]) {
     await page.setViewportSize({ width, height });
     for (const tab of tabs) {
       const id = await tab.getAttribute('data-tab');
@@ -65,8 +103,15 @@ async function check(browser) {
       assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), id);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), id);
       assert(await page.locator('.view:visible').evaluate(v => v.scrollWidth <= v.clientWidth + 1), id);
+      await fit(id);
+      for (const button of await page.locator('.subnav button').all()) {
+        await button.click();
+        await fit(id + '/' + await button.innerText());
+        assert(await page.locator('.view:visible .group:visible').count() > 0);
+      }
       if (id === 'abyss') {
         assert.equal(await page.locator('.drrow:visible').count(), 1);
+        await section('Overview');
         assert(await page.isChecked('#lootToggle'));
       }
       if (id === 'exchange') {
@@ -76,8 +121,14 @@ async function check(browser) {
         assert.match(card, /12:34:56/);
         assert.doesNotMatch(card, /profit|favorable|▲/i);
       }
-      if (id === 'expedition') assert(await page.isVisible('#expStart'));
-      if (id === 'guidance') assert(await page.isVisible('[data-gd="enabled"]'));
+      if (id === 'expedition') {
+        await section('Planner');
+        assert(await page.isVisible('#expStart'));
+      }
+      if (id === 'guidance') {
+        await section('Prompts');
+        assert(await page.isVisible('[data-gd="enabled"]'));
+      }
     }
   }
   // Feature list: a toggle drives the page's own switch, search finds single settings.
@@ -104,6 +155,7 @@ async function check(browser) {
   await page.focus('#navSearch');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.tab:visible').count(), 21);
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
@@ -159,6 +211,7 @@ async function check(browser) {
   await page.fill('[data-gd="ritualRangeMetres"]', '3.5');
   await page.press('[data-gd="ritualRangeMetres"]', 'Tab');
   assert.deepEqual((await saveRange).postDataJSON().guidance, { ritualRangeMetres: 3.5 });
+  await section('Character');
   const saveCharacter = async act => {
     const request = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
     await act();
@@ -185,12 +238,16 @@ async function check(browser) {
   assert.equal(await page.locator('#ritualBalance, #ritualRerollCost, #ritualRerolls, #ritualFinalPage, #ritualRewards, #ritualPlan, #ritualManual').count(), 0);
   assert.equal(await page.locator('[data-ra="enabled"]').count(), 1);
   assert(!posts.includes('/api/ritual/advice'));
+  await section('Rules');
   await page.click('.drcaret');
+  await fit('Ritual rule');
+  assert.equal(await page.locator('.drord:visible').count(), 0);
   const save = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');
   await page.click('.dr-en');
   const posted = (await save).postDataJSON().rules;
   assert.deepEqual(posted.map(r => r.name), rules.map(r => r.name));
   assert.deepEqual(posted.map(r => r.enabled), [true, true, false, true]);
+  assert.deepEqual(posted, rules.map(r => r.name === 'Ritual' ? { ...r, enabled: false } : r));
   await page.selectOption('#mobileNav', 'filters');
   await page.fill('#ruleSearch', 'breach');
   assert.equal(await page.locator('.drnm').innerText(), 'Breach');
@@ -213,6 +270,46 @@ async function check(browser) {
   const count = cursors.length;
   await page.waitForRequest(r => r.url().endsWith('/state'));
   assert.equal(cursors.length, count);
+  await page.click('#stats');
+  assert.equal(await page.textContent('#hpNum'), '89%');
+  await page.keyboard.press('Escape');
+  assert(!await page.isVisible('#session'));
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('route targets');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#routeList [aria-pressed=true]');
+  assert.equal(await page.locator('#routeList b').first().innerText(), '1');
+  await page.fill('#routeSearch', 'boss');
+  assert.equal(await page.locator('#routeList button').count(), 1);
+  const postNav = () => page.waitForRequest(r => r.url().endsWith('/api/nav') && r.method() === 'POST');
+  const target = postNav();
+  await page.click('#routeList button');
+  assert.deepEqual((await target).postDataJSON(), { toggle: 't:door', areaHash: 42 });
+  const clear = postNav();
+  await page.click('#routeClear');
+  assert.deepEqual((await clear).postDataJSON(), { clear: true, areaHash: 42 });
+  await page.waitForSelector('#routeClear:disabled');
+  offline = true;
+  await page.waitForFunction(() => document.querySelector('#connTxt').textContent === 'Offline');
+  assert.equal(await page.locator('#routeList button').count(), 0);
+  assert.equal(await page.textContent('#areaChip'), '');
+  offline = false;
+  await page.waitForSelector('#routeList button');
+  await page.selectOption('#mobileNav', 'value');
+  await section('Ground loot');
+  const price = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await page.click('[data-gicat="Ritual"]');
+  assert.deepEqual((await price).postDataJSON().groundItems.categories, ['Uniques', 'Currency', 'Abyss', 'Ritual']);
+  await page.selectOption('#mobileNav', 'filters');
+  await page.click('#drPick');
+  await page.waitForSelector('#pickPop .pickempty');
+  await page.keyboard.press('Escape');
+  assert(!await page.isVisible('#pickPop'));
+  await page.locator('.drrow').first().locator('.drcaret').click();
+  await page.locator('.iconpick:visible').first().click();
+  const markerSave = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');
+  await page.click('[data-n="Diamond"]');
+  assert.equal((await markerSave).postDataJSON().rules[0].shape, 'Diamond');
   assert.deepEqual(errors, []);
 }
 

@@ -31,6 +31,12 @@ Several helpers are experimental and off by default. Turn them on in the setting
 Closing the settings window only hides it. It needs the Microsoft Edge WebView2 Runtime, which Windows 11
 includes. Without it, F12 opens the same page in your browser.
 
+Start in **Radar settings**. Use **Ctrl+F** to find a page or setting, then press **Enter**.
+Under **Navigation**, select individual targets in the current area or clear routes.
+Automatic routes live under **Campaign** and **Ritual**. **Session** shows vitals, area information
+and the map grind tracker. **Display rules** controls global priority, including rules edited
+on individual mechanic pages.
+
 Open **Console** in settings to view or copy the latest 1,000 lines of session output.
 **Clear** only clears the view. Press **F9** or use the tray menu to exit.
 

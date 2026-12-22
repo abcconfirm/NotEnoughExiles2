@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using POE2Radar.Overlay;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Web;
@@ -17,6 +18,34 @@ internal static class ApiServerTests
         check(first.Address != second.Address && new Uri(first.Address) is { Port: not 7777, IsLoopback: true }, "every start picks a free port");
         using var http = new HttpClient();
         check(http.GetStringAsync(second.Address).GetAwaiter().GetResult().Contains("<html"), "the window finds the dashboard");
+
+        var oldConfig = JsonSerializer.Deserialize<RadarSettings>(
+            """{"navMenuCorner":"BottomRight","fpsCap":45,"autoRadar":{"enabled":true}}""", JsonSerializerOptions.Web);
+        check(oldConfig is { FpsCap: 45, AutoRadar.Enabled: true } &&
+            !JsonSerializer.Serialize(oldConfig, JsonSerializerOptions.Web).Contains("navMenuCorner"),
+            "Old corner preferences are ignored without losing radar settings");
+
+        var snapshot = RadarState.Empty with
+        {
+            AreaHash = 42, InGame = true,
+            NavTargets = [new NavTarget("e:5", "Altar", default, "Ritual", true)],
+            RouteOrder = ["e:5"]
+        };
+        var selected = new List<(string Id, int Slot)> { ("e:5", 0) };
+        using var nav = new ApiServer(() => snapshot, new RadarSettings(), () => selected,
+            id => selected.Add((id, selected.Count)), selected.Clear, null!, null!, null!, () => [], () => []);
+        nav.Start();
+        var navUrl = nav.Address + "api/nav";
+        var data = http.GetFromJsonAsync<JsonElement>(navUrl).GetAwaiter().GetResult();
+        check(data.GetProperty("targets")[0].GetProperty("name").GetString() == "Altar" &&
+            data.GetProperty("order")[0].GetString() == "e:5" && data.GetProperty("colors")[0].GetString() == "#33E566",
+            "Dashboard exposes the current route order and overlay palette");
+        using var stale = http.PostAsJsonAsync(navUrl, new { clear = true, areaHash = 41 }).GetAwaiter().GetResult();
+        check(stale.IsSuccessStatusCode && selected.Count == 1, "Previous area clicks cannot clear the new selection");
+        using var clear = http.PostAsJsonAsync(navUrl, new { clear = true, areaHash = 42 }).GetAwaiter().GetResult();
+        check(clear.IsSuccessStatusCode && selected.Count == 0, "Dashboard clears the current route");
+        using var toggle = http.PostAsJsonAsync(navUrl, new { toggle = "e:5" }).GetAwaiter().GetResult();
+        check(toggle.IsSuccessStatusCode && selected is [("e:5", 0)], "Existing navigation commands remain compatible");
 
         var log = new ConsoleLog();
         log.Output.Write("par");

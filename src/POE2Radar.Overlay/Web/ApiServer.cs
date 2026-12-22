@@ -28,7 +28,7 @@ namespace POE2Radar.Overlay.Web;
 ///   GET  /api/settings            — current radar/visual settings
 ///   POST /api/settings            — write whitelisted radar/visual settings only (flags + calibration);
 ///                                   loopback-Host-gated
-///   GET  /api/nav                 — current navigation-target selection (ids + color slots)
+///   GET  /api/nav                 — available targets and current route selection
 ///   POST /api/nav                 — toggle/clear a navigation target (draw-only; never sends input to
 ///                                   the game); loopback-Host-gated like POST /api/settings
 ///   GET  /api/hidden              — user cull patterns (entities matching these are hidden everywhere)
@@ -362,7 +362,18 @@ public sealed class ApiServer : IDisposable
             {
                 if (ctx.Request.HttpMethod == "GET")
                 {
-                    Write(ctx, 200, JsonSerializer.Serialize(new { selected = NavSelection() }, Json));
+                    // Use the same zone-guarded snapshot and Ritual stop order as the world pass.
+                    var targets = (s.NavTargets ?? []).Select(t => new { t.Id, t.Name, t.IsEntity });
+                    var order = s.RouteOrder ?? [];
+                    Write(ctx, 200, JsonSerializer.Serialize(new
+                    {
+                        selected = NavSelection(), targets, order, areaHash = s.AreaHash,
+                        colors = order.Select((_, slot) =>
+                        {
+                            var c = OverlayRenderer.PathColor(slot);
+                            return $"#{(int)(c.R * 255):X2}{(int)(c.G * 255):X2}{(int)(c.B * 255):X2}";
+                        })
+                    }, Json));
                 }
                 else if (ctx.Request.HttpMethod == "POST")
                 {
@@ -374,7 +385,7 @@ public sealed class ApiServer : IDisposable
                         Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
                         break;
                     }
-                    ApplyNav(ReadBody(ctx));
+                    ApplyNav(ReadBody(ctx), s.AreaHash);
                     Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, selected = NavSelection() }, Json));
                 }
                 else
@@ -1106,7 +1117,7 @@ public sealed class ApiServer : IDisposable
 
     /// <summary>Apply a posted nav command: {"toggle":"&lt;id&gt;"} toggles that target; {"clear":true}
     /// clears the whole selection. Anything else is ignored. Draw-only — sends nothing to the game.</summary>
-    private void ApplyNav(string body)
+    private void ApplyNav(string body, uint areaHash)
     {
         if (string.IsNullOrWhiteSpace(body)) return;
 
@@ -1114,6 +1125,8 @@ public sealed class ApiServer : IDisposable
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) return;
 
+        // Ignore a click from the previous area while the dashboard catches up.
+        if (root.TryGetProperty("areaHash", out var area) && area.GetUInt32() != areaHash) return;
         if (root.TryGetProperty("clear", out var clear) && clear.ValueKind == JsonValueKind.True)
         {
             _navClear();
@@ -1491,7 +1504,9 @@ public sealed record RadarState(
     // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint (null when closed/off).
     RitualShopSnapshot? RitualShop = null,
     // Local player's buffs (null when the Character helpers are off or not in game).
-    Navigation.BuffSnapshot? Buffs = null)
+    Navigation.BuffSnapshot? Buffs = null,
+    IReadOnlyList<NavTarget>? NavTargets = null,
+    IReadOnlyList<string>? RouteOrder = null)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

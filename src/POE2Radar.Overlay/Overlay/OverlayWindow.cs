@@ -34,7 +34,7 @@ public sealed class OverlayWindow : IDisposable
     private OverlayNative.WndProc _wndProcDelegate = null!;
 
     // Click-through state. The window is created WS_EX_TRANSPARENT (clicks pass through to PoE).
-    // RadarApp flips this only while the cursor is over a clickable overlay region (the legend).
+    // RadarApp flips this only while the cursor is over a panel collapse control.
     // WS_EX_NOACTIVATE is set permanently so a captured click never steals focus from PoE.
     private bool _clickThrough = true;
 
@@ -548,7 +548,7 @@ public sealed class OverlayWindow : IDisposable
         // Non-layered (DirectComposition) windows are NOT skipped by hit-testing just because of
         // WS_EX_TRANSPARENT. Without WM_NCHITTEST returning HTTRANSPARENT the full-window overlay
         // swallows every click on the desktop/game. Keep it click-through unless the cursor is
-        // over the interactive nav widget (RadarApp flips _clickThrough off only there).
+        // over a visible panel control (RadarApp flips _clickThrough off only there).
         if (msg == OverlayNative.WM_NCHITTEST)
             return _clickThrough ? OverlayNative.HTTRANSPARENT : OverlayNative.HTCLIENT;
         if (msg == OverlayNative.WM_MOUSEACTIVATE)

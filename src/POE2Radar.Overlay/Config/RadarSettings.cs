@@ -93,10 +93,6 @@ public sealed class RadarSettings
     public bool UseGpuOverlay { get; set; } = true;
     public bool GpuOverlayDefaultV2 { get; set; } = false;
 
-    // ── Navigation-menu widget: which screen corner it is pinned to.
-    //    One of "TopLeft", "TopRight", "BottomLeft", "BottomRight". ──
-    public string NavMenuCorner { get; set; } = "TopLeft";
-
     // ── Persistent auto-nav: substrings matched (case-insensitive Contains) against a navigation
     //    target's MatchKey (tile path / entity metadata). On every zone change, every target whose
     //    MatchKey matches ANY pattern is auto-selected (up to the 8-color cap), so entering a new

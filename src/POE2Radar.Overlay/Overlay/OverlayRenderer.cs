@@ -24,14 +24,11 @@ public sealed class OverlayRenderer : IDisposable
     // Entity dot colors now live per-item in RadarSettings.Styles (these were the old hardcoded
     // values, preserved as the style defaults). Only the HUD/nav/landmark-label colors remain here.
     private static readonly Color4 ColPlayer  = new(0.30f, 0.95f, 1.00f, 1.00f);
-    private static readonly Color4 ColOther   = new(0.70f, 0.70f, 0.70f, 0.60f);
     private static readonly Color4 ColText    = new(1f, 1f, 1f, 1f);
     private static readonly Color4 ColPanel   = new(0.05f, 0.05f, 0.05f, 0.78f);
-    private static readonly Color4 ColLandmark = new(0.95f, 0.35f, 0.95f, 1f); // magenta — static tile landmarks
-    private static readonly Color4 ColTargetMark = new(1f, 1f, 1f, 1f);          // active-target highlight in the legend
     private static readonly Color4 ColLowHp   = new(1.00f, 0.20f, 0.20f, 0.95f); // HP-bar fill when below 30% (rarity-independent)
 
-    // Distinct, evenly-spread hues for per-landmark guidance paths / legend swatches.
+    // Distinct, evenly-spread hues for per-landmark guidance paths.
     private static readonly Color4[] PathPalette =
     {
         new(0.20f, 0.90f, 0.40f, 1f), // green
@@ -46,18 +43,12 @@ public sealed class OverlayRenderer : IDisposable
 
     private readonly List<(NumVec2 From, NumVec2 To)> _ringSegments = new();   // scratch, rebuilt per frame
 
-    /// <summary>The color a guidance path (and its legend swatch) draws in, by selection-order color slot.</summary>
-    private static Color4 PathColor(int slot) => PathPalette[((slot % PathPalette.Length) + PathPalette.Length) % PathPalette.Length];
+    /// <summary>The color a guidance path draws in, by selection-order color slot.</summary>
+    internal static Color4 PathColor(int slot) => PathPalette[((slot % PathPalette.Length) + PathPalette.Length) % PathPalette.Length];
 
-    /// <summary>
-    /// Screen rectangles of the interactive navigation-menu widget, rebuilt every frame the widget
-    /// draws (and cleared when the overlay isn't Active/InGame). RadarApp hit-tests pointer clicks
-    /// against these to toggle the menu, pin a corner, or toggle a path target. Each entry pairs a
-    /// rect with an Action string: <c>"menu-toggle"</c>, <c>"corner:TopLeft|TopRight|BottomLeft|
-    /// BottomRight"</c>, or <c>"target:&lt;navTargetId&gt;"</c> (dropdown rows, only when expanded).
-    /// </summary>
-    public IReadOnlyList<(Vortice.RawRectF Rect, string Action)> LegendRowRects => _legendRowRects;
-    private readonly List<(Vortice.RawRectF Rect, string Action)> _legendRowRects = new();
+    /// <summary>Only the collapse controls of panels drawn this frame can capture clicks.</summary>
+    public IReadOnlyList<(Vortice.RawRectF Rect, string Action)> PanelHitRects => _panelHitRects;
+    private readonly List<(Vortice.RawRectF Rect, string Action)> _panelHitRects = new();
 
     private readonly OverlayWindow _window;
     private TerrainBitmap? _terrain;
@@ -68,7 +59,7 @@ public sealed class OverlayRenderer : IDisposable
     // always draws; the cache may therefore point several keys at one instance (deduped on Dispose).
     private readonly Dictionary<string, ID2D1PathGeometry?> _geoCache = new(StringComparer.OrdinalIgnoreCase);
 
-    private ID2D1SolidColorBrush? _bPlayer, _bOther, _bText, _bPanel, _bLandmark;
+    private ID2D1SolidColorBrush? _bPlayer, _bText, _bPanel;
     private ID2D1SolidColorBrush? _bPath;  // recolored per route via SetColor
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
@@ -81,10 +72,8 @@ public sealed class OverlayRenderer : IDisposable
     private void DisposeTargetResources()
     {
         _bPlayer?.Dispose(); _bPlayer = null;
-        _bOther?.Dispose(); _bOther = null;
         _bText?.Dispose(); _bText = null;
         _bPanel?.Dispose(); _bPanel = null;
-        _bLandmark?.Dispose(); _bLandmark = null;
         _bPath?.Dispose(); _bPath = null;
         _bStyle?.Dispose(); _bStyle = null;
         _terrain?.Dispose(); _terrain = null;
@@ -99,10 +88,8 @@ public sealed class OverlayRenderer : IDisposable
         DisposeTargetResources();
         var rt = _window.RenderTarget;
         _bPlayer   = rt.CreateSolidColorBrush(ColPlayer);
-        _bOther    = rt.CreateSolidColorBrush(ColOther);
         _bText     = rt.CreateSolidColorBrush(ColText);
         _bPanel    = rt.CreateSolidColorBrush(ColPanel);
-        _bLandmark = rt.CreateSolidColorBrush(ColLandmark);
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
         _tf ??= _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
@@ -119,6 +106,7 @@ public sealed class OverlayRenderer : IDisposable
 
     public void Render(RenderContext ctx)
     {
+        _panelHitRects.Clear();
         if (!_window.IsValid) return;
         EnsureResources();
         var rt = _window.RenderTarget;
@@ -135,7 +123,6 @@ public sealed class OverlayRenderer : IDisposable
                 // never the world radar/minimap (meaningless over the atlas).
                 DrawAtlasRoute(rt, ctx);                   // F10 route line + START/END markers (under the rings)
                 DrawAtlas(rt, ctx);                        // tracked-map rings + off-screen arrows
-                _legendRowRects.Clear();
             }
             else if (ctx.Active && ctx.InGame)
             {
@@ -154,13 +141,7 @@ public sealed class OverlayRenderer : IDisposable
                     finally { rt.PopAxisAlignedClip(); }
                 }
 
-                // The navigation-menu widget is ALWAYS interactive in-game (map open or not). It
-                // (re)builds _legendRowRects, so it must run last; nothing else touches those rects now.
-                DrawNavMenu(rt, ctx);
-            }
-            else
-            {
-                _legendRowRects.Clear(); // not active/in-game: no stale click rects
+                DrawGrindHud(rt, ctx);
             }
 
             // Rune-crafting reward prices: screen-space labels drawn on top of whatever's below (radar
@@ -656,7 +637,7 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ColItemHi;
             var title = $"{(collapsed ? ">" : "v")} {(inventory ? "Inventory" : "Stash tab")}  {p.Total}{(p.Complete ? "" : " (partial)")}";
             rt.DrawText(title, _tf!, new Rect(x + 5f, y + 4f, w - 10f, 17f), _bStyle, DrawTextOptions.Clip);
-            _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + 24f), inventory ? "inventory-value-collapse" : "stash-collapse"));
+            _panelHitRects.Add((new Vortice.RawRectF(x, y, x + w, y + 24f), inventory ? "inventory-value-collapse" : "stash-collapse"));
             if (collapsed) continue;
             var detail = $"{p.Priced}/{p.Items} priced" + (p.Complete ? "" : " (partial scan)") + (p.LowConfidence > 0 ? " ?" : "");
             rt.DrawText(detail, _tf!, new Rect(x + 5f, y + 25f, w - 10f, 16f), _bText!, DrawTextOptions.Clip);
@@ -937,9 +918,7 @@ public sealed class OverlayRenderer : IDisposable
         const float w = 248f, pad = 6f, lineH = 15f, headH = 17f, titleH = 18f;
         float x = ctx.WindowWidth - w - 10f, y = 90f;
 
-        // Title bar doubles as a click target ("> "/"v " caret like the nav menu) — clicking it toggles
-        // the collapsed state (persisted by RadarApp). Registered after DrawNavMenu's rect clear, so it
-        // survives and is hit-tested for both clicks and the click-through gate.
+        // Clicking the title toggles the persisted panel state.
         var collapsed = ctx.MonolithPanelCollapsed;
         var caret = collapsed ? "> " : "v ";
 
@@ -949,7 +928,7 @@ public sealed class OverlayRenderer : IDisposable
             float ch = pad * 2f + titleH;
             rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + ch), _bPanel!);
             rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
-            _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
+            _panelHitRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
             return;
         }
 
@@ -965,7 +944,7 @@ public sealed class OverlayRenderer : IDisposable
 
         float cy = y + pad;
         rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
-        _legendRowRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
+        _panelHitRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
         cy += titleH;
         foreach (var m in list)
         {
@@ -1018,7 +997,7 @@ public sealed class OverlayRenderer : IDisposable
             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
             _bStyle.Color = ColExchangeFill;
             rt.DrawText("+ Exchange", _tf!, new Rect(tx + 7f, anchorY + 2f, tabW - 11f, tabH - 2f), _bStyle, DrawTextOptions.Clip);
-            _legendRowRects.Add((tab, "exchange-collapse"));
+            _panelHitRects.Add((tab, "exchange-collapse"));
             return;
         }
 
@@ -1043,7 +1022,7 @@ public sealed class OverlayRenderer : IDisposable
         float bx = x + w - 17f;
         _bStyle!.Color = ColExchangeDim;
         rt.DrawText("X", _tf!, new Rect(bx, y + 2f, 17f, 16f), _bStyle, DrawTextOptions.Clip);
-        _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
+        _panelHitRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
         rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - lx - 4f, titleH), _bText!, DrawTextOptions.Clip);
@@ -1553,7 +1532,7 @@ public sealed class OverlayRenderer : IDisposable
         }
 
         // Draw-only guidance routes: one full smoothed A* polyline per selected landmark, each in its
-        // own legend color (precomputed by RadarApp). Drawn whenever a target is selected (selecting =
+        // own route color (precomputed by RadarApp). Drawn whenever a target is selected (selecting =
         // intent to navigate); not gated on ShowPath.
         DrawPaths(rt, ctx, player, center, scale);
 
@@ -1571,7 +1550,7 @@ public sealed class OverlayRenderer : IDisposable
 
     /// <summary>
     /// Draw-only guidance routes. Each selected landmark gets its own smoothed walkable A* polyline
-    /// (grid → screen), drawn in that landmark's legend color (<see cref="PathColor"/>). Routes are
+    /// (grid → screen), drawn in that landmark's route color (<see cref="PathColor"/>). Routes are
     /// precomputed per-target by RadarApp; here we just project and stroke them.
     /// </summary>
     private void DrawPaths(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 player, NumVec2 center, float scale)
@@ -1592,25 +1571,14 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
-    // ── Navigation-menu widget geometry (all in client/device pixels at 96 DPI). ──
-    private const float NavPad = 6f, NavRowH = 18f, NavHeaderH = 22f, NavSwatch = 10f, NavPanelW = 230f;
-    private const float NavMargin = 6f;                 // gap from the screen edge when pinned
-    // ASCII corner buttons (Consolas lacks reliable ↖↗↙↘ glyphs, so we use these per spec).
-    private static readonly (string Label, string Corner)[] NavCorners =
-    {
-        ("[TL]", "TopLeft"), ("[TR]", "TopRight"), ("[BL]", "BottomLeft"), ("[BR]", "BottomRight"),
-    };
-
-    /// <summary>Small noninteractive map-grind HUD (bottom-left, nav-panel styling): active map
-    /// title/time, priced ground loot seen and session rate. Immutable preformatted snapshot from
-    /// the world thread; adds no clickable rects and draws nothing when ctx.GrindHud is null.</summary>
-    private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx, float navX, float navBottom)
+    /// <summary>Non-interactive map grind summary, anchored at the bottom left.</summary>
+    private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.GrindHud is not { HasActiveMap: true } hud) return;
         const float pad = 6f, lineH = 15f, margin = 8f, width = 280f;
         const float height = pad * 2f + lineH * 3f;
         var y = ctx.WindowHeight - height - margin;
-        var x = navX < margin + width && navBottom > y ? navX + NavPanelW + margin : margin;
+        const float x = margin;
         if (y < margin || x + width + margin > ctx.WindowWidth) return;
         var panel = new Vortice.RawRectF(x, y, x + width, y + height);
         rt.FillRectangle(panel, _bPanel!);
@@ -1627,135 +1595,6 @@ public sealed class OverlayRenderer : IDisposable
         _bStyle.Color = hud.RateColor != 0 ? ColorFromU(hud.RateColor) : ColItemText;
         rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, textWidth, lineH),
             _bStyle, DrawTextOptions.Clip);
-    }
-
-    /// <summary>
-    /// The collapsible, corner-pinnable "POE2Radar" navigation menu. Always drawn (map open or not)
-    /// while the overlay is Active + InGame; replaces the old status line AND the bottom-left legend.
-    ///
-    /// <para>COLLAPSED: a "POE2Radar" chip plus four corner buttons (<c>[TL] [TR] [BL] [BR]</c>).
-    /// EXPANDED: the navigation targets (ctx.Legend) under the chip — a colored swatch + curated name
-    /// per row; selected rows show a filled swatch in their route color + a highlight, unselected rows
-    /// a dim outline swatch. No hotkey-hint line.</para>
-    ///
-    /// <para>Pinned via <see cref="RenderContext.NavMenuCorner"/>. The panel is anchored at the chosen
-    /// corner and CLAMPED so the whole expanded dropdown stays on-screen: <c>*Right</c> right-aligns,
-    /// <c>Bottom*</c> grows upward (chip pinned to the bottom edge, rows stacked above it). Every
-    /// clickable rect is recorded into <see cref="LegendRowRects"/> with its Action string.</para>
-    /// </summary>
-    private void DrawNavMenu(ID2D1RenderTarget rt, RenderContext ctx)
-    {
-        _legendRowRects.Clear();
-
-        var expanded = ctx.NavMenuExpanded;
-        var controlsH = expanded && ctx.AutoRadar != null ? 3 * NavRowH : 0;
-        var maxRows = Math.Max(0, (int)((ctx.WindowHeight - 2 * NavMargin - NavHeaderH - controlsH - 2 * NavPad) / NavRowH));
-        var rowCount = expanded ? Math.Min(ctx.Legend.Count, maxRows) : 0;
-        var clipped = expanded && rowCount < ctx.Legend.Count;
-        var panelW   = NavPanelW;
-        var panelH   = NavHeaderH + controlsH + rowCount * NavRowH + NavPad * 2;
-
-        // Anchor at the chosen corner, then clamp so the whole panel (incl. dropdown) is on-screen.
-        var corner   = ctx.NavMenuCorner;
-        var isRight  = corner is "TopRight" or "BottomRight";
-        var isBottom = corner is "BottomLeft" or "BottomRight";
-
-        var left = isRight ? ctx.WindowWidth - NavMargin - panelW : NavMargin;
-        var top  = isBottom ? ctx.WindowHeight - NavMargin - panelH : NavMargin;
-        // Clamp into the window in case it's narrower/shorter than the panel.
-        left = Math.Clamp(left, NavMargin, Math.Max(NavMargin, ctx.WindowWidth  - NavMargin - panelW));
-        top  = Math.Clamp(top,  NavMargin, Math.Max(NavMargin, ctx.WindowHeight - NavMargin - panelH));
-
-        DrawGrindHud(rt, ctx, left, top + panelH);
-        rt.FillRectangle(new Vortice.RawRectF(left, top, left + panelW, top + panelH), _bPanel!);
-
-        // Header row: when pinned to a Bottom corner the dropdown grows UPWARD, so the chip sits at
-        // the BOTTOM of the panel and rows stack above it; otherwise the chip is at the top.
-        var headerY = isBottom && expanded ? top + panelH - NavPad - NavHeaderH : top + NavPad;
-
-        // Randomized runtime chip (click → toggle dropdown). Sized to its text so the corner buttons sit after it.
-        var chip = RuntimeIdentity.Name;
-        var chipW = chip.Length * 7.3f + 8f;
-        var chipRect = new Vortice.RawRectF(left + NavPad, headerY, left + NavPad + chipW, headerY + NavHeaderH - 2f);
-        rt.FillRectangle(chipRect, _bPanel!);
-        rt.DrawRectangle(chipRect, _bPlayer!, 1f);
-        rt.DrawText((expanded ? "v " : "> ") + chip, _tf!,
-            new Rect(chipRect.Left + 4f, headerY + 2f, chipRect.Right, headerY + NavHeaderH), _bText!, DrawTextOptions.Clip);
-        _legendRowRects.Add((chipRect, "menu-toggle"));
-
-        // Four corner buttons after the chip. The one matching the current corner is highlighted.
-        var bx = chipRect.Right + 6f;
-        foreach (var (label, c) in NavCorners)
-        {
-            var bw = label.Length * 7.3f + 4f;
-            var bRect = new Vortice.RawRectF(bx, headerY, bx + bw, headerY + NavHeaderH - 2f);
-            var sel = c == corner;
-            rt.DrawText(label, _tf!, new Rect(bRect.Left, headerY + 2f, bRect.Right + 6f, headerY + NavHeaderH),
-                sel ? _bPlayer! : _bOther!, DrawTextOptions.Clip);
-            _legendRowRects.Add((bRect, "corner:" + c));
-            bx += bw + 4f;
-        }
-
-        if (!expanded) return;
-
-        // Dropdown rows. For Bottom corners the chip is at the bottom, so rows fill from the panel top.
-        var rowTop = isBottom ? top + NavPad : headerY + NavHeaderH;
-        var y = rowTop;
-        if (ctx.AutoRadar is { } auto)
-        {
-            void DrawFilters((string Label, string Key, bool On)[] filters)
-            {
-                var x = left + NavPad;
-                foreach (var (label, key, on) in filters)
-                {
-                    var width = label.Length * 7.3f + 10f;
-                    var r = new Vortice.RawRectF(x, y + 1f, x + width, y + NavRowH - 1f);
-                    var brush = on ? _bPlayer! : _bOther!;
-                    rt.DrawRectangle(r, brush, 1f);
-                    rt.DrawText(label, _tf!, new Rect(r.Left + 4, y, r.Right, y + NavRowH), brush, DrawTextOptions.Clip);
-                    _legendRowRects.Add((r, "autoradar:" + key));
-                    x += width + 3f;
-                }
-                y += NavRowH;
-            }
-            DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
-                ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
-            DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
-            DrawFilters([("Ritual Grind", "ritualgrind", auto.RitualGrind)]);
-        }
-        // Keep selected targets accessible even when a large campaign area produces more rows than fit.
-        var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
-        foreach (var row in visible)
-        {
-            var rowRect = new Vortice.RawRectF(left, y, left + panelW, y + NavRowH);
-            _legendRowRects.Add((rowRect, "target:" + row.Target.Id)); // click → TogglePathTarget(id)
-
-            // Swatch: selected rows fill with their selection-order route color (matches DrawPaths);
-            // unselected rows get just a dim outline so the click target is still visible.
-            var swatchRect = new Vortice.RawRectF(left + NavPad, y + 3f, left + NavPad + NavSwatch, y + 3f + NavSwatch);
-            if (row.IsSelected)
-            {
-                _bPath!.Color = PathColor(row.ColorSlot);
-                rt.FillRectangle(swatchRect, _bPath);
-            }
-            else
-            {
-                _bPath!.Color = WithAlpha(_bOther!.Color, 0.45f);
-                rt.DrawRectangle(swatchRect, _bPath, 1f);
-            }
-
-            // Selected rows get a "> " marker + the highlight color. Entity POIs get a "*" prefix so
-            // they're distinguishable from tile landmarks at a glance. Name is already prettified/curated.
-            var prefix = row.IsSelected
-                ? (ctx.AutoRadar?.RitualGrind == true ? $"> {row.ColorSlot + 1}. " : "> ")
-                : (row.Target.IsEntity ? "* " : "  ");
-            var text = prefix + row.Target.Name;
-            var textBrush = row.IsSelected ? _bPlayer! : (row.Target.IsEntity ? _bLandmark! : _bText!);
-            rt.DrawText(text, _tf!, new Rect(left + NavPad + NavSwatch + 5f, y, left + panelW - 4f, y + NavRowH), textBrush, DrawTextOptions.Clip);
-            y += NavRowH;
-        }
-        if (clipped && rowCount > 0)
-            rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
     }
 
     /// <summary>
@@ -1821,8 +1660,6 @@ public sealed class OverlayRenderer : IDisposable
             y += chipH + gap;
         }
     }
-
-    private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);
 
     private static NumVec2 Project(NumVec2 cell, NumVec2 player, NumVec2 center, float scale)
     {

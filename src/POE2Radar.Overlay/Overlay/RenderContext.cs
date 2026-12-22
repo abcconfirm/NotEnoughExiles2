@@ -18,13 +18,10 @@ public readonly record struct NavTarget(string Id, string Name, NumVec2 Grid, st
     bool IsUniqueBoss = false, bool IsTransitionEntity = false, bool IsChest = false, bool IsCommunity = false,
     bool UserDefined = false, string? CanonicalName = null, bool AutoEligible = true, bool Visited = false);
 
-/// <summary>One legend row: a navigation target, the selection-order color slot it draws in (0..7, or
-/// -1 when unselected), and whether it is currently selected (its own A* route is drawn).</summary>
-public readonly record struct LegendEntry(NavTarget Target, int ColorSlot, bool IsSelected);
 public sealed record CampaignMapMarkers(IReadOnlyDictionary<uint, string> Labels, IReadOnlySet<uint> SuppressedDuplicates);
 
 /// <summary>One selected target's smoothed A* route: the selection-order color slot (0..7) used to pick
-/// its draw/legend color and the smoothed grid-cell waypoints. Empty <see cref="Points"/> = no path.</summary>
+/// its route color and the smoothed grid-cell waypoints. Empty <see cref="Points"/> = no path.</summary>
 public readonly record struct SelectedPath(int ColorSlot, IReadOnlyList<(int x, int y)> Points, string TargetId);
 public readonly record struct ItemSlotHighlight(nint Element, nint Item, float X, float Y, float W, float H, string Badge, string Color);
 
@@ -349,12 +346,6 @@ public sealed record RenderContext(
     bool HpBarUnique,
     // Smoothed guidance route per selected target, each carrying its selection-order color slot.
     IReadOnlyList<SelectedPath> SelectedPaths,
-    // Legend rows (one per unified navigation target) for the HUD panel; never null. Each row already
-    // carries its own IsSelected/ColorSlot (built at world rate), so the renderer never needs a predicate.
-    IReadOnlyList<LegendEntry> Legend,
-    // ── Collapsible "POE2Radar" navigation-menu widget (always drawn when Active+InGame). ──
-    bool NavMenuExpanded,         // dropdown open?
-    string NavMenuCorner,         // pinned corner: TopLeft/TopRight/BottomLeft/BottomRight
     // ── User-tweakable icon style table + HP-bar geometry (mirrored from RadarSettings). ──
     RadarStyles Styles,
     HpBarSettings HpBars,
@@ -440,7 +431,6 @@ public sealed record RenderContext(
     // ── Classic Expedition explosive placement & pathing overlay (strictly circles, path, and red X warnings). ──
     ExpeditionOverlayData? Expedition = null,
     IReadOnlyList<ItemSlotHighlight>? ItemHighlights = null,
-    AutoRadarSettings? AutoRadar = null,
     CampaignMapMarkers? CampaignMarkers = null,
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
     StashValueSettings? StashValueConfig = null,
