@@ -49,6 +49,8 @@ public sealed class RadarApp : IDisposable
     private readonly OverlayWindow _window;
     private readonly OverlayRenderer _renderer;
     private readonly ApiServer _api;
+    private readonly Gui.DashboardWindow _gui;
+    private bool _guiAutoOpen;
     private readonly RadarSettings _settings;
     private readonly HiddenEntities _hidden;
     private readonly WatchedEntities _watched;
@@ -196,7 +198,7 @@ public sealed class RadarApp : IDisposable
 
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
-    private bool _f6Down, _f10Down;
+    private bool _f6Down, _f10Down, _f12Down;
     private int _expHotkeyDown;
     // Manual route workflow (manual, no memory-marker dependency): 1st F6/F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
@@ -278,7 +280,6 @@ public sealed class RadarApp : IDisposable
     private volatile bool _shutdown;
 
     private DateTime _nextClearAt = DateTime.MinValue;
-    private DateTime _nextBrowserAt = DateTime.MinValue;
     private float _hpPct = 100f, _manaPct = 100f, _esPct = 100f;
     private string _charName = "";   // render thread (RadarState.CharName); area code comes from the snapshot
     private nint _charNameFor;   // local-player ptr the cached _charName was read for (re-read only on change)
@@ -714,10 +715,13 @@ public sealed class RadarApp : IDisposable
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
                              () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
-        try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
+        try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
+        _gui = new Gui.DashboardWindow(_settings, $"http://localhost:{_settings.ApiPort}/",
+            Path.Combine(ConfigDir, "webview"), () => _gameHwnd);
+        _window.OnOpenSettings = _gui.Open;
         Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "
-                          + "F9=quit  F12=open dashboard");
+                          + "F9=quit  F12=settings window");
         Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
@@ -852,6 +856,7 @@ public sealed class RadarApp : IDisposable
                 frameSw.Restart();
                 if (_gameHwnd == 0) _gameHwnd = OverlayNative.FindWindowForProcess(_process.ProcessId);
                 if (_gameHwnd != 0) _window.TrackGameWindow(_gameHwnd);
+                if (_guiAutoOpen && _gameHwnd != 0) { _guiAutoOpen = false; _gui.AutoOpen(); }
                 if (!_window.PumpMessages()) break;
                 Tick();
 
@@ -2708,21 +2713,18 @@ public sealed class RadarApp : IDisposable
         return 0xFFFFFFFFu;
     }
 
-    /// <summary>Poll overlay hotkeys: F9 quit, F12 dashboard, F6/F7 path targets.
+    /// <summary>Poll overlay hotkeys: F9 quit, F12 settings window, F6/F7 path targets.
     /// Map calibration is web-config-only (no in-game keys, to avoid accidental presses).</summary>
     private void HandleHotkeys()
     {
         // F9 quits the overlay (besides the tray-icon Exit).
         if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown("F9"); }
 
-        // F12 opens the web dashboard in the default browser — only while PoE2 is the foreground
-        // window (debounced). Purely launches a browser; sends nothing to the game.
-        if (Down(0x7B) && DateTime.UtcNow >= _nextBrowserAt
-            && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd)
-        {
-            _nextBrowserAt = DateTime.UtcNow.AddMilliseconds(800);
-            OpenDashboard();
-        }
+        // F12 shows or hides the settings window — only while PoE2 is the foreground window, once per
+        // press. The window is ours; nothing is sent to the game.
+        bool f12 = Down(0x7B);
+        if (f12 && !_f12Down && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _gui.Toggle();
+        _f12Down = f12;
 
         var expKey = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
         var pressed = expKey != 0 && Down(expKey);
@@ -3929,19 +3931,6 @@ public sealed class RadarApp : IDisposable
         _settings.Save();
     }
 
-    /// <summary>Open the web dashboard in the user's default browser (F12). Launches a browser only —
-    /// nothing is sent to the game.</summary>
-    private void OpenDashboard()
-    {
-        var url = $"http://localhost:{_settings.ApiPort}/";
-        try
-        {
-            Console.WriteLine($"F12 — opening {url}");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex) { Console.Error.WriteLine($"Open dashboard failed: {ex.Message}"); }
-    }
-
     private static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
     [DllImport("user32.dll")]
@@ -4012,6 +4001,7 @@ public sealed class RadarApp : IDisposable
     public void Dispose()
     {
         _shutdown = true;
+        _gui.Dispose();
         ClearExpeditionSearch();
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit
         _itemPanels.Dispose();

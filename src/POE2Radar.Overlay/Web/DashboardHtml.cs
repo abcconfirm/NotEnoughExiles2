@@ -15,54 +15,57 @@ internal static class DashboardHtml
 <style>
   :root{
     color-scheme:dark;
-    --bg:#101217; --bg2:#14171d; --panel:#191c23; --panel2:#20242d;
-    --line:#323743; --line-soft:#282d37;
-    --ink:#f0f3f8; --ink-dim:#bdc5d3; --ink-faint:#98a3b6;
-    --accent:#62dfbd; --bright:#92eed4; --deep:#287260;
+    --bg:#15171b; --bg2:#1a1d22; --panel:#1c1f25; --panel2:#272b33;
+    --line:#383e49; --line-soft:#282c35;
+    --ink:#e9ecf1; --ink-dim:#bcc3cf; --ink-faint:#98a1b0;
+    --accent:#4fc3a1; --bright:#8fe3cb; --deep:#2c6656;
     --blood:#b34e60; --blood-bright:#ff788a; --good:var(--accent); --poi:#65d5ee;
     --rare:#f1e36b; --magic:#819bff; --unique:#ef965a; --normal:#cdc6b4;
     --shadow:none;
   }
   *{box-sizing:border-box}
+  input,select,textarea{font:inherit; font-size:12px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:3px 7px}
   html,body{height:100%}
-  body{margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Segoe UI Variable","Segoe UI",sans-serif;
+  body{margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 "Segoe UI Variable Text","Segoe UI",sans-serif;
     display:flex; flex-direction:column; overflow:hidden; font-variant-numeric:tabular-nums}
-  .shell{display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; flex:1; min-height:0}
-  header,.mark{display:flex; align-items:center; gap:12px}
-  header{padding:14px 22px; background:var(--bg2); border-bottom:1px solid var(--line)}
-  .mark h1{margin:0; font-size:18px; letter-spacing:-.4px}
-  .mark svg{color:var(--accent)}
+  .shell{display:grid; grid-template-columns:216px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); flex:1; min-height:0}
+  header{display:flex; align-items:center; gap:10px; min-width:0; height:40px; padding:0 12px; border-bottom:1px solid var(--line-soft)}
+  .pageTitle{margin:0; font-size:15px; font-weight:600; white-space:nowrap}
   .hgap{flex:1}
-  .conn{display:flex; align-items:center; gap:9px; font-size:11px; letter-spacing:.1em; color:var(--ink-dim); text-transform:uppercase}
+  .conn{display:flex; align-items:center; gap:9px; font-size:11px; color:var(--ink-dim);}
   .dot{width:9px; height:9px; border-radius:50%; background:var(--blood); box-shadow:0 0 0 0 rgba(214,88,74,.5); }
   .conn.live .dot{background:var(--good)}
-  .area-chip{max-width:45%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-    font-family:inherit; letter-spacing:.08em; color:var(--ink);
-    border:1px solid var(--line); padding:5px 14px; border-radius:6px;
-    background:var(--panel); font-size:13px;
-  }
+  .area-chip{min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--ink-dim); font-size:12px}
   .area-chip b{color:var(--bright); font-weight:600}
 
   /* ── body grid ── */
-  .body{display:grid; grid-template-columns:210px minmax(0,1fr) 248px; min-height:0}
-  aside,nav{overflow:auto; background:var(--bg2)}
-  aside{grid-column:3; grid-row:1; border-left:1px solid var(--line); padding:22px}
-  main{display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; min-height:0; min-width:0; grid-column:2; grid-row:1}
-  nav{padding:4px 12px 20px; border-right:1px solid var(--line)}
-  nav h2,aside h2{color:var(--ink-faint); font-size:11px; text-transform:uppercase; letter-spacing:.11em; margin:18px 12px 7px}
-  aside h2{margin:0 0 18px}
-  .tab{display:flex; width:100%; text-align:left; align-items:center; gap:12px; padding:8px 12px; border:0; border-radius:7px;
-    background:none; color:var(--ink-dim); font:inherit; font-weight:500; cursor:pointer; transition:background .15s}
-  .tab svg{flex:none; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round}
-  .tab:hover{background:var(--panel2); color:var(--ink)}
-  .tab.on{background:#193631; color:var(--bright)}
-  .pageTitle{margin:0; padding:22px 26px 0; font-size:26px; letter-spacing:-.03em; font-weight:650}
-  .view{overflow:auto; padding:18px 26px 32px; min-height:0}
+  .body{display:grid; grid-template-columns:minmax(0,1fr) 248px; min-height:0}
+  aside{grid-column:2; grid-row:1; overflow:auto; background:var(--bg2); border-left:1px solid var(--line-soft); padding:12px}
+  main{display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); min-height:0; min-width:0; grid-column:1; grid-row:1}
+  /* The view is always the flexible row, also while the narrow page picker is hidden. */
+  .view{grid-row:2; overflow:auto; padding:10px 12px 24px; min-height:0}
+
+  /* ── feature list ── */
+  nav{grid-row:1/-1; display:flex; flex-direction:column; min-height:0; background:var(--bg2); border-right:1px solid var(--line-soft)}
+  .navfind{padding:7px 8px}
+  nav .navfind input{width:100%; min-width:0; height:26px; padding:2px 8px; border-radius:3px}
+  #navList{flex:1; overflow:auto; padding:0 0 10px}
+  nav h2,aside h2{color:var(--ink-faint); font-size:11px; font-weight:600; margin:8px 10px 2px}
+  aside h2{margin:0 0 10px}
+  .navitem{display:flex; align-items:center; padding-right:10px; border-left:2px solid transparent}
+  .navitem:hover{background:var(--panel2)}
+  .navitem:has(.tab.on){background:#243430; border-left-color:var(--accent)}
+  .tab{display:flex; flex:1; min-width:0; align-items:center; gap:8px; height:27px; padding:0 8px; border:0;
+    background:none; color:var(--ink-dim); font:inherit; text-align:left; cursor:pointer}
+  .tab svg{flex:none; width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round}
+  .navitem:hover .tab,.tab.on{color:var(--ink)}
+  .tab.on svg{color:var(--accent)}
+  .navnone{padding:8px 10px; color:var(--ink-faint); font-size:12px}
   [hidden]{display:none!important}
 
   /* ── vitals ── */
   .vital{margin-bottom:18px}
-  .vital .vlabel{display:flex; justify-content:space-between; font-size:10px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-dim); margin-bottom:6px}
+  .vital .vlabel{display:flex; justify-content:space-between; font-size:11px; color:var(--ink-dim); margin-bottom:6px}
   .vital .vlabel .num{color:var(--ink); font-weight:600}
   .bar{height:9px; border:1px solid var(--line); background:var(--bg); border-radius:1px; overflow:hidden; position:relative}
   .bar > i{display:block; height:100%; transition:width .35s ease}
@@ -70,21 +73,21 @@ internal static class DashboardHtml
   .bar.es > i{background:linear-gradient(90deg,#1f6e63,#33e0c4)}
   .bar.mana > i{background:linear-gradient(90deg,#23306e,var(--magic))}
 
-  .sect{font-family:inherit; font-size:12px; letter-spacing:.22em; text-transform:uppercase; color:var(--accent); margin:24px 0 12px; display:flex; align-items:center; gap:10px}
+  .sect{font-family:inherit; font-size:12px; color:var(--accent); margin:24px 0 12px; display:flex; align-items:center; gap:10px}
   .sect::after{content:""; flex:1; height:1px; background:linear-gradient(90deg,var(--line),transparent)}
 
   .kv{display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:12px}
-  .kv span:first-child{color:var(--ink-faint); letter-spacing:.04em}
+  .kv span:first-child{color:var(--ink-faint);}
   .kv span:last-child{color:var(--ink); font-weight:500}
 
   .tally{display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-top:4px}
   .tally .t{border:1px solid var(--line-soft); background:var(--panel); padding:9px 10px; border-radius:6px}
   .tally .t .n{font-size:20px; font-weight:600; color:var(--bright); font-family:inherit; line-height:1}
-  .tally .t .l{font-size:9px; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-faint); margin-top:4px}
+  .tally .t .l{font-size:11px; color:var(--ink-faint); margin-top:4px}
 
   /* ── zone leveling notes ── */
   .znotes{margin-top:12px; padding:11px 13px; border:1px solid var(--line-soft); border-left:2px solid var(--deep); border-radius:6px; background:var(--panel); white-space:pre-wrap; font-size:11px; line-height:1.5; color:var(--ink-dim); max-height:240px; overflow:auto}
-  .znotes .zt{font-family:inherit; font-size:11px; letter-spacing:.1em; color:var(--bright); margin-bottom:6px; white-space:normal}
+  .znotes .zt{font-family:inherit; font-size:11px; color:var(--bright); margin-bottom:6px; white-space:normal}
   .grindctl{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px}
   .grindctl .chip{padding:5px 9px; font-size:11px}
   .grindsum .kv{font-size:11px; padding:3px 0}
@@ -93,10 +96,10 @@ internal static class DashboardHtml
   .grindrow{padding:5px 0; border-bottom:1px solid var(--line-soft)}
   .grindrow:last-child{border-bottom:0; padding-bottom:0}
   .grindrow .gn{display:flex; justify-content:space-between; gap:6px; color:var(--ink)}
-  .grindrow .gm{color:var(--ink-faint); font-size:10px; margin-top:1px}
-  .grindrow .gd{display:flex; justify-content:space-between; gap:8px; font-size:10px; color:var(--ink-dim); margin-top:2px}
-  .grindempty{color:var(--ink-faint); font-style:italic; font-size:11px}
-  .grindnote{font-size:10px; margin-top:8px; color:var(--ink-faint)}
+  .grindrow .gm{color:var(--ink-faint); font-size:11px; margin-top:1px}
+  .grindrow .gd{display:flex; justify-content:space-between; gap:8px; font-size:11px; color:var(--ink-dim); margin-top:2px}
+  .grindempty{color:var(--ink-faint); font-size:11px}
+  .grindnote{font-size:11px; margin-top:8px; color:var(--ink-faint)}
 
   /* ── atlas tab ── */
   .arow{display:grid; grid-template-columns:minmax(200px,2fr) minmax(120px,1.4fr) 120px; gap:10px; align-items:center;
@@ -112,7 +115,7 @@ internal static class DashboardHtml
   .arow.nrow:hover{background:rgba(255,255,255,.04)}
   .arow.nrow.sel{background:rgba(60,220,255,.16); outline:1px solid var(--edge,#3cdcff)}
   .amono{font-family:ui-monospace,Consolas,monospace; color:var(--ink-dim); font-size:12px}
-  .ntag{font-size:10px; font-weight:600; padding:0 6px; border-radius:8px; border:1px solid var(--line); margin-right:3px}
+  .ntag{font-size:11px; font-weight:600; padding:0 6px; border-radius:8px; border:1px solid var(--line); margin-right:3px}
   .ntag.tc{color:#ff9f43;border-color:#a35a00} .ntag.tv{color:var(--ink-dim)} .ntag.tu{color:#6ee787;border-color:#2f6b3f}
   .ntag.tk{color:#73a6ff;border-color:#2a4a80} .ntag.ts{color:#c98bff;border-color:#5a3a80}
   .akind{font-size:11px; font-weight:600; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--ink-dim)}
@@ -122,7 +125,7 @@ internal static class DashboardHtml
   /* ── controls ── */
   .controls{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:16px}
   .chip{
-    font-size:11px; letter-spacing:.06em; color:var(--ink-dim);
+    font-size:11px; color:var(--ink-dim);
     border:1px solid var(--line-soft); background:var(--panel); padding:6px 12px; border-radius:14px; cursor:pointer;
     transition:all .15s;
   }
@@ -139,7 +142,7 @@ internal static class DashboardHtml
   /* ── tables ── */
   table{width:100%; border-collapse:collapse; font-size:12px}
   thead th{
-    text-align:left; font-weight:500; font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    text-align:left; font-weight:500; font-size:11px;
     color:var(--ink-faint); padding:8px 10px; border-bottom:1px solid var(--line); position:sticky; top:-22px;
     background:var(--bg);
   }
@@ -147,7 +150,7 @@ internal static class DashboardHtml
   tbody tr:hover{background:rgba(98,223,189,.05)}
   .meta{color:var(--ink-faint); font-size:11px; max-width:380px; overflow:hidden; text-overflow:ellipsis}
   .rar-Normal{color:var(--normal)} .rar-Magic{color:var(--magic)} .rar-Rare{color:var(--rare)} .rar-Unique{color:var(--unique)}
-  .pill{font-size:9px; letter-spacing:.1em; text-transform:uppercase; padding:2px 7px; border-radius:10px; border:1px solid currentColor}
+  .pill{font-size:11px; padding:2px 7px; border-radius:10px; border:1px solid currentColor}
   .friendly{color:var(--good)} .hostile{color:var(--blood-bright)}
   .num-r{text-align:right; color:var(--ink-dim)}
   .hpbar{width:60px; height:6px; border:1px solid var(--line); border-radius:1px; overflow:hidden; display:inline-block; vertical-align:middle}
@@ -155,25 +158,25 @@ internal static class DashboardHtml
 
   .lm{display:flex; align-items:center; gap:14px; padding:11px 14px; border:1px solid var(--line-soft); border-radius:3px; margin-bottom:8px; background:var(--panel)}
   .lm:hover{border-color:var(--deep)}
-  .lm .name{font-family:inherit; font-size:15px; color:var(--bright); font-style:italic}
-  .lm .path{font-size:10px; color:var(--ink-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .lm .name{font-family:inherit; font-size:15px; color:var(--bright);}
+  .lm .path{font-size:11px; color:var(--ink-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .lm .dist{margin-left:auto; font-family:inherit; color:var(--ink); font-size:14px; flex:none}
-  .lm .dist small{color:var(--ink-faint); font-size:9px; letter-spacing:.1em; display:block; text-align:right}
+  .lm .dist small{color:var(--ink-faint); font-size:11px; display:block; text-align:right}
 
-  .empty{color:var(--ink-faint); text-align:center; padding:60px 0; font-style:italic; font-family:inherit; font-size:15px}
+  .empty{color:var(--ink-faint); text-align:center; padding:60px 0; font-family:inherit; font-size:15px}
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-thumb{background:var(--line); border-radius:5px; border:2px solid var(--bg)}
   ::-webkit-scrollbar-track{background:transparent}
 
   /* ── console / control panel ── */
-  .panel-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr)); gap:22px; align-items:start}
+  .panel-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr)); gap:10px; align-items:start}
   .card{border:1px solid var(--line); border-radius:4px; background:var(--panel); padding:18px 22px; box-shadow:var(--shadow)}
-  .card h3{font-family:inherit; font-size:12px; letter-spacing:.2em; text-transform:uppercase; color:var(--accent); margin:0 0 8px}
-  .card h3 .tag{color:var(--ink-faint); font-size:10px; letter-spacing:.1em}
+  .card h3{font-family:inherit; font-size:12px; color:var(--accent); margin:0 0 8px}
+  .card h3 .tag{color:var(--ink-faint); font-size:11px;}
   .row{display:flex; align-items:center; justify-content:space-between; gap:16px; padding:11px 0; border-bottom:1px solid var(--line-soft)}
   .row:last-child{border-bottom:none}
   .row .rl{font-size:12px; color:var(--ink); min-width:0}
-  .row .rl small{display:block; color:var(--ink-faint); font-size:10px; letter-spacing:.03em; margin-top:3px; line-height:1.4}
+  .row .rl small{display:block; color:var(--ink-faint); font-size:11px; margin-top:3px; line-height:1.4}
   .sw{position:relative; width:44px; height:23px; flex:none; cursor:pointer; display:inline-block}
   .sw input{opacity:0; width:0; height:0; position:absolute}
   .sw .track{position:absolute; inset:0; background:var(--bg); border:1px solid var(--line); border-radius:12px; transition:.2s}
@@ -183,8 +186,8 @@ internal static class DashboardHtml
   .numin{font-family:inherit; font-size:12px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 9px; width:96px; text-align:right}
   .numin:focus{outline:none; border-color:var(--deep)}
   .ro{color:var(--bright); font-family:inherit; font-size:14px}
-  .hint-row{color:var(--ink-faint)!important; font-size:11px!important; font-style:italic}
-  .saved{font-size:10px; letter-spacing:.18em; text-transform:uppercase; color:var(--good); opacity:0; transition:opacity .3s}
+  .hint-row{color:var(--ink-faint)!important; font-size:11px!important;}
+  .saved{font-size:11px; color:var(--good); opacity:0; transition:opacity .3s}
   .saved.show{opacity:1}
 
   /* ── icon / mechanic style editors ── */
@@ -196,7 +199,7 @@ internal static class DashboardHtml
   .stylerow .sw input:checked ~ .knob{transform:translateX(18px)}
   input[type=color]{width:30px; height:24px; padding:0; border:1px solid var(--line); background:var(--bg); border-radius:6px; cursor:pointer; flex:none}
   input[type=range].op{width:78px; accent-color:var(--accent); flex:none}
-  .opv{font-size:10px; color:var(--ink-faint); width:30px; text-align:right}
+  .opv{font-size:11px; color:var(--ink-faint); width:30px; text-align:right}
   .numin.sz{width:56px}
   .mechrow{border:1px solid var(--line-soft); border-radius:3px; background:var(--panel2); padding:10px 12px; margin-bottom:8px}
   .mechrow .top{display:flex; align-items:center; gap:9px; margin-bottom:8px}
@@ -211,8 +214,8 @@ internal static class DashboardHtml
   .mechrow .matchin{width:100%; font-family:inherit; font-size:11px; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 9px; margin-bottom:8px}
   .mechrow .ctl{display:flex; align-items:center; gap:9px; flex-wrap:wrap}
   .mcats{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px}
-  .mcats-lbl{font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-faint); margin-right:2px}
-  .mcats-hint{font-size:10px; font-style:italic; color:var(--ink-faint)}
+  .mcats-lbl{font-size:11px; color:var(--ink-faint); margin-right:2px}
+  .mcats-hint{font-size:11px; color:var(--ink-faint)}
   .catchip{display:inline-flex; align-items:center; font-size:11px; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:2px 9px; cursor:pointer; user-select:none}
   .catchip:hover{border-color:var(--deep)}
   .catchip.on{color:var(--bg); background:var(--accent); border-color:var(--bright); font-weight:600}
@@ -221,33 +224,33 @@ internal static class DashboardHtml
   .drrow{padding:8px 12px}
   .drhead{display:flex; align-items:center; gap:9px; cursor:pointer}
   .drhead .sw{flex:none}
-  .drcaret{color:var(--ink-faint); width:10px; font-size:10px; flex:none}
+  .drcaret{color:var(--ink-faint); width:10px; font-size:11px; flex:none}
   .drswatch{width:15px; height:15px; flex:none; display:inline-flex}
   .drswatch svg{width:15px; height:15px; display:block}
   .drnm{font-weight:600; color:var(--ink); white-space:nowrap; flex:none; max-width:200px; overflow:hidden; text-overflow:ellipsis}
   .drsum{flex:1 1 auto; min-width:0; color:var(--ink-faint); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .drbadges{display:inline-flex; gap:4px; flex:none}
-  .drbadge{font-size:9px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-dim); border:1px solid var(--line); border-radius:8px; padding:1px 6px; white-space:nowrap}
+  .drbadge{font-size:11px; color:var(--ink-dim); border:1px solid var(--line); border-radius:8px; padding:1px 6px; white-space:nowrap}
   .drbadge.hide{color:var(--blood-bright); border-color:var(--blood)}
   .drrow.off .drnm,.drrow.off .drsum,.drrow.off .drswatch{opacity:.45}
   .drbody{margin-top:10px; padding-top:10px; border-top:1px solid var(--line-soft)}
   .drbody .top{align-items:center; margin-bottom:8px}
   .drord{display:inline-flex; gap:2px; flex:none}
   .drhead .delbtn{flex:none}
-  .ordbtn{font-size:10px; line-height:1; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 6px; cursor:pointer}
+  .ordbtn{font-size:11px; line-height:1; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 6px; cursor:pointer}
   .ordbtn:hover{color:var(--bright); border-color:var(--deep)}
   .drconds{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px}
-  .drsel{display:inline-flex; align-items:center; gap:5px; font-size:10px; letter-spacing:.05em; text-transform:uppercase; color:var(--ink-faint)}
-  .drsel select{font-family:inherit; font-size:11px; text-transform:none; letter-spacing:0; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 6px}
+  .drsel{display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-faint)}
+  .drsel select{font-family:inherit; font-size:11px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 6px}
   .drsel select:hover{border-color:var(--deep)}
   .drflag{display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-dim); cursor:pointer; user-select:none; white-space:nowrap}
   .dr-hideflag{color:var(--blood-bright)}
   .drrow.hideon{opacity:.72}
   .drrow.hideon .iconpick,.drrow.hideon .dr-color,.drrow.hideon .dr-op,.drrow.hideon .dr-size,.drrow.hideon .dr-label,.drrow.hideon .opv{opacity:.4; pointer-events:none}
   /* consolidated HP-bar card: per-rarity grid + shared geometry footer */
-  .hpgrid{display:grid; grid-template-columns:30px 64px 1fr 30px 1fr; gap:9px 11px; align-items:center; padding:4px 0 2px}
+  .hpgrid{display:grid; grid-template-columns:30px 56px 1fr 44px 1fr; gap:9px 11px; align-items:center; padding:4px 0 2px}
   .hpgrid input[type=checkbox]{margin:0; justify-self:center}
-  .hpgrid .hph{font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-faint); text-align:right}
+  .hpgrid .hph{font-size:11px; color:var(--ink-faint); text-align:right}
   .hpgrid .hph:first-child{text-align:left}
   .hpgrid .hpr{font-size:12px; color:var(--ink)}
   .hpgrid .numin{width:100%; min-width:0; padding:5px 8px}
@@ -280,19 +283,19 @@ internal static class DashboardHtml
   .picklist{overflow:auto; padding:4px 0}
   .pickrow{display:flex; align-items:center; gap:10px; padding:7px 14px; cursor:pointer; border-bottom:1px solid var(--line-soft)}
   .pickrow:hover{background:var(--panel2)}
-  .pickbadge{flex:none; font-size:9px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:2px 7px; min-width:58px; text-align:center}
+  .pickbadge{flex:none; font-size:11px; color:var(--ink-dim); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:2px 7px; min-width:58px; text-align:center}
   .pickbadge.tile{color:var(--poi); border-color:var(--poi)}
   .pickbadge.entity{color:var(--accent)}
   .pickbadge.mod{color:#26d9c0; border-color:#1c9e8c}
-  .pickcount{flex:none; font-size:10px; color:var(--ink-dim); font-family:inherit}
+  .pickcount{flex:none; font-size:11px; color:var(--ink-dim); font-family:inherit}
   .picknm{flex:none; font-weight:600; color:var(--ink); max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .picksub{flex:1; min-width:0; color:var(--ink-faint); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .pickrar{flex:none; font-size:10px; color:var(--rare)}
-  .pickempty{padding:24px 14px; color:var(--ink-faint); font-style:italic; text-align:center}
+  .pickrar{flex:none; font-size:11px; color:var(--rare)}
+  .pickempty{padding:24px 14px; color:var(--ink-faint); text-align:center}
   .pickfoot{padding:9px 14px; border-top:1px solid var(--line); color:var(--ink-faint); font-size:11px}
   /* Landmarks tab rows */
   .lmrow{display:flex; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid var(--line-soft)}
-  .lmbadge{flex:none; min-width:48px; text-align:center; font-size:9px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-dim); border:1px solid var(--line); border-radius:8px; padding:2px 6px}
+  .lmbadge{flex:none; min-width:48px; text-align:center; font-size:11px; color:var(--ink-dim); border:1px solid var(--line); border-radius:8px; padding:2px 6px}
   .lmbadge.user{color:var(--accent); border-color:var(--deep)}
   .lmbadge.hidden{color:var(--blood-bright); border-color:var(--blood)}
   .lmarea{flex:none; min-width:64px; font-size:11px; color:var(--ink-dim); font-family:"Consolas",monospace}
@@ -306,7 +309,7 @@ internal static class DashboardHtml
   .ipop-cell svg{width:20px; height:20px; display:block}
   .ipop-cell .cn{font-size:7px; line-height:1; color:var(--ink-faint); max-width:36px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .delbtn:hover{border-color:var(--blood-bright)}
-  .addbtn{font-family:inherit; font-size:11px; letter-spacing:.1em; color:var(--bright); background:transparent; border:1px dashed var(--deep); border-radius:3px; padding:8px 14px; cursor:pointer; width:100%; margin-top:4px}
+  .addbtn{font-family:inherit; font-size:11px; color:var(--bright); background:transparent; border:1px dashed var(--deep); border-radius:3px; padding:8px 14px; cursor:pointer; width:100%; margin-top:4px}
   .addbtn:hover{background:rgba(98,223,189,.07)}
 
   /* ── dashboard nav list ── */
@@ -317,30 +320,43 @@ internal static class DashboardHtml
   .navrow:not(.sel) .navbtn{color:var(--ink-faint)}
   .navname{flex:1; min-width:0; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:inherit; font-size:14px}
   .navrow.sel .navname{color:var(--bright)}
-  .navtag{font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint); border:1px solid var(--line-soft); border-radius:10px; padding:2px 8px; flex:none}
+  .navtag{font-size:11px; color:var(--ink-faint); border:1px solid var(--line-soft); border-radius:10px; padding:2px 8px; flex:none}
   .navdist{font-family:inherit; color:var(--ink-dim); font-size:13px; min-width:48px; text-align:right; flex:none}
   #mechanicCards{display:contents}
   #mechanicCards>*,#mechanicOptions{grid-column:1/-1; min-width:0}
-  .card{min-width:0; border-radius:12px; padding:18px 20px}
-  .card h3{color:var(--ink); text-transform:none; font-size:16px; letter-spacing:-.01em; font-weight:600; flex-wrap:wrap}
-  .card h3 .tag,.row .rl small,.row .rl.hint-row,.hint-row,#ruleInfo,.drsum{font-size:12px; letter-spacing:0; color:var(--ink-faint); font-weight:400}
-  .row .rl{font-size:14px}
-  .row{padding:13px 0}
-  .chip,.addbtn,input[type=search]{font:inherit; font-size:13px; letter-spacing:0; text-transform:none; border:1px solid var(--line); border-radius:7px; padding:8px 12px}
+  .card{min-width:0; border-color:var(--line-soft); padding:8px 12px 10px}
+  .card h3{color:var(--ink); font-size:13px; font-weight:600; flex-wrap:wrap; margin:0 0 4px}
+  .card h3 .tag,.row .rl small,.row .rl.hint-row,.hint-row,#ruleInfo,.drsum{font-size:12px; color:var(--ink-faint); font-weight:400}
+  .row{max-width:680px; min-height:30px; padding:4px 0; gap:12px}
+  .row .rl{font-size:13px}
+  .row .rl small{margin-top:0; line-height:1.35}
+  .row.hit{outline:1px solid var(--accent); outline-offset:2px}
+  .chip,.addbtn,input[type=search]{font:inherit; font-size:12px; border:1px solid var(--line); border-radius:3px; padding:4px 10px}
   .chip{background:var(--panel2)}
-  .chip.on{background:#193631; color:var(--bright); border-color:var(--deep)}
-  #drPick,#drPick:hover,.addbtn:hover{background:var(--accent); color:#10221f; font-weight:600}
-  button{cursor:pointer; transition:background .15s,color .15s}
+  .chip.on{background:#243f38; color:var(--bright); border-color:var(--deep)}
+  .addbtn{border-style:solid; background:var(--panel2); color:var(--ink)}
+  #drPick,#drPick:hover,.addbtn:hover{background:var(--deep); color:#fff}
+  .addbtn{padding:4px 10px!important}
+  .controls{margin-bottom:8px; gap:6px}
+  .grindnote small{display:block; font-size:inherit}
+  /* The long first card sits beside the shorter ones instead of leaving a hole. */
+  [data-view=settings] .card:first-child,[data-view=value] .card:nth-child(2){grid-row:span 3}
+  .numin{border-radius:3px; padding:3px 7px; color-scheme:dark}
+  button{cursor:pointer}
   button:hover{filter:brightness(1.14)}
-  :focus-visible,.sw:focus-within{outline:2px solid var(--accent); outline-offset:3px}
-  .sw{width:36px; height:20px}
-  .sw .knob{width:14px; height:14px}
-  .sw input:checked ~ .knob{transform:translateX(16px); background:#10221f; box-shadow:none}
+  :focus-visible,.sw:has(:focus-visible){outline:2px solid var(--accent); outline-offset:1px}
+  .tab:focus-visible{outline-offset:-2px}
+  .sw,.stylerow .sw{width:30px; height:16px}
+  .sw .knob,.stylerow .sw .knob{top:3px; left:3px; width:10px; height:10px; background:#aeb6c3}
+  .sw input:checked ~ .knob,.stylerow .sw input:checked ~ .knob{transform:translateX(14px); background:#0f1f1a; box-shadow:none}
   .sw input:checked ~ .track{background:var(--accent)}
-  .sw .track{background:#3a424f}
+  .sw .track{background:#3a414d; border-color:#6b7483}
+  .sw input:disabled ~ span{opacity:.4}
   .sw input{width:100%; height:100%; margin:0; z-index:1; cursor:pointer}
-  .vital .vlabel,.area-chip{letter-spacing:0; font-size:12px; text-transform:none}
-  .sect{font-size:11px; color:var(--ink-faint); letter-spacing:.1em; font-weight:600}
+  .saved{position:fixed; right:14px; bottom:12px; z-index:30; padding:4px 10px; border:1px solid var(--deep); border-radius:3px;
+    background:var(--panel2); font-size:12px; pointer-events:none}
+  .vital .vlabel,.area-chip{ font-size:12px;}
+  .sect{font-size:11px; color:var(--ink-faint); font-weight:600; margin:14px 0 6px}
   .tally .t .n{color:var(--ink)}
   .bar{height:6px; border:0; background:var(--line); border-radius:4px}
   .bar.hp>i{background:var(--blood-bright)}
@@ -350,14 +366,14 @@ internal static class DashboardHtml
   button:disabled{opacity:.55; cursor:default}
   #ruleSearch{flex:1; min-width:150px}
   #ruleInfo{margin:0 0 12px}
-  .drrow{margin:0; background:none; border:0; border-top:1px solid var(--line-soft); padding:12px 0}
-  .drhead{gap:12px; min-height:28px}
+  .drrow{margin:0; background:none; border:0; border-top:1px solid var(--line-soft); padding:3px 0}
+  .drhead{gap:10px; min-height:24px}
   .drhead:hover .drnm{color:var(--bright)}
   .drcaret,.drhead button{font:inherit; background:none; border:0; padding:3px; color:var(--ink-faint)}
-  .drhead .ordbtn{font-size:10px}
+  .drhead .ordbtn{font-size:11px}
   .drhead .dr-del:hover{color:var(--blood-bright)}
-  .drnm{width:26%; font-size:14px}
-  .drswatch,.drswatch svg{width:19px; height:19px}
+  .drnm{width:26%; font-size:13px; font-weight:500}
+  .drswatch,.drswatch svg{width:16px; height:16px}
   .filtered .drord,#mobileNav,#stats{display:none}
   .drbody,.card{overflow-wrap:anywhere}
   #atlasHlTable{container-type:inline-size}
@@ -372,29 +388,25 @@ internal static class DashboardHtml
     .atlasRule>:last-child{display:none}
   }
   .controls input,.drbody input,.row input,.row select{max-width:100%}
+  .mechrow .top,.modedit,.lmrow{flex-wrap:wrap}
+  .mechrow .top input.mname{min-width:90px}
   @media(max-width:1190px){
-    .body{grid-template-columns:202px minmax(0,1fr)}
+    .body{grid-template-columns:minmax(0,1fr)}
     #stats{display:block}
     aside{display:none}
-    aside.open{display:block; position:fixed; right:0; top:70px; bottom:0; width:270px; z-index:20; box-shadow:-16px 0 40px #0005}
+    aside.open{display:block; position:fixed; right:0; top:40px; bottom:0; width:260px; z-index:20; border-left-color:var(--line)}
   }
-  @media(max-width:800px){
-    header{padding:10px 14px}
-    .body{display:flex; flex-direction:column}
+  @media(max-width:640px){
+    .shell{grid-template-columns:minmax(0,1fr)}
     nav,.area-chip,.drbadges,.pageTitle{display:none}
-    main{flex:1}
-    #mobileNav{display:block; margin:12px 12px 0; padding:10px; font:inherit; font-weight:600;
-      color:var(--ink); background:var(--panel2); border:1px solid var(--line); border-radius:8px}
-    .view{padding:12px}
-    .card{padding:14px; overflow-x:auto}
+    #mobileNav{display:block; margin:8px 8px 0; padding:6px; font:inherit; font-weight:600;
+      color:var(--ink); background:var(--panel2); border:1px solid var(--line); border-radius:3px}
+    .view{padding:8px}
+    .card{overflow-x:auto}
     .drhead{gap:6px}
     .drnm{flex:1; width:auto}
     .drsum{display:none}
-    .drbody .top,.modedit,.lmrow{flex-wrap:wrap}
     #ruleSearch{flex-basis:100%}
-    .mark h1{font-size:15px}
-    .mark{gap:5px}
-    .conn{font-size:10px; gap:5px}
   }
 
 </style>
@@ -405,12 +417,12 @@ internal static class DashboardHtml
   <span>&#x2B06; Update available</span><span id="updateMsg" style="font-weight:400"></span><span style="margin-left:auto;text-decoration:underline">Download &rarr;</span>
 </a>
 <div class="shell">
+  <nav aria-label="Features">
+    <div class="navfind"><input type="search" id="navSearch" placeholder="Search settings (Ctrl+F)" aria-label="Search features and settings"></div>
+    <div id="navList"></div>
+  </nav>
   <header>
-    <div class="mark">
-      <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2">
-        <circle cx="16" cy="16" r="14"/><path d="M24 16a8 8 0 1 1-8-8M16 16 26 6"/><circle cx="16" cy="16" r="2"/><circle cx="9" cy="21" r="1.5"/>
-      </svg><h1>__APPNAME__</h1>
-    </div>
+    <h1 class="pageTitle">Display rules</h1>
     <div class="hgap"></div>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
     <button id="stats" class="chip" aria-controls="session" aria-expanded="false">Session</button>
@@ -418,7 +430,6 @@ internal static class DashboardHtml
   </header>
 
   <div class="body">
-    <nav aria-label="Dashboard"></nav>
     <aside id="session">
       <h2>Character</h2>
       <div class="vital">
@@ -475,7 +486,6 @@ internal static class DashboardHtml
 
     <main>
       <select id="mobileNav" aria-label="Dashboard page"></select>
-      <h2 class="pageTitle">Display rules</h2>
       <section class="view" data-view="filters">
         <div class="panel-grid">
           <div class="card" id="mechanicOptions" hidden><h3>Overlay</h3>
@@ -787,6 +797,7 @@ internal static class DashboardHtml
             <div id="atlasGroups"></div>
           </div>
         </div>
+        <span class="saved">&#10003; saved to config</span>
       </section>
 
       <section class="view" data-view="settings" hidden>
@@ -810,7 +821,9 @@ internal static class DashboardHtml
 
             <div class="row"><div class="rl">Show player blip<small>blue dot marking your own position</small></div>
               <label class="sw"><input type="checkbox" data-set="showPlayerBlip"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Always show overlay<small>draw even when PoE2 isn&rsquo;t focused (e.g. while tweaking this dashboard)</small></div>
+            <div class="row"><div class="rl">Open this window at start<small>on a monitor that does not hold the game; F12 always shows or hides it</small></div>
+              <label class="sw"><input type="checkbox" data-set="guiOpenAtStart"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Always show overlay<small>draw even when PoE2 isn&rsquo;t focused (e.g. while changing settings here)</small></div>
               <label class="sw"><input type="checkbox" data-set="alwaysShowOverlay"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide junk entities<small>suppress cosmetic / FX / daemon dots</small></div>
               <label class="sw"><input type="checkbox" data-set="hideJunk"><span class="track"></span><span class="knob"></span></label></div>
@@ -1029,28 +1042,29 @@ const mechanics={
   expedition:['Expedition','Logbook','Remnant','Runeforge'], incursion:['Incursion','WaygateDevice','Vaal Ruins'],
   monolith:['Monolith'], ritual:['Ritual'], shrine:['Metadata/Shrines/','Shrine'], strongbox:['StrongBoxes','Strongbox']
 };
+// [id, title, icon path, selector of the page's master on/off setting]. One item = group heading.
 const pages=[
   ['Radar'],
   ['filters','Display rules','M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2M10 4v4M6 10v4m8 2v4'],
-  ['campaign','Campaign','M4 20l5-8-3-5 5-4 8 3-5 5 5 7M3 20h3m11-2h4'],
-  ['guidance','Guidance','M9 18h6m-5 3h4M12 2a7 7 0 0 0-4 12c1 1 1 2 1 4h6c0-2 0-3 1-4a7 7 0 0 0-4-12z'],
+  ['campaign','Campaign','M4 20l5-8-3-5 5-4 8 3-5 5 5 7M3 20h3m11-2h4','[data-ar="enabled"]'],
+  ['guidance','Guidance','M9 18h6m-5 3h4M12 2a7 7 0 0 0-4 12c1 1 1 2 1 4h6c0-2 0-3 1-4a7 7 0 0 0-4-12z','[data-gd="enabled"]'],
   ['landmarks','Landmarks','M5 21V4l7-1 7 3v10l-7-3-7 1'],
   ['atlas','Atlas','M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17'],
   ['settings','Settings','M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0'],
   ['Economy'],
   ['value','Item Value','M3 9l5-6h8l5 6-9 12zM3 9h18M8 9l4 12 4-12-4-6z'],
-  ['stash','Stash & inventory','M3 4h18v16H3zM3 12h18M10 8h4m-4 8h4'],
-  ['exchange','Currency Exchange','M3 7h17l-4-4M21 17H4l4 4'],
+  ['stash','Stash & inventory','M3 4h18v16H3zM3 12h18M10 8h4m-4 8h4','[data-sv="enabled"]'],
+  ['exchange','Currency Exchange','M3 7h17l-4-4M21 17H4l4 4','[data-ce="enabled"]'],
   ['Mechanics'],
   ['abyss','Abyss','M3 4l9 4 9-4-9 17zM3 4l9 10 9-10'],
-  ['battlefield','Battlefield','M3 3l4 1 13 16m-5-1 5-5M21 3l-4 1-4 5m-4 5-5 6m0-6 5 5'],
+  ['battlefield','Battlefield','M3 3l4 1 13 16m-5-1 5-5M21 3l-4 1-4 5m-4 5-5 6m0-6 5 5','[data-set="battlefieldAdvisorEnabled"]'],
   ['breach','Breach','M8 3l-5 9 5 9m8-18 5 9-5 9M12 6l-2 6 2 6 2-6z'],
   ['delirium','Delirium','M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],
   ['essence','Essence','M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M7 15h10'],
-  ['expedition','Expedition','M3 21 16 8m-8-5q10 1 13 13L8 3z'],
+  ['expedition','Expedition','M3 21 16 8m-8-5q10 1 13 13L8 3z','[data-exp="enabled"]'],
   ['incursion','Incursion','M3 21h18M5 21V9l7-6 7 6v12M9 21V11l3-3 3 3v10'],
-  ['monolith','Monoliths','M6 21 8 6l4-4 4 4 2 15zM12 2v19'],
-  ['ritual','Ritual','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z'],
+  ['monolith','Monoliths','M6 21 8 6l4-4 4 4 2 15zM12 2v19','[data-mono="enabled"]'],
+  ['ritual','Ritual','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z','[data-ra="enabled"]'],
   ['shrine','Shrines','M4 21h16M8 17h8m-6 0-3-6h10l-3 6m-2-9V2M5 4l2 3m12-3-2 3'],
   ['strongbox','Strongboxes','M3 10V7q0-3 3-3h12q3 0 3 3v13H3zM3 10h18m-11 0v4h4v-4']
 ];
@@ -1061,22 +1075,38 @@ function syncLoot(){
 function initNavigation(){
   const mobile=$('#mobileNav');
   let group;
-  for(const [id,title,path] of pages){
+  for(const [id,title,path,master] of pages){
     if(!title){
       group=document.createElement('optgroup');
       group.label=id;
       mobile.append(group);
     }else group.append(new Option(title,id));
     const el=document.createElement(title?'button':'h2');
+    let item=el;
     if(title){
+      item=document.createElement('div');
+      item.className='navitem';
+      item.append(el);
       el.className='tab';
       el.dataset.tab=id;
       el.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+path+'"/></svg>';
       el.onclick=()=>selectPage(id,title);
     }
     el.append(title||id);
-    $('nav').append(el);
+    if(master){
+      item.insertAdjacentHTML('beforeend','<label class="sw"><input type="checkbox" disabled><span class="track"></span><span class="knob"></span></label>');
+      const box=item.querySelector('input');
+      box.dataset.master=master;
+      box.setAttribute('aria-label',title+' on or off');
+      box.parentElement.title='Turn '+title+' on or off';
+      // Drive the page's own switch, so every setting keeps a single save path.
+      box.onchange=()=>{ const source=$(master); source.checked=box.checked; source.dispatchEvent(new Event('change',{bubbles:true})); };
+    }
+    $('#navList').append(item);
   }
+  $('#navList').insertAdjacentHTML('beforeend','<div class="navnone" hidden>No matching setting</div>');
+  document.addEventListener('change',syncMasters);
+  initNavSearch();
   mobile.onchange=()=>$('[data-tab="'+mobile.value+'"]').click();
   $('#stats').onclick=()=>{
     const open=$('aside').classList.toggle('open');
@@ -1089,6 +1119,61 @@ function initNavigation(){
   $('#lootToggle').onchange=()=>lootChip?.click();
   selectPage('filters','Display rules');
 }
+let settingsLoaded=false;
+function syncMasters(){
+  $$('[data-master]').forEach(box=>{
+    box.checked=$(box.dataset.master).checked;
+    box.disabled=!(box.dataset.master.startsWith('[data-exp=')?expSettings:settingsLoaded);
+  });
+}
+/* Headings and setting rows of a page, for the search box. */
+function pageRows(id){
+  const inFilters=mechanics[id]||id==='exchange'||id==='stash';
+  return $$(inFilters?'[data-page="'+id+'"]':'[data-view="'+id+'"]')
+    .flatMap(el=>[...(el.matches('.row')?[el]:[]),...el.querySelectorAll('h3,.row')])
+    .filter(el=>id!=='filters'||!el.closest('[data-page]'));
+}
+const rowMatches=(el,q)=>((el.matches('.row')?el.querySelector('.rl'):el)?.textContent||'').toLowerCase().includes(q);
+function initNavSearch(){
+  const search=$('#navSearch');
+  const shown=()=>$$('.tab').filter(t=>!t.parentElement.hidden);
+  search.oninput=()=>{
+    const q=search.value.trim().toLowerCase();
+    let heading, any=false;
+    for(const el of $('#navList').children){
+      if(el.matches('h2')){ heading=el; el.hidden=true; continue; }
+      const tab=el.querySelector('.tab');
+      if(!tab) continue;
+      el.hidden=!(tab.textContent.toLowerCase().includes(q)||pageRows(tab.dataset.tab).some(r=>rowMatches(r,q)));
+      if(!el.hidden){ heading.hidden=false; any=true; }
+    }
+    $('.navnone').hidden=any;
+  };
+  search.onkeydown=e=>{
+    if(e.key==='Enter') shown()[0]?.click();
+    else if(e.key==='ArrowDown'){ e.preventDefault(); shown()[0]?.focus(); }
+    else if(e.key==='Escape'){ search.value=''; search.oninput(); }
+  };
+  $('#navList').onkeydown=e=>{
+    if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
+    const tabs=shown(), i=tabs.indexOf(e.target.closest('.navitem')?.querySelector('.tab'));
+    if(i<0) return;
+    e.preventDefault();
+    (tabs[i+(e.key==='ArrowDown'?1:-1)]||(e.key==='ArrowUp'?search:tabs[i])).focus();
+  };
+  document.addEventListener('keydown',e=>{
+    if(e.ctrlKey&&e.key.toLowerCase()==='f'&&search.offsetParent){ e.preventDefault(); search.focus(); search.select(); }
+  });
+}
+/* Jump to the setting that made the search list this page. */
+function showSearchHit(id,title){
+  $$('.row.hit').forEach(r=>r.classList.remove('hit'));
+  const q=$('#navSearch').value.trim().toLowerCase();
+  if(!q||title.toLowerCase().includes(q)) return;
+  const hit=pageRows(id).find(r=>rowMatches(r,q));
+  hit?.classList.add('hit');
+  hit?.scrollIntoView({block:'center'});
+}
 function selectPage(id,title){
   activeTab=id;
   $('#mobileNav').value=id;
@@ -1097,7 +1182,7 @@ function selectPage(id,title){
   const view=terms||economyCard?'filters':id;
   $$('.tab').forEach(t=>{
     t.classList.toggle('on',t.dataset.tab===id);
-    t.setAttribute('aria-pressed',t.dataset.tab===id);
+    if(t.dataset.tab===id) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current');
   });
   $$('.view').forEach(v=>v.hidden=v.dataset.view!==view);
   $('.pageTitle').textContent=title;
@@ -1120,6 +1205,7 @@ function selectPage(id,title){
     renderDrules();
   }
   $('.view:not([hidden])').scrollTop=0;
+  showSearchHit(id,title);
   if(id==='settings'||id==='value'||id==='guidance'||economyCard||terms) loadSettings();
   if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
@@ -1140,8 +1226,10 @@ async function tick(){
     try{ grind = await getJSON('/api/grind'); renderGrind(); }catch(e){}
     renderState();
     if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
-    if(activeTab==='expedition') pollExpedition(false);
-    if(activeTab==='campaign'||activeTab==='ritual') pollAutoRadar();
+    if(!settingsLoaded) loadSettings();
+    if(activeTab==='expedition'||!expSettings) pollExpedition(false);
+    pollAutoRadar();   // the in-game menu can change these too
+    syncMasters();
   }catch(e){ setConn(false); }
 }
 
@@ -1171,6 +1259,7 @@ async function loadSettings(){
     renderGuidance(s.guidance);
     renderGrindCfg();
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderRitualAdvisor(); renderItemHighlights(); renderRareScoring(); renderWaystone();
+    settingsLoaded=true; syncMasters();
   }catch(e){}
 }
 
@@ -2604,7 +2693,7 @@ function wireExpedition(){
 initNavigation();
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
-tick(); setInterval(tick, 1000);
+tick(); setInterval(()=>{ if(!document.hidden) tick(); }, 1000); // idle while the window is hidden
 checkVersion();
 </script>
 </body>

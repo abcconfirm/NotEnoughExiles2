@@ -43,11 +43,11 @@ async function check(browser) {
   await page.waitForSelector('.drrow');
   const tabs = await page.locator('.tab').all();
   assert.equal(tabs.length, 20);
-  for (const width of [1440, 1024, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of [[1440, 900], [1024, 900], [768, 900], [700, 500], [390, 900]]) {
+    await page.setViewportSize({ width, height });
     for (const tab of tabs) {
       const id = await tab.getAttribute('data-tab');
-      if (width <= 800) await page.selectOption('#mobileNav', id);
+      if (width <= 640) await page.selectOption('#mobileNav', id);
       else await tab.click();
       assert.equal(await page.locator('.view:visible').count(), 1);
       assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), id);
@@ -68,6 +68,35 @@ async function check(browser) {
       if (id === 'guidance') assert(await page.isVisible('[data-gd="enabled"]'));
     }
   }
+  // Feature list: a toggle drives the page's own switch, search finds single settings.
+  await page.setViewportSize({ width: 1024, height: 700 });
+  assert.equal(await page.locator('[data-master]:enabled').count(), 8);
+  const box = page.getByLabel('Currency Exchange on or off');
+  const sources = await page.locator('[data-master]').evaluateAll(els => els.map(el => document.querySelectorAll(el.dataset.master).length));
+  assert(sources.every(n => n === 1));
+  const masterSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await box.check();
+  assert.equal((await masterSave).postDataJSON().currencyExchange.enabled, true);
+  assert(await page.locator('[data-ce="enabled"]').isChecked());
+  await page.click('[data-tab="monolith"]');
+  await page.check('[data-mono="enabled"]');
+  assert(await page.getByLabel('Monoliths on or off').isChecked());
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('voice volume');
+  assert.deepEqual(await page.locator('.tab:visible').allInnerTexts(), ['Guidance']);
+  assert.equal(await page.locator('#navList h2:visible').count(), 1);
+  await page.keyboard.press('Enter');
+  assert.match(await page.locator('.row.hit').innerText(), /Voice volume/);
+  await page.fill('#navSearch', 'no such setting');
+  assert(await page.isVisible('.navnone'));
+  await page.focus('#navSearch');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.tab:visible').count(), 20);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), 'campaign');
+  await page.setViewportSize({ width: 390, height: 900 });
   await page.selectOption('#mobileNav', 'atlas');
   const mode = page.locator('#atlasArrowMode');
   const arrow = tag => page.getByLabel('Arrow ' + tag, { exact: true });

@@ -172,13 +172,17 @@ the verified task branch push and hand their commit to the parent.
   markers + world-space HP bars + player blip + HUD. Drawn only when PoE2 is focused. Icon
   shape/color/opacity/size per item, metadata-matched "mechanic" overrides, and HP-bar geometry are
   config-driven via `RadarSettings.Styles` / `.HpBars` (defaults mirror the old hardcoded look) and
-  editable live in the Console Settings tab. HP-bar rarity is signaled by scaling border weight.
+  editable live in the settings window. HP-bar rarity is signaled by scaling border weight.
   Icon *shapes* are named SVGs from `Overlay/IconLibrary.cs` — built-in set materialized to an
   `icons/` folder next to the exe on first run (sibling of `config/`); any `*.svg` dropped there
   (single/multi `<path>`) overrides a built-in or adds a new icon. `Overlay/SvgPath.cs` parses each
   path `d` (M/L/H/V/C/S/Q/T/Z + A→cubic) into figures the renderer normalizes (viewBox→unit) and
   caches as an `ID2D1PathGeometry` per name.
 - `Overlay/TerrainBitmap.cs` — bakes the walkable grid into a bitmap, rebuilt per area.
+- `Gui/DashboardWindow.cs` — the settings window: raw Win32 window on its own STA thread that hosts the
+  dashboard (`Web/DashboardHtml.cs`) through WebView2; closing hides it, a missing runtime falls back to
+  the browser. Placement and navigation rules live in `Gui/WindowRules.cs`. In the dashboard's `pages`
+  list the fourth entry is the master switch shown next to a feature.
 - `Web/ApiServer.cs` — read-only HTTP API on `localhost:7777` (`/state`, `/entities`, `/landmarks`,
   `/api/icons` — the icon library for the dashboard's SVG-preview shape pickers).
 

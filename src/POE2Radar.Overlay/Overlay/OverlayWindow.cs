@@ -47,7 +47,9 @@ public sealed class OverlayWindow : IDisposable
     public Action<int, int>? OnClientClick;
 
     private const uint WmTrayCallback = OverlayNative.WM_APP + 1;
-    private const uint MenuExitId = 1;
+    private const uint MenuExitId = 1, MenuSettingsId = 2;
+    /// <summary>Raised when the user picks the settings entry in the tray menu.</summary>
+    public Action? OnOpenSettings;
     private bool _trayAdded;
 
     private ID2D1Factory? _d2dFactory;
@@ -150,7 +152,7 @@ public sealed class OverlayWindow : IDisposable
             uFlags           = OverlayNative.NIF_MESSAGE | OverlayNative.NIF_ICON | OverlayNative.NIF_TIP,
             uCallbackMessage = WmTrayCallback,
             hIcon            = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION),
-            szTip            = $"{RuntimeIdentity.Name} — right-click to Exit",
+            szTip            = $"{RuntimeIdentity.Name} — click for settings or Exit",
             szInfo           = "",
             szInfoTitle      = "",
         };
@@ -173,6 +175,7 @@ public sealed class OverlayWindow : IDisposable
     {
         var menu = OverlayNative.CreatePopupMenu();
         if (menu == 0) return;
+        OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuSettingsId, "Open settings");
         OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuExitId, $"Exit {RuntimeIdentity.Name}");
         OverlayNative.GetCursorPos(out var pt);
         OverlayNative.SetForegroundWindow(_hwnd); // standard tray-menu idiom so it dismisses correctly
@@ -180,6 +183,7 @@ public sealed class OverlayWindow : IDisposable
             OverlayNative.TPM_RIGHTBUTTON | OverlayNative.TPM_RETURNCMD, pt.X, pt.Y, 0, _hwnd, 0);
         OverlayNative.DestroyMenu(menu);
         if (cmd == (int)MenuExitId) OverlayNative.PostQuitMessage(0);
+        else if (cmd == (int)MenuSettingsId) OnOpenSettings?.Invoke();
     }
 
     private unsafe void RegisterWindowClass()

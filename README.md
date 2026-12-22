@@ -16,16 +16,20 @@ writes memory or sends input.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.
 - **Mapping tools:** dangerous monster mods, Waystone and Tablet analyzer, session tracker, and prompts with an optional voice when a Ritual or boss is done or something valuable drops.
-- **Customization:** display rules, colors and your own SVG icons, edited live in the web dashboard.
+- **Customization:** display rules, colors and your own SVG icons, edited live in the settings window.
 
-Several helpers are experimental and off by default. Turn them on in the dashboard.
+Several helpers are experimental and off by default. Turn them on in the settings window.
 
 ## Download
 
 1. Download [POE2Radar.exe](https://github.com/abcconfirm/POE2Radar/releases/latest/download/POE2Radar.exe)
    into its own writable folder. No .NET installation is needed.
 2. Start Path of Exile 2, then run the overlay as Administrator.
-3. Press **F12** in game to open the dashboard at `http://localhost:7777`.
+3. The settings window opens on a monitor that does not hold the game. Press **F12** in game to show or
+   hide it, or use the tray icon. With one monitor it opens only when you ask for it.
+
+Closing the settings window only hides it. It needs the Microsoft Edge WebView2 Runtime, which Windows 11
+includes. Without it, F12 opens the same page at `http://localhost:7777` in your browser.
 
 Windows SmartScreen or antivirus software may warn because the executable has no Windows code-signing
 certificate and reads game memory.
@@ -47,7 +51,7 @@ installed version starts normally.
 | F7 | Clear routes |
 | F9 | Exit (also in the tray icon menu) |
 | F10 | Same as F6 on the Atlas |
-| F12 | Open the dashboard |
+| F12 | Show or hide the settings window (also in the tray icon menu) |
 
 ## Build from source
 

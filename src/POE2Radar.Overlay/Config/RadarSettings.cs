@@ -65,6 +65,10 @@ public sealed class RadarSettings
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
 
+    // ── Settings window: shown at start on a monitor without the game, at its last position. ──
+    public bool GuiOpenAtStart { get; set; } = true;
+    public GuiWindowSettings? GuiWindow { get; set; }
+
     // ── Overlay render/present rate (Hz). The overlay redraws + UpdateLayeredWindow-blits at this
     //    rate; lower = less CPU/GPU tax on the game (the blit cost is proportional to resolution).
     //    0 = AUTO: match the refresh rate of the monitor the game is on (re-detected ~1/s) — recommended,
@@ -387,6 +391,9 @@ public sealed class RadarSettings
         }
     }
 }
+
+/// <summary>Last position of the settings window in physical screen pixels.</summary>
+public sealed record GuiWindowSettings(int X, int Y, int Width, int Height, bool Maximized);
 
 /// <summary>
 /// A named Atlas colour group (#7): a set of map display names that all draw in one ring/label colour,

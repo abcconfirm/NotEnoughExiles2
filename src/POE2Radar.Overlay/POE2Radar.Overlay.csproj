@@ -12,6 +12,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- Local build version. The local release script sets Version and enables updates for release binaries. -->
     <Version>0.20.2</Version>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <DefineConstants Condition="'$(RadarRelease)' == 'true' and '$(PublishSingleFile)' == 'true'">$(DefineConstants);AUTO_UPDATE</DefineConstants>
   </PropertyGroup>
 
@@ -32,8 +33,17 @@
     <PackageReference Include="Vortice.Direct2D1" Version="3.*" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.*" />
     <PackageReference Include="Vortice.DirectComposition" Version="3.*" />
+    <!-- Hosts the dashboard in the settings window. An older SDK keeps older installed runtimes usable. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" PrivateAssets="contentfiles;analyzers;build;buildTransitive" />
     <!-- WIC bindings (Vortice.WIC namespace) ship inside Vortice.Direct2D1 — no separate package. -->
   </ItemGroup>
+
+  <!-- The package also references its WinForms and WPF controls; only the core API is used. -->
+  <Target Name="DropWebView2Controls" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.WinForms' Or '%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="Web\default_watched.json" />
