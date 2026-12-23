@@ -395,7 +395,7 @@ internal static class DashboardHtml
             <div class="row"><div class="rl">Campaign rewards<small>Passives, permanent bonuses and quest rewards</small></div><label class="sw"><input type="checkbox" data-ar="rewards"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Mechanics</div><label class="sw"><input type="checkbox" data-ar="mechanics"><span class="track"></span><span class="knob"></span></label></div>
 
-            <p class="hint-row">Manual route choices remain available. F7 clears routes in the current instance; toggling Auto-Radar or Ritual grind again resumes discovery.</p>
+            <p class="hint-row">Manual route choices remain available. <span data-hk-label="clearTargets">F7</span> clears routes in the current instance; toggling Auto-Radar or Ritual grind again resumes discovery.</p>
           </div>
       <section data-page="expedition" hidden>
           <div class="group" data-part="Planner">
@@ -611,7 +611,7 @@ internal static class DashboardHtml
               Click a row to highlight matching maps. Route draws a path independently.
               Off-screen arrows can follow highlights or use the Arrow column. Switching modes keeps your custom list.
               Click any column header to sort.
-              Hover a tile in-game + press <b>F10</b> to inspect it.
+              Hover a tile in-game + press <b data-hk-label="atlasPick">F10</b> to inspect it.
             </div>
 
             <!-- quick presets -->
@@ -698,12 +698,24 @@ internal static class DashboardHtml
           </div>
           <div class="group" data-part="General">
             <h3>Window &amp; performance</h3>
-            <div class="row"><div class="rl">Open this window at start<small>Use a separate monitor when available. F12 shows or hides this window. Closing it quits the overlay.</small></div>
+            <div class="row"><div class="rl">Open this window at start<small>Use a separate monitor when available. <span data-hk-label="settingsWindow">F12</span> shows or hides this window. Closing it quits the overlay.</small></div>
               <label class="sw"><input type="checkbox" data-set="guiOpenAtStart"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Always show overlay<small>Keep drawing when another window has focus.</small></div>
               <label class="sw"><input type="checkbox" data-set="alwaysShowOverlay"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Hide overlay on stream<small>Screen recordings and streams do not show the overlay or this window. Windows 10 2004 or newer.</small></div>
+              <label class="sw"><input type="checkbox" data-set="hideFromCapture"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Overlay FPS cap<small>Use 0 for automatic (up to 60 FPS) or set a limit from 15 to 360.</small></div>
               <input class="numin" type="number" step="1" min="0" max="360" data-set="fpsCap"></div>
+            <div class="row"><div class="rl">Add path target<small>Adds the nearest navigation target outside the Atlas.</small></div>
+              <select class="numin" style="width:100px" data-hk="addTarget"></select></div>
+            <div class="row"><div class="rl">Clear path targets</div>
+              <select class="numin" style="width:100px" data-hk="clearTargets"></select></div>
+            <div class="row"><div class="rl">Atlas route tile<small>Inspect the hovered tile and set route START / END.</small></div>
+              <select class="numin" style="width:100px" data-hk="atlasPick"></select></div>
+            <div class="row"><div class="rl">Quit overlay<small>None uses the tray menu instead.</small></div>
+              <select class="numin" style="width:100px" data-hk="quit"></select></div>
+            <div class="row"><div class="rl">Settings window<small>None uses the tray menu instead.</small></div>
+              <select class="numin" style="width:100px" data-hk="settingsWindow"></select></div>
           </div>
           <div class="group" data-part="Navigation" id="routePanel">
             <h3 class="top">Route targets <span class="tag" id="routeCount"></span></h3>
@@ -712,7 +724,7 @@ internal static class DashboardHtml
               <button id="routeClear" disabled>Clear routes</button>
             </div>
             <div id="routeList"></div>
-            <p class="hint-row">F6 adds the nearest target. F7 clears routes. Set automatic routes under Campaign or Ritual.</p>
+            <p class="hint-row"><span data-hk-label="addTarget">F6</span> adds the nearest target. <span data-hk-label="clearTargets">F7</span> clears routes. Set automatic routes under Campaign or Ritual.</p>
           </div>
           <div class="group" data-part="Navigation">
             <h3>Routes &amp; objectives</h3>
@@ -1291,6 +1303,11 @@ async function loadSettings(){
     gi = s.groundItems || {};
     hover = s.hoverPrice || {};
     sv = s.stashValue || {};
+    hotkeys = s.hotkeys || null;
+    if(hotkeys){
+      $$('[data-hk]').forEach(el=>{ if(hotkeys[el.dataset.hk]!==undefined) el.value=hotkeys[el.dataset.hk]; });
+      updateHotkeyLabels();
+    }
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
     ra = s.ritualAdvisor || {};
@@ -1882,6 +1899,40 @@ function wireSettings(){
     const k=el.dataset.set;
     if(el.type==='checkbox') el.onchange=()=>saveSetting(k,el.checked);
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)) saveSetting(k,v); };
+  });
+}
+const HK_KEYS=['None','F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12',
+  'Insert','Home','End','PageUp','PageDown','Pause',
+  'Numpad0','Numpad1','Numpad2','Numpad3','Numpad4','Numpad5','Numpad6','Numpad7','Numpad8','Numpad9'];
+let hotkeys=null;
+function updateHotkeyLabels(){
+  $$('[data-hk-label]').forEach(el=>{ const v=hotkeys?.[el.dataset.hkLabel]; if(v) el.textContent=v; });
+}
+function notifyHotkeyRejected(el,prev){
+  el.value=prev[el.dataset.hk]||'';
+  const notice=$('.notice');
+  notice.classList.add('error');
+  notice.textContent='This key is already in use.';
+  clearTimeout(notice.timer);
+  notice.timer=setTimeout(()=>notice.textContent='',4500);
+}
+function wireHotkeys(){
+  $$('[data-hk]').forEach(el=>{
+    el.replaceChildren(...HK_KEYS.map(k=>new Option(k,k)));
+    el.onchange=async()=>{
+      if(!hotkeys) return;
+      const prev={...hotkeys};
+      const next={...hotkeys,[el.dataset.hk]:el.value};
+      try{
+        const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hotkeys:next})});
+        const j=await response.json();
+        if(!response.ok || !(j.applied||[]).includes('hotkeys')){ notifyHotkeyRejected(el,prev); return; }
+        hotkeys=j.settings?.hotkeys||next;
+        $$('[data-hk]').forEach(sel=>{ if(hotkeys[sel.dataset.hk]!==undefined) sel.value=hotkeys[sel.dataset.hk]; });
+        updateHotkeyLabels();
+        notifySave(true);
+      }catch{ el.value=prev[el.dataset.hk]||''; notifySave(false); }
+    };
   });
 }
 
@@ -2772,8 +2823,8 @@ async function saveExpedition(payload){
   try{
     const r = await fetch('/api/expedition/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||expSettings)});
     const j = await r.json();
-    if(j && j.settings){ expSettings = j.settings; }
-    notifySave(r.ok);
+    if(j && j.settings){ expSettings = j.settings; renderExpeditionControls(); }
+    notifySave(r.ok && (!j || j.ok !== false));
     pollExpedition(false);
   }catch(e){}
 }
@@ -2947,7 +2998,7 @@ function wireExpedition(){
 }
 
 initNavigation();
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance(); wireCharacter();
+wireSettings(); wireHotkeys(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance(); wireCharacter();
 loadIcons().then(loadFilters);
 tick(); setInterval(()=>{ if(!document.hidden) tick(); }, 1000); // idle while the window is hidden
 checkVersion(); setInterval(()=>{ if(!document.hidden) checkVersion(); }, 3000);

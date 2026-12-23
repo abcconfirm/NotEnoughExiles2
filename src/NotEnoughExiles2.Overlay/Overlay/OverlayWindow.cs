@@ -32,6 +32,7 @@ public sealed class OverlayWindow : IDisposable
     private nint _hwnd;
     private nint _hInstance;
     private OverlayNative.WndProc _wndProcDelegate = null!;
+    private bool _captureHidden, _captureApplied, _captureAppliedHidden;
 
     // Click-through state. The window is created WS_EX_TRANSPARENT (clicks pass through to PoE).
     // RadarApp flips this only while the cursor is over a panel collapse control.
@@ -137,8 +138,26 @@ public sealed class OverlayWindow : IDisposable
             _hwnd = CreateOverlayHwnd(gpu: false);
             InitializeDirect2D();
         }
+        ApplyCaptureAffinity();
         OverlayNative.ShowWindow(_hwnd, OverlayNative.SW_SHOW);
         AddTrayIcon();
+    }
+
+    /// <summary>Exclude this window from screen capture (WDA_EXCLUDEFROMCAPTURE).</summary>
+    public void SetCaptureHidden(bool hidden)
+    {
+        _captureHidden = hidden;
+        ApplyCaptureAffinity();
+    }
+
+    private void ApplyCaptureAffinity()
+    {
+        if (_hwnd == 0 || _captureApplied && _captureAppliedHidden == _captureHidden) return;
+        _captureApplied = true;
+        _captureAppliedHidden = _captureHidden;
+        if (!OverlayNative.SetWindowDisplayAffinity(_hwnd,
+                _captureHidden ? OverlayNative.WDA_EXCLUDEFROMCAPTURE : OverlayNative.WDA_NONE))
+            Console.Error.WriteLine($"Hide on stream unavailable for overlay window (Windows 10 2004 or newer required; error {Marshal.GetLastPInvokeError()}).");
     }
 
     /// <summary>Add a system-tray icon so users have an obvious way to quit (right-click → Exit).</summary>

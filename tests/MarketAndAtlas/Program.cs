@@ -524,6 +524,7 @@ PanelMapRegression.Run();
 BossRoomRoutingChecks.Run();
 WindowRulesTests.Run(Check);
 ApiServerTests.Run(Check);
+HotkeyTests.Run(Check);
 DataFolderTests.Run(Check);
 AtlasPerspectiveTests.Run(Check);
 AtlasSearchTests.Run(Check);

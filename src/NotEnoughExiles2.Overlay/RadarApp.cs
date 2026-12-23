@@ -201,8 +201,9 @@ public sealed class RadarApp : IDisposable
 
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
-    private bool _f6Down, _f10Down, _f12Down;
-    private int _expHotkeyDown;
+    private bool _addDown, _clearDown, _clearBlocked, _atlasDown, _settingsDown, _quitDown, _expHotkeyDown;
+    private int _addVk, _clearVk, _atlasVk, _settingsVk, _quitVk, _expHotkeyVk;
+    private bool _appliedHideFromCapture;
     // Manual route workflow (manual, no memory-marker dependency): 1st F6/F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
     // survive pan/zoom and the tiles going off-screen. Written by F6/F10 (render thread), read by UpdateAtlas
@@ -314,8 +315,6 @@ public sealed class RadarApp : IDisposable
     // at the palette size so colors stay distinct (and per-tick planning stays bounded). On a zone
     // change the selection is cleared, then the persistent auto-nav patterns re-select matching
     // targets in the new zone.
-    private const int AddNearestVk = 0x75; // F6
-    private const int ClearPathsVk = 0x76; // F7
     private const string RitualRoute = "ritual-tour";
     private NavTarget[] _ritualStops = [];
     private RitualGrindPlanner.Tour? _ritualTour;
@@ -376,6 +375,12 @@ public sealed class RadarApp : IDisposable
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
+        _addVk = HotkeySettings.VirtualKey(_settings.Hotkeys.AddTarget);
+        _clearVk = HotkeySettings.VirtualKey(_settings.Hotkeys.ClearTargets);
+        _atlasVk = HotkeySettings.VirtualKey(_settings.Hotkeys.AtlasPick);
+        _settingsVk = HotkeySettings.VirtualKey(_settings.Hotkeys.SettingsWindow);
+        _quitVk = HotkeySettings.VirtualKey(_settings.Hotkeys.Quit);
+        _expHotkeyVk = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
         Console.WriteLine($"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
         _live = new Poe2Live(reader, gameStateSlot);
@@ -401,6 +406,7 @@ public sealed class RadarApp : IDisposable
             if (rw > 0 && rh > 0) { initW = rw; initH = rh; }
         }
         _window = OverlayWindow.Create(_settings.UseGpuOverlay, initW, initH);
+        _window.SetCaptureHidden(_settings.HideFromCapture);
         _renderer = new OverlayRenderer(_window);
         // Only the overlay’s own panel controls can receive clicks.
         _window.OnClientClick = OnOverlayClick;
@@ -747,10 +753,13 @@ public sealed class RadarApp : IDisposable
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         _gui = new Gui.DashboardWindow(_settings, _api.Address,
             DataFolder.WebView, () => _gameHwnd, () => RequestShutdown("settings window closed"));
+        _gui.SetCaptureHidden(_settings.HideFromCapture);
+        _appliedHideFromCapture = _settings.HideFromCapture;
         _window.OnOpenSettings = _gui.Open;
-        Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "
-                          + "F9=quit  F12=settings window");
-        Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
+        var hk = _settings.Hotkeys;
+        Console.WriteLine($"Hotkeys: {hk.AddTarget}=add nearest path target outside Atlas  {hk.ClearTargets}=clear path targets  "
+                          + $"{hk.Quit}=quit  {hk.SettingsWindow}=settings window");
+        Console.WriteLine($"         {hk.AddTarget}/{hk.AtlasPick} (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to the Console page for filters) and set route START->END (3rd press resets)");
     }
 
@@ -1535,6 +1544,12 @@ public sealed class RadarApp : IDisposable
     {
         var t0 = System.Diagnostics.Stopwatch.GetTimestamp();   // no per-frame Stopwatch allocation
         HandleHotkeys();
+        if (_settings.HideFromCapture != _appliedHideFromCapture)
+        {
+            _appliedHideFromCapture = _settings.HideFromCapture;
+            _window.SetCaptureHidden(_appliedHideFromCapture);
+            _gui.SetCaptureHidden(_appliedHideFromCapture);
+        }
 
         var realActive = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         // While PoE2 is unfocused the overlay is invisible. After pushing one clearing frame on
@@ -2809,40 +2824,53 @@ public sealed class RadarApp : IDisposable
         return 0xFFFFFFFFu;
     }
 
-    /// <summary>Poll overlay hotkeys: F9 quit, F12 settings window, F6/F7 path targets.
+    /// <summary>Poll overlay hotkeys (configurable; defaults F9 quit, F12 settings, F6/F7 path targets).
     /// Map calibration is web-config-only (no in-game keys, to avoid accidental presses).</summary>
     private void HandleHotkeys()
     {
-        // F9 quits the overlay (besides the tray-icon Exit).
-        if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown("F9"); }
+        var hk = _settings.Hotkeys;
 
-        // F12 shows or hides the settings window — only while PoE2 is the foreground window, once per
-        // press. The window is ours; nothing is sent to the game.
-        bool f12 = Down(0x7B);
-        if (f12 && !_f12Down && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _gui.Toggle();
-        _f12Down = f12;
+        // Quit (besides the tray-icon Exit).
+        if (EdgeHotkey(HotkeySettings.VirtualKey(hk.Quit), ref _quitDown, ref _quitVk))
+        { Console.WriteLine($"\n{hk.Quit} — exiting."); RequestShutdown(hk.Quit); }
+
+        // Settings window toggles — only while PoE2 is the foreground window, once per press.
+        if (EdgeHotkey(HotkeySettings.VirtualKey(hk.SettingsWindow), ref _settingsDown, ref _settingsVk) &&
+            _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _gui.Toggle();
 
         var expKey = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
-        var pressed = expKey != 0 && Down(expKey);
-        if (pressed && _expHotkeyDown != expKey && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd &&
+        if (EdgeHotkey(expKey, ref _expHotkeyDown, ref _expHotkeyVk) && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd &&
             _settings.Expedition.Enabled && _expSnap.HasEncounter && !_expSnap.Detonated)
             _ = StartExpeditionSearch();
-        _expHotkeyDown = pressed ? expKey : 0;
 
         // A held key must never advance from START to END or reset the route.
-        bool f6 = Down(AddNearestVk), f10 = Down(0x79);
-        bool add = f6 && !_f6Down, inspect = f10 && !_f10Down;
-        _f6Down = f6;
-        _f10Down = f10;
+        bool add = EdgeHotkey(HotkeySettings.VirtualKey(hk.AddTarget), ref _addDown, ref _addVk);
+        bool inspect = EdgeHotkey(HotkeySettings.VirtualKey(hk.AtlasPick), ref _atlasDown, ref _atlasVk);
+        int clearVk = HotkeySettings.VirtualKey(hk.ClearTargets);
+        bool clearDown = clearVk != 0 && Down(clearVk);
+        bool clearWasDown = _clearDown;
+        _clearDown = clearDown;
+        if (clearVk != _clearVk) { _clearVk = clearVk; _clearBlocked = clearDown; }
+        else if (clearWasDown && !clearDown) _clearBlocked = false;
         if (inspect || (add && _inGameStateForApi != 0 && _atlas.IsAtlasOpen(_inGameStateForApi)))
             AtlasRoutePick();
         else if (add)
             AddNearestPathTarget();
-        else if (Down(ClearPathsVk) && DateTime.UtcNow >= _nextClearAt)
+        else if (clearDown && !_clearBlocked && DateTime.UtcNow >= _nextClearAt)
         {
             ClearPathTargets();
             _nextClearAt = DateTime.UtcNow.AddMilliseconds(300);
         }
+    }
+
+    /// <summary>Rising-edge check that ignores a key swapped in while already held (0 never reaches Down).</summary>
+    private static bool EdgeHotkey(int vk, ref bool prevDown, ref int prevVk)
+    {
+        bool down = vk != 0 && Down(vk);
+        bool pressed = down && !prevDown && vk == prevVk;
+        prevDown = down;
+        prevVk = vk;
+        return pressed;
     }
 
     /// <summary>Pick the hovered Atlas tile by grid coordinate so the route survives pan and zoom.</summary>

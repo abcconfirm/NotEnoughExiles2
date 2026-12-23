@@ -741,6 +741,7 @@ public sealed class ApiServer : IDisposable
         showOtherPlayers = _settings.ShowOtherPlayers,
         fpsCap = _settings.FpsCap,
         guiOpenAtStart = _settings.GuiOpenAtStart,
+        hideFromCapture = _settings.HideFromCapture,
         hpBarNormal = _settings.HpBarNormal,
         hpBarMagic = _settings.HpBarMagic,
         hpBarRare = _settings.HpBarRare,
@@ -763,6 +764,7 @@ public sealed class ApiServer : IDisposable
         waystoneAnalyzer = _settings.WaystoneAnalyzer,
         rareScoring = _settings.RareScoring,
         stashValue = _settings.StashValue,
+        hotkeys = _settings.Hotkeys,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         ritualAdvisor = _settings.RitualAdvisor, // experimental ritual advisor thresholds (off by default)
@@ -855,6 +857,7 @@ public sealed class ApiServer : IDisposable
                 case "showOtherPlayers" when TryBool(p.Value, out var b): _settings.ShowOtherPlayers = b; applied.Add(p.Name); break;
                 case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 0, 360); applied.Add(p.Name); break;
                 case "guiOpenAtStart" when TryBool(p.Value, out var b): _settings.GuiOpenAtStart = b; applied.Add(p.Name); break;
+                case "hideFromCapture" when TryBool(p.Value, out var b): _settings.HideFromCapture = b; applied.Add(p.Name); break;
                 case "hpBarNormal" when TryBool(p.Value, out var b): _settings.HpBarNormal = b; applied.Add(p.Name); break;
                 case "hpBarMagic" when TryBool(p.Value, out var b): _settings.HpBarMagic = b; applied.Add(p.Name); break;
                 case "hpBarRare" when TryBool(p.Value, out var b): _settings.HpBarRare = b; applied.Add(p.Name); break;
@@ -940,6 +943,18 @@ public sealed class ApiServer : IDisposable
                     {
                         var config = p.Value.Deserialize<StashValueSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
                         if (config != null) { _settings.StashValue = config.Sanitized(); applied.Add(p.Name); }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "hotkeys" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var config = p.Value.Deserialize<HotkeySettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (config != null && HotkeySettings.TryValidate(config, _settings.Expedition.CalculateHotkey, out var valid))
+                        {
+                            _settings.Hotkeys = valid;
+                            applied.Add(p.Name);
+                        }
                     }
                     catch (JsonException) { }
                     break;
@@ -1437,6 +1452,7 @@ public sealed class ApiServer : IDisposable
 
             if (root.TryGetProperty("resetDefaults", out var rd) && rd.ValueKind == JsonValueKind.True)
             {
+                if (!HotkeySettings.TryValidate(_settings.Hotkeys, new ExpeditionSettings().CalculateHotkey, out _)) return false;
                 _settings.Expedition = new ExpeditionSettings();
                 _settings.Save();
                 return true;
@@ -1512,6 +1528,7 @@ public sealed class ApiServer : IDisposable
                 if (map.Count > 0) e.RemnantWeights = map;
             }
 
+            if (!HotkeySettings.TryValidate(_settings.Hotkeys, e.CalculateHotkey, out _)) return false;
             _settings.Expedition = e;
             _settings.Save();
             return true;
