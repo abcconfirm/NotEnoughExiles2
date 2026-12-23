@@ -1,9 +1,9 @@
 #nullable enable
 using System.Text.Json;
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay;
-using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Navigation;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Navigation;
 using Vector2 = System.Numerics.Vector2;
 
 internal static class GuidedPlayTests

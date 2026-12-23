@@ -2,10 +2,10 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Items;
-using POE2Radar.Overlay.Pricing;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Items;
+using NotEnoughExiles2.Overlay.Pricing;
 
 /// <summary>Offline pricing/cache regression fixtures. No network or game access.</summary>
 internal static class PriceBookRegression
@@ -20,7 +20,7 @@ internal static class PriceBookRegression
 
     private static string TempCache()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"poe2radar-price-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(Path.GetTempPath(), $"notenoughexiles2-price-{Guid.NewGuid():N}.json");
         return path;
     }
 

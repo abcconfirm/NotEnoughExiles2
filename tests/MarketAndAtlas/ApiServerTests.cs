@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using POE2Radar.Overlay;
-using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Web;
+using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Web;
 
 /// <summary>The settings window's server works on its own free port and never on a fixed one.</summary>
 internal static class ApiServerTests

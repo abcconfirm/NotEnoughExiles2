@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NotEnoughExiles2.Core/NotEnoughExiles2.Core.csproj" />
+    <Project Path="src/NotEnoughExiles2.Overlay/NotEnoughExiles2.Overlay.csproj" />
+    <Project Path="src/NotEnoughExiles2.Research/NotEnoughExiles2.Research.csproj" />
+  </Folder>
+</Solution>

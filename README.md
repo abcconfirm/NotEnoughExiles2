@@ -1,4 +1,4 @@
-# POE2Radar
+# NotEnoughExiles2
 
 An external, read-only **map and radar overlay for Path of Exile 2** on Windows x64.
 It reads game state from process memory and draws on top of the game. It never injects, hooks,
@@ -24,7 +24,7 @@ Several helpers are experimental and off by default. Turn them on in the setting
 
 ## Download
 
-1. Download [POE2Radar.exe](https://github.com/abcconfirm/POE2Radar/releases/latest/download/POE2Radar.exe)
+1. Download the `.exe` from the [latest release](https://github.com/abcconfirm/NotEnoughExiles2/releases/latest)
    into its own writable folder. No .NET installation is needed.
 2. Start Path of Exile 2, then run the overlay as Administrator.
 3. The settings window opens on a monitor that does not hold the game. Press **F12** in game to show or
@@ -70,7 +70,7 @@ installed version starts normally.
 Requires the **.NET 10 SDK** on Windows x64.
 
 ```powershell
-dotnet build POE2Radar.slnx -c Release   # build
+dotnet build NotEnoughExiles2.slnx -c Release   # build
 .\publish.ps1                            # single-file executable in publish/
 ```
 
@@ -81,11 +81,11 @@ PC with `.\publish.ps1 -ReleaseVersion X.Y.Z -Upload`.
 
 Three projects:
 
-- `src/POE2Radar.Core` — memory plumbing (`OpenProcess` + `ReadProcessMemory`), the PoE2 offset
+- `src/NotEnoughExiles2.Core` — memory plumbing (`OpenProcess` + `ReadProcessMemory`), the PoE2 offset
   table (`Game/Poe2Offsets.cs`), and the live read layer (`Game/Poe2Live.cs`).
-- `src/POE2Radar.Overlay` — the radar `.exe`: attaches, AOB-resolves the game roots, runs the tick
+- `src/NotEnoughExiles2.Overlay` — the radar `.exe`: attaches, AOB-resolves the game roots, runs the tick
   loop, renders the Direct2D overlay, and serves the API.
-- `src/POE2Radar.Research` — dev-time offset discovery/validation tools (AOB scan, HP value-scan,
+- `src/NotEnoughExiles2.Research` — dev-time offset discovery/validation tools (AOB scan, HP value-scan,
   entity/tile/UI probes, an area-change watcher). Never linked into the overlay binary.
 
 ## Offsets & patches
@@ -94,10 +94,12 @@ See the [patch notes](docs/poe2-1.0-recovery.md) for Steam build `27464856`, inc
 Atlas, exchange and hover checks, plus the original launch recovery procedure.
 
 PoE2 memory offsets drift with game patches. Validated offsets live in `Game/Poe2Offsets.cs`
-(each marked `✓` when confirmed live). After a patch that breaks reads, use the `POE2Radar.Research`
+(each marked `✓` when confirmed live). After a patch that breaks reads, use the `NotEnoughExiles2.Research`
 probes to re-discover them. There is no live oracle for PoE2, so validation is value-scan / manual.
 
 ## Credits
+
+NotEnoughExiles2 is an independent continuation of [POE2Radar](https://github.com/Sikaka/POE2Radar) by Sikaka and contributors.
 
 Memory-layout research and the AOB approach draw heavily on the open-source **GameHelper2** project
 (its `GameOffsets` were the starting reference for PoE2's struct shapes). GameHelper2 is not

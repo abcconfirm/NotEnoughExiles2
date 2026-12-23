@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using POE2Radar.Overlay;
+using NotEnoughExiles2.Overlay;
 
 internal static class UpdateTests
 {
@@ -9,7 +9,8 @@ internal static class UpdateTests
     {
         var m = JsonSerializer.Deserialize<UpdateChecker.Manifest>(File.ReadAllText("update.json"));
         if (!UpdateChecker.IsNewer(m) || m.Version != Environment.GetEnvironmentVariable("VERSION") ||
-            m.Sha256 != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("POE2Radar.exe"))))
+            new[] { "NotEnoughExiles2.exe", "POE2Radar.exe" }.Any(exe =>
+                m.Sha256 != Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(exe)))))
             throw new InvalidDataException("Release signature, version or hash failed.");
     }
 

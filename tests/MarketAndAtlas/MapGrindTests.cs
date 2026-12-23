@@ -1,7 +1,7 @@
 #nullable enable
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay.Grind;
-using POE2Radar.Overlay.Pricing;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Grind;
+using NotEnoughExiles2.Overlay.Pricing;
 
 internal static class MapGrindTests
 {
@@ -19,7 +19,7 @@ internal static class MapGrindTests
               MapGrindTracker.ClassifyArea("Delirium_Act1Town") == GrindAreaKind.Other &&
               MapGrindTracker.ClassifyArea("ExpeditionLogBook_Wastes") == GrindAreaKind.Other,
             "Campaign, town-named event zones and logbook areas are neither maps nor town/hideout");
-        var defaultSettings = new POE2Radar.Overlay.Config.GrindSettings();
+        var defaultSettings = new NotEnoughExiles2.Overlay.Config.GrindSettings();
         check(!defaultSettings.Enabled && defaultSettings.ShowHud, "Grind tracker is off by default with optional HUD enabled when tracker is on");
 
         var prices = new Dictionary<string, (double ex, string category, int qty)>
@@ -337,7 +337,7 @@ internal static class MapGrindTests
         var hudTracker = new MapGrindTracker();
         hudTracker.Update(50, "MapRavine", null, 65, [Obs(1, "Divine Orb")], 0, true, Price, Floor, 2, 1);
         var hudLive2 = hudTracker.LiveSummary(10_000);
-        var absentCache = Path.Combine(Path.GetTempPath(), $"poe2radar-grind-{Guid.NewGuid():N}.json");
+        var absentCache = Path.Combine(Path.GetTempPath(), $"notenoughexiles2-grind-{Guid.NewGuid():N}.json");
         var book = new PriceBook(absentCache, "Synthetic");
         var hud = MapGrindTracker.BuildHud(hudLive2, book);
         check(hud is { HasActiveMap: true, Title: "Ravine", TimeText: "0:10", ValueSeenText: "100ex", SessionRateText: "36000ex/h" },

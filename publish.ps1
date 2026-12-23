@@ -11,7 +11,8 @@ $publishDir = Join-Path $root "publish"
 $releaseArgs = @()
 if ($Upload -and !$ReleaseVersion) { throw "Specify -ReleaseVersion X.Y.Z to upload." }
 if ($ReleaseVersion) {
-    $repo = "abcconfirm/POE2Radar"
+    $repo = "abcconfirm/NotEnoughExiles2"
+    # The key predates the rename. Installed clients trust it, so keep its name.
     $keyName = "POE2Radar.Release.abcconfirm"
     if (![Security.Cryptography.CngKey]::Exists($keyName)) { throw "Missing local Windows release signing key." }
     $commit = git -C $root rev-parse HEAD
@@ -22,7 +23,7 @@ if ($ReleaseVersion) {
         $latest = gh api "repos/$repo/releases/latest" --jq .tag_name
         if ($LASTEXITCODE -or [version]$ReleaseVersion -le [version]$latest.TrimStart('v')) { throw "Choose a version newer than $latest." }
     }
-    dotnet build "$root/POE2Radar.slnx" -c Release
+    dotnet build "$root/NotEnoughExiles2.slnx" -c Release
     if ($LASTEXITCODE) { throw "Release build failed." }
     dotnet run --project "$root/tests/MarketAndAtlas" -c Release
     if ($LASTEXITCODE) { throw "Regression tests failed." }
@@ -43,7 +44,7 @@ if ($ReleaseVersion) {
 # Randomize the executable/assembly identity and version metadata for this build.
 $appName = [Guid]::NewGuid().ToString("N").Substring(0, 10)
 $exeName = "$appName.exe"
-dotnet publish "$root/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj" `
+dotnet publish "$root/src/NotEnoughExiles2.Overlay/NotEnoughExiles2.Overlay.csproj" `
     -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
@@ -72,8 +73,11 @@ if ((Get-Item -LiteralPath $builtExe).VersionInfo.ProductVersion -ne "$ReleaseVe
 }
 
 # Sign the version and uppercase SHA-256 separated by a single LF.
-$exe = Join-Path $publishDir "POE2Radar.exe"
+$exe = Join-Path $publishDir "NotEnoughExiles2.exe"
 Move-Item -LiteralPath $builtExe -Destination $exe -Force
+# Clients up to v0.23.1 download the update under this name.
+$legacyExe = Join-Path $publishDir "POE2Radar.exe"
+Copy-Item -LiteralPath $exe -Destination $legacyExe -Force
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 $data = [Text.Encoding]::UTF8.GetBytes("$ReleaseVersion`n$hash")
 $key = [Security.Cryptography.CngKey]::Open($keyName)
@@ -112,6 +116,6 @@ if ($Upload) {
         [IO.File]::WriteAllText($notesFile, $Notes)
         $noteArgs = @("--notes-file", $notesFile)
     }
-    gh release create "v$ReleaseVersion" $exe $manifest --repo $repo --target $commit --latest @noteArgs
+    gh release create "v$ReleaseVersion" $exe $legacyExe $manifest --repo $repo --target $commit --latest @noteArgs
     if ($LASTEXITCODE) { throw "Release upload failed." }
 }

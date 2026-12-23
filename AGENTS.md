@@ -1,4 +1,4 @@
-# POE2Radar — Agent Guide
+# NotEnoughExiles2 — Agent Guide
 
 External memory-reading **map/radar overlay for Path of Exile 2**. .NET 10, Windows, x64 only.
 Reads game state out of process and draws a Direct2D overlay on top of the game window.
@@ -45,7 +45,7 @@ Read-only inspection can happen in any checkout.
 
    ```powershell
    $id = "map-fix-$([guid]::NewGuid().ToString('N').Substring(0,8))"
-   $tree = Join-Path (Split-Path -Parent (Get-Location).Path) "POE2Radar-$id"
+   $tree = Join-Path (Split-Path -Parent (Get-Location).Path) "NotEnoughExiles2-$id"
    git fetch origin main
    if ($LASTEXITCODE -ne 0) { throw "Fetch failed" }
    git worktree add --no-track -b "agent/$id" $tree origin/main
@@ -66,7 +66,7 @@ Read-only inspection can happen in any checkout.
 
 - Restore, build, test, publish and launch only from your worktree. Keep `bin/`,
   `obj/`, publish folders, logs and generated files local to it. Never copy over a
-  shared executable. For code changes run `dotnet build POE2Radar.slnx -c Release`
+  shared executable. For code changes run `dotnet build NotEnoughExiles2.slnx -c Release`
   and relevant targeted checks. For documentation alone review the diff and run
   `git diff --cached --check`.
 - Track the PID and executable path of each process you start. Before rebuilding,
@@ -115,19 +115,19 @@ the verified task branch push and hand their commit to the parent.
 ## Project rules
 
 **PoE2, not PoE1.** Offsets are PoE2-specific and drift with patches. Validated values live in
-`Game/Poe2Offsets.cs` (marked `✓` when confirmed live); re-discover via the `POE2Radar.Research` probes.
+`Game/Poe2Offsets.cs` (marked `✓` when confirmed live); re-discover via the `NotEnoughExiles2.Research` probes.
 
 **Offset discovery lives in Research.** The overlay just reads; reverse-engineering/probes live in
-`POE2Radar.Research`. When a patch breaks reads, run the Research probes, re-validate, commit.
+`NotEnoughExiles2.Research`. When a patch breaks reads, run the Research probes, re-validate, commit.
 
 **Three-pillar layout.** Exactly three projects:
-- `src/POE2Radar.Core` — memory plumbing + the PoE2 offset table + the live read layer. Read-side.
-- `src/POE2Radar.Overlay` — tick loop, Direct2D overlay, HTTP API. The deliverable `.exe`.
-- `src/POE2Radar.Research` — dev-time discovery/validation tooling. Never linked into the overlay.
+- `src/NotEnoughExiles2.Core` — memory plumbing + the PoE2 offset table + the live read layer. Read-side.
+- `src/NotEnoughExiles2.Overlay` — tick loop, Direct2D overlay, HTTP API. The deliverable `.exe`.
+- `src/NotEnoughExiles2.Research` — dev-time discovery/validation tooling. Never linked into the overlay.
 
 ## Architecture
 
-**Entry point:** `src/POE2Radar.Overlay/Program.cs` — attach (`ProcessHandle.AttachToPoE`) →
+**Entry point:** `src/NotEnoughExiles2.Overlay/Program.cs` — attach (`ProcessHandle.AttachToPoE`) →
 `Bootstrap.ResolveGameStateSlot` (AOB scan for the GameState pointer, validated by a working chain)
 → `RadarApp.Run`.
 
@@ -148,11 +148,11 @@ the verified task branch push and hand their commit to the parent.
   the game's English stat lines (e.g. `IncreasedLife5 [67]` → "+67 to maximum Life"). Two embedded RePoE
   PoE2 tables (`poe2_mod_stats.json` mod→stat-ids, `poe2_stat_descriptions.json` GGG stat descriptions).
   Refresh the mod ids and unique roll ranges (`poe2_unique_rolls.json`) per patch from the repository root via
-  `python src/POE2Radar.Core/Game/regenerate_mods.py`. Validate with `--inventory --itemmods`.
+  `python src/NotEnoughExiles2.Core/Game/regenerate_mods.py`. Validate with `--inventory --itemmods`.
 - `Pathfinding/MapProjection.cs` + `GridConstants.cs` — isometric grid→screen projection and the
   grid↔world scale (250/23 ≈ 10.87).
 
-**Overlay** (`src/POE2Radar.Overlay/`):
+**Overlay** (`src/NotEnoughExiles2.Overlay/`):
 - `RadarApp.cs` — **two threads** (the render thread is never blocked by the heavy walk):
   - *Render loop* (`Tick`, ~`FpsCap` Hz): fast per-frame reads on its OWN reader stack (`_liveRender`) —
     live player/vitals/camera/map + HP-bar live pos — then draws from the lock-free published
@@ -187,9 +187,9 @@ the verified task branch push and hand their commit to the parent.
   Its Console page reads stdout and stderr from a bounded in-memory log via `GET /api/console?after=N`.
 - `Web/ApiServer.cs` — read-only local HTTP API behind the settings window (`/state`, `/entities`,
   `/landmarks`, `/api/icons`). There is no web UI for users: every start picks a free port. Set the
-  environment variable `POE2RADAR_API_PORT` to pin it while developing.
+  environment variable `NEE2_API_PORT` to pin it while developing.
 
-**Research** (`src/POE2Radar.Research/Program.cs`) — **post-patch recovery starts here**:
+**Research** (`src/NotEnoughExiles2.Research/Program.cs`) — **post-patch recovery starts here**:
 `--recover [--deep]` (relaxed AOB + structural GameState validation, then brute-forces
 InGameState→AreaInstance→LocalPlayer and prints the block shift), `--verify-fields` (re-locates the
 fields that DON'T move with that block — AreaInfo, area level/hash, entity maps, terrain, UiRoot,
@@ -271,7 +271,8 @@ main commit, run `.\publish.ps1 -ReleaseVersion X.Y.Z -Upload` with a version ne
 than the latest release. Omit `-Upload` to test packaging locally. The script runs
 the build and regression checks, publishes a single win-x64 executable, signs and
 verifies the update manifest, then uses authenticated GitHub CLI to create the tag
-and release with only `POE2Radar.exe` and `update.json`.
+and release with only `NotEnoughExiles2.exe`, `update.json` and `POE2Radar.exe`, an identical copy
+that clients up to v0.23.1 need to update. The `POE2RADAR_UPDATE_READY` variable stays for the same reason.
 
 Releases require the non-exportable Windows CNG key `POE2Radar.Release.abcconfirm`
 in the signing user's profile. Keep the private key out of Git and GitHub. Losing

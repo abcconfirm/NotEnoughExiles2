@@ -2,11 +2,11 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Navigation;
-using POE2Radar.Overlay.Web;
-using Buff = POE2Radar.Core.Game.Poe2Live.PlayerBuff;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Navigation;
+using NotEnoughExiles2.Overlay.Web;
+using Buff = NotEnoughExiles2.Core.Game.Poe2Live.PlayerBuff;
 
 internal static class CharacterTests
 {
@@ -116,8 +116,8 @@ internal static class CharacterTests
     // The real reader reads only this test process's synthetic player.
     private static void Reader()
     {
-        using var process = POE2Radar.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
-        var live = new Poe2Live(new POE2Radar.Core.MemoryReader(process), 0);
+        using var process = NotEnoughExiles2.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
+        var live = new Poe2Live(new NotEnoughExiles2.Core.MemoryReader(process), 0);
         var buffer = GC.AllocateArray<byte>(0x8000, pinned: true);
         var player = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);
         nint details = player + 0x400, lookup = player + 0x800, bucket = player + 0xC00, name = player + 0xD00,

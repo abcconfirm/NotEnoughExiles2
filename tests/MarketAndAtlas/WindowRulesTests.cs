@@ -1,4 +1,4 @@
-using POE2Radar.Overlay.Gui;
+using NotEnoughExiles2.Overlay.Gui;
 
 internal static class WindowRulesTests
 {

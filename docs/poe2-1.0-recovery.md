@@ -44,7 +44,7 @@ no live game validation was performed for this feature. It reuses existing reade
   rows, town-time refresh, repeated town and hideout visits, zero-drop maps, reset mid-map,
   disabled-gap pausing, HUD summary formatting/visibility/panel hiding, priced-ground-loot-seen
   labels, zero-vs-unknown formatting and concurrent snapshots/summaries/resets. Builds via
-  `dotnet build POE2Radar.slnx -c Release` and `dotnet run --project tests/MarketAndAtlas -c Release`.
+  `dotnet build NotEnoughExiles2.slnx -c Release` and `dotnet run --project tests/MarketAndAtlas -c Release`.
 
 Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
 ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
@@ -138,7 +138,7 @@ unavailable when this release's additional features were integrated.
 The advisor reuses the existing validated Ritual tribute-shop grid reader and adds read-only
 Favours-panel reads validated live on 2026-12-20 (Steam client, Ritual Favours page open with 7
 rewards; no input was sent to the game). New offsets in `Poe2.Ritual`
-(`src/POE2Radar.Core/Game/Poe2Offsets.cs`):
+(`src/NotEnoughExiles2.Core/Game/Poe2Offsets.cs`):
 
 | Offset | Read | Live evidence |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ removed. The dashboard Ritual tab only edits preferences and saves via `/api/set
 still changes on area/page/grid/balance/reroll changes, and overlay data is dropped on close,
 page/area change or stale capture time (2 s).
 
-The pure planner is `RitualAdvisor.Plan`/`PlanShop` (`src/POE2Radar.Core/Game/RitualAdvisor.cs`) with
+The pure planner is `RitualAdvisor.Plan`/`PlanShop` (`src/NotEnoughExiles2.Core/Game/RitualAdvisor.cs`) with
 a configurable `RitualAdvisorConfig` and `RitualAdvisorSettings` (off by default):
 
 - **ReserveTribute** (default 1000): kept after buying and rerolling so a late chase belt can still be
@@ -218,7 +218,7 @@ What remains unvalidated live:
 - War Spoils/Provisions panels share the grid reader but have no Ritual balance fields, so the
   advisor snapshot stays null there.
 - The advisor only recommends; the overlay/dashboard never click, type or send input to the game.
-  `POE2Radar.Research --ritual-advisor-text` remains available to re-dump visible keyword text.
+  `NotEnoughExiles2.Research --ritual-advisor-text` remains available to re-dump visible keyword text.
 
 ## Steam build 27464856, December 17
 
@@ -285,7 +285,7 @@ Offsets below are hexadecimal. RVAs are relative to the executable image.
 
 ## Feature checks
 
-Run the POE2Radar.Research probes in the relevant area or with the panel open.
+Run the NotEnoughExiles2.Research probes in the relevant area or with the panel open.
 
 | Name | Capture |
 | --- | --- |
@@ -500,7 +500,7 @@ same neutral live ladder/fill/depth, a separate reverse-only section and a bound
 session-observation history (UTC timestamps, updated in place for duplicate fills and cleared
 when the exchange closes); it has no manual pair or quantity input.
 
-Pure helpers in `src/POE2Radar.Overlay/Overlay/ExchangeArbitrage.cs` keep explicit ordered
+Pure helpers in `src/NotEnoughExiles2.Overlay/Overlay/ExchangeArbitrage.cs` keep explicit ordered
 reference resolution guarded for future confirmed structural names: only an explicitly supplied
 Have→Want order resolves, swapped orders invert only when supplied swapped, and legacy
 `ResolvePair` fails closed (`Missing`) for unordered names/observed-rate proximity. Reference
@@ -573,7 +573,7 @@ needed plus the normal 24-feed pass; systemic transport errors still abort on th
 `tests/MarketAndAtlas/PriceBookRegression.cs` adds synthetic transport/cache fixtures for
 malformed, empty and missing categories, missing conversion rates, legitimate absent categories,
 new-league rejection/backoff/recovery, stale preservation, disk-cache non-overwrite, revision
-coherency and restart reuse. Verification was offline only: `dotnet build POE2Radar.slnx -c
+coherency and restart reuse. Verification was offline only: `dotnet build NotEnoughExiles2.slnx -c
 Release` and `dotnet run --project tests/MarketAndAtlas -c Release` passed; no live game, network
 feeds or probes were run.
 

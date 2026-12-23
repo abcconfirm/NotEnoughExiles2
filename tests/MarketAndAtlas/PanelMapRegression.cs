@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using POE2Radar.Core.Game;
+using NotEnoughExiles2.Core.Game;
 
 internal static class PanelMapRegression
 {
@@ -11,8 +11,8 @@ internal static class PanelMapRegression
     // The real reader reads only this test process's synthetic UI, with no background scan between transitions.
     private static void RitualClose()
     {
-        using var process = POE2Radar.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
-        var live = new Poe2Live(new POE2Radar.Core.MemoryReader(process), 0);
+        using var process = NotEnoughExiles2.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
+        var live = new Poe2Live(new NotEnoughExiles2.Core.MemoryReader(process), 0);
         var buffer = GC.AllocateArray<byte>(0x5000, pinned: true);
         var state = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);
         var root = state + 0x1000;
@@ -45,8 +45,8 @@ internal static class PanelMapRegression
 
     private static void LiveLayout()
     {
-        using var process = POE2Radar.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
-        var reader = new POE2Radar.Core.MemoryReader(process);
+        using var process = NotEnoughExiles2.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
+        var reader = new NotEnoughExiles2.Core.MemoryReader(process);
         var live = new Poe2Live(reader, 0);
         var buffer = GC.AllocateArray<byte>(0x6000, pinned: true);
         var state = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0);

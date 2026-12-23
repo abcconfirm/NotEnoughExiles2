@@ -1,8 +1,8 @@
 #nullable enable
 using System.Net;
 using System.Text.Json;
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay.Pricing;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Pricing;
 
 internal static class RollPricerTests
 {

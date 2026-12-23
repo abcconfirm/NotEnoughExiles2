@@ -1,11 +1,11 @@
 #nullable enable
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay;
-using POE2Radar.Overlay.Config;
-using POE2Radar.Overlay.Navigation;
-using Dot = POE2Radar.Core.Game.Poe2Live.EntityDot;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Navigation;
+using Dot = NotEnoughExiles2.Core.Game.Poe2Live.EntityDot;
 using Vector2 = System.Numerics.Vector2;
-using Vector3 = POE2Radar.Core.Game.Vector3;
+using Vector3 = NotEnoughExiles2.Core.Game.Vector3;
 
 internal static class MapCuesTests
 {

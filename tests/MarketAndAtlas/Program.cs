@@ -1,11 +1,11 @@
 using System.Globalization;
-using POE2Radar.Core.Game;
-using POE2Radar.Overlay;
-using POE2Radar.Overlay.Pricing;
-using POE2Radar.Overlay.Web;
-using POE2Radar.Overlay.Navigation;
-using POE2Radar.Overlay.Config;
-using Entry = POE2Radar.Core.Game.Poe2CurrencyExchange.StockEntry;
+using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Pricing;
+using NotEnoughExiles2.Overlay.Web;
+using NotEnoughExiles2.Overlay.Navigation;
+using NotEnoughExiles2.Overlay.Config;
+using Entry = NotEnoughExiles2.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 if (args is ["--update-child"]) { UpdateChecker.Start([]); return; }
@@ -110,7 +110,7 @@ var routeGrid = new byte[12 * 12];
 Array.Fill(routeGrid, (byte)1);
 for (var y = 0; y < 12; y++) routeGrid[y * 12 + 5] = 0;
 var routeTerrain = new Poe2Live.TerrainData(routeGrid, 12, 12);
-var planner = new POE2Radar.Core.Pathfinding.PathPlanner();
+var planner = new NotEnoughExiles2.Core.Pathfinding.PathPlanner();
 Check(planner.Plan(routeTerrain, (1, 6), (10, 6)).Count == 0, "Full routes retain their existing unreachable behavior");
 var partialRoute = planner.Plan(routeTerrain, (1, 6), (10, 6), allowPartialFallback: true);
 Check(partialRoute.Count >= 2 && partialRoute[^1].x == 4 && partialRoute[^1].y == 6,
@@ -415,8 +415,8 @@ using (var cancelled = new CancellationTokenSource())
     Check(ExpeditionPlanner.SolveAsync(expSnap, null, expCfg, ct: cancelled.Token).GetAwaiter().GetResult().Steps.Count == 0,
         "Cancelled search does not fabricate a route");
 }
-Check(!new POE2Radar.Overlay.Config.ExpeditionSettings().Enabled &&
-    !new POE2Radar.Overlay.Config.ExpeditionSettings().HideNavPathsInExpedition, "Planner and navigation suppression are opt-in");
+Check(!new NotEnoughExiles2.Overlay.Config.ExpeditionSettings().Enabled &&
+    !new NotEnoughExiles2.Overlay.Config.ExpeditionSettings().HideNavPathsInExpedition, "Planner and navigation suppression are opt-in");
 Check(ExpeditionSettings.CalculateHotkeyVk(new ExpeditionSettings().CalculateHotkey) == 0x74 &&
     ExpeditionSettings.CalculateHotkeyVk("F7") == 0 && ExpeditionSettings.CalculateHotkeyVk("F8") == 0 &&
     ExpeditionSettings.CalculateHotkeyVk("F9") == 0 && ExpeditionSettings.CalculateHotkeyVk("Numpad6") == 0x66,
@@ -441,21 +441,21 @@ var slot = new Poe2Live.UiItemSlot(UiItemPanelKind.Stash, 51, currency, 100, 100
 var invSlot = slot with { Panel = UiItemPanelKind.Inventory, Item = currency with { ItemAddr = 12, Stack = 2 } };
 var panelScan = new Poe2Live.ItemPanelScan([slot, slot with { Element = 52, W = 60 }, invSlot,
     slot with { Item = currency with { ItemAddr = 13 }, InViewport = false }, slot with { Panel = UiItemPanelKind.Npc, Item = currency with { ItemAddr = 14 } }], false);
-var valuePanels = POE2Radar.Overlay.Items.StashValuation.Build(panelScan, valuationCfg,
+var valuePanels = NotEnoughExiles2.Overlay.Items.StashValuation.Build(panelScan, valuationCfg,
     _ => new PriceResult("Stack", 2, 100, "Currency", 100), ex => $"{ex} ex", 2);
 Check(valuePanels.Count == 2 && valuePanels.Single(p => p.Panel.Panel == UiItemPanelKind.Stash).Panel.Exalted == 6 &&
     valuePanels.Single(p => p.Panel.Panel == UiItemPanelKind.Inventory).Panel.Exalted == 4 &&
     valuePanels.All(p => !p.Panel.Complete && p.Panel.Items == 1) && valuePanels.Sum(p => p.Labels.Count) == 2,
     "Visible-slot valuation uses stack totals and separates panels, skips duplicates, vendor and clipped slots, flags partial scans");
-var itemHighlights = POE2Radar.Overlay.Config.ItemHighlightSettings.CreateDefault();
+var itemHighlights = NotEnoughExiles2.Overlay.Config.ItemHighlightSettings.CreateDefault();
 Check(!itemHighlights.Enabled, "Vendor/stash scanner is opt-in");
 itemHighlights.Enabled = true;
 var boots = new Poe2Live.ItemDetails(1, Poe2Live.Rarity.Magic, true, "Metadata/Items/Armours/Boots/Boots1", "Boots", 0,
     [new("MovementVelocity1", [15], ["15% increased Movement Speed"])]);
-Check(POE2Radar.Overlay.Items.ItemHighlightEvaluator.Evaluate(boots, UiItemPanelKind.Npc, itemHighlights)?.Rule.Id == "ms-boots",
+Check(NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.Evaluate(boots, UiItemPanelKind.Npc, itemHighlights)?.Rule.Id == "ms-boots",
     "Movement speed vendor preset matches actual rolled values");
 var slowBoots = boots with { Mods = [new("MovementVelocity1", [5], ["5% increased Movement Speed"])] };
-Check(POE2Radar.Overlay.Items.ItemHighlightEvaluator.Evaluate(slowBoots, UiItemPanelKind.Npc, itemHighlights) == null,
+Check(NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.Evaluate(slowBoots, UiItemPanelKind.Npc, itemHighlights) == null,
     "Numeric condition rejects low-roll boots");
 var abyssMemory = new AbyssMarkerMemory();
 var pit = new Poe2Live.EntityDot(101, (nint)0x1234, new(10, 20), default, Poe2Live.EntityCategory.Other,
@@ -480,7 +480,7 @@ RareItemScorer.PrepareAsync().GetAwaiter().GetResult();
 const string dexBootBase = "Metadata/Items/Armours/Boots/FourBootsDex6Endgame";
 Check(ItemTierTable.Shared.IsLoaded && ItemTierTable.Shared.Tier(dexBootBase, "MovementVelocity6")?.Tier == 1,
     "Embedded item tiers correctly rank the top movement-speed roll for a known base");
-var rareSettings = new POE2Radar.Overlay.Config.RareScoringSettings { Enabled = true };
+var rareSettings = new NotEnoughExiles2.Overlay.Config.RareScoringSettings { Enabled = true };
 var strongBoots = RareItemScorer.Score(dexBootBase,
     [new("MovementVelocity6", [35]), new("IncreasedLife9", [95]), new("FireResist8", [45]), new("ChaosResist6", [35])], rareSettings);
 var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])], rareSettings);

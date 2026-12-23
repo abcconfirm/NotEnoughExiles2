@@ -9,8 +9,8 @@ async function check(browser) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
-  const html = readFileSync('src/POE2Radar.Overlay/Web/DashboardHtml.cs', 'utf8')
-    .split('"""')[1].replaceAll('__APPNAME__', 'POE2Radar');
+  const html = readFileSync('src/NotEnoughExiles2.Overlay/Web/DashboardHtml.cs', 'utf8')
+    .split('"""')[1].replaceAll('__APPNAME__', 'NotEnoughExiles2');
   const rules = ['Waypoint', 'Abyss Crack', 'Ritual', 'Breach'].map(name => ({
     name, enabled: true, categories: ['Object'], match: [name], shape: 'Star', color: '#61d8bc', opacity: 1, size: 6
   }));

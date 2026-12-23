@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/POE2Radar.Overlay/UpdateChecker.cs" Link="UpdateChecker.cs" />
-    <ProjectReference Include="../../src/POE2Radar.Overlay/POE2Radar.Overlay.csproj" />
+    <Compile Include="../../src/NotEnoughExiles2.Overlay/UpdateChecker.cs" Link="UpdateChecker.cs" />
+    <ProjectReference Include="../../src/NotEnoughExiles2.Overlay/NotEnoughExiles2.Overlay.csproj" />
   </ItemGroup>
 </Project>

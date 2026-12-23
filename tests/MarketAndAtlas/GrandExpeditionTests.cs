@@ -1,5 +1,5 @@
-using POE2Radar.Core.Game;
-using static POE2Radar.Core.Game.GrandExpedition;
+using NotEnoughExiles2.Core.Game;
+using static NotEnoughExiles2.Core.Game.GrandExpedition;
 using Vec = System.Numerics.Vector2;
 
 internal static class GrandExpeditionTests
