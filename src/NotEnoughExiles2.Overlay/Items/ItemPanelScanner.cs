@@ -108,7 +108,7 @@ internal sealed class ItemPanelScanner : IDisposable
                         Func<Poe2Live.ItemDetails, PriceResult?> priceOf = item =>
                             item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
                             item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null;
-                        values = StashValuation.Build(scan, valuation, priceOf, prices.Format, minQuantity);
+                        values = StashValuation.Build(scan, valuation, priceOf, prices.Format, minQuantity, prices.ExPerDivine);
                         if (valuation.ShowSeenTotal)
                         {
                             _stashTotal.Update(scan, priceOf, area, priceRevision, priceLeague);

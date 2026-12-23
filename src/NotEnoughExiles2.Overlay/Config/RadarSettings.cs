@@ -33,7 +33,8 @@ public sealed class RadarSettings
     public bool AutoRouteCommunityLandmarks { get; set; }
     public bool AllowPartialRoutes { get; set; }
     public bool CleanObjectiveMarkers { get; set; } = true;
-    public StashValueSettings StashValue { get; set; } = new();
+    // Seed Divine thresholds only on fresh settings. Existing nested configs keep their Ex thresholds.
+    public StashValueSettings StashValue { get; set; } = new() { HighlightAtDivine = true };
     private AutoRadarSettings _autoRadar = new();
     private readonly object _settingsGate = new();
     public AutoRadarSettings AutoRadar
@@ -247,7 +248,7 @@ public sealed class RadarSettings
     public TerrainSettings Terrain { get; set; } = new();
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
-    public GroundItemSettings GroundItems { get; set; } = new();
+    public GroundItemSettings GroundItems { get; set; } = new() { HighlightAtDivine = true };
     // ── Map/session grind tracker (Session aside + GET /api/grind). Experimental, off by default. ──
     public GrindSettings Grind { get; set; } = new();
     public bool GroundForgemarksSeeded { get; set; }
@@ -599,6 +600,7 @@ public sealed record StashValueSettings
     public bool IncludeInventory { get; init; } = true;
     public bool ShowSeenTotal { get; init; } = true;
     public double MinLabelEx { get; init; } = 30;
+    public bool HighlightAtDivine { get; init; }
     public double HighlightMinEx { get; init; } = 10;
     public int TopCount { get; init; } = 6;
     public bool PanelCollapsed { get; init; }
@@ -800,6 +802,7 @@ public sealed class GroundItemSettings
 {
     public bool Enabled { get; set; } = true;
     public bool UseCurrencyPriceTiers { get; set; }
+    public bool HighlightAtDivine { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // border/emphasis when value ≥ this many Exalted
     // Per-bucket value FLOORS (Exalted): a drop is labelled only if its value clears the floor for its
     // bucket. Uniques / Currency / everything-else are tuned separately because their value scales differ.

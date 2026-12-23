@@ -451,11 +451,10 @@ Evidence used:
   absent, so `AreaLevel` stays null/unknown. Item level stays null when `InspectItem` cannot read it.
   Unknown mod IDs, unknown tablet types, unknown uses and unknown tiers stay unknown.
 
-The analyzer no longer computes automatic danger/reward flags, scores, keep/avoid hints or stash
-search text. It reports only factual item fields and translated mod lines with the actual rolls read
-from memory. Any mod whose description is unavailable is marked unknown/incomplete with an
-"Unrecognized mod" line on the card (raw internal IDs+values are retained only as probe diagnostics
-and never shown on the overlay); missing roll values are never filled with guessed zeroes.
+The hover card rates individual lines by signed stat rolls. Overrides apply to an entire mod ID.
+For mods without English templates, it can label complete rolls of item quantity, rarity, pack size
+and magic or rare pack counts. Other untranslated mods display "Unrecognized mod". All untranslated
+mods remain incomplete for profiles. Missing rolls are never filled with guessed zeroes.
 `ModsReadable` requires an identified item with affix entries, and `ModsComplete` requires every mod
 to have a translated line and non-empty values. The overlay card hides unavailable fields (such as
 area level or unknown uses/tier/type/ilvl), duplicate lines (base line, tablet uses line already in
@@ -483,6 +482,15 @@ Pending manual checks:
   list, stash/vendor highlights, prompt hide on map/focus/entity/cursor changes and stationary item
   swaps in a live client.
 - Confirm map-device slots are not intentionally supported; inventory support is hover only.
+
+### Item labels and ratings (NOT validated live)
+
+- Check signed rolls, colours, overrides, card placement and the five fallback labels on actual
+  Waystones and Tablets. The embedded catalogue includes historical IDs.
+- Verify gold at the Divine boundary on ground tags, projected drops and stash or backpack
+  stack totals after a price refresh. Keep low-confidence prices subdued and respect label floors.
+- Gem tags need validated fields for the skill gem's own level and quality percentage. Item level,
+  socket count and modifiers to socketed skills do not supply them.
 
 ### Atlas and item panel follow-up (v0.20.2, PR #30)
 

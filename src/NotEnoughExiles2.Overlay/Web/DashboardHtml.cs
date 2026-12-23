@@ -382,6 +382,8 @@ internal static class DashboardHtml
             <div class="row"><div class="rl">Total over seen tabs<small>Adds up every stash tab you opened since entering this area</small></div><label class="sw"><input type="checkbox" data-sv="showSeenTotal"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Minimum label value (Ex)</div><input class="numin" type="number" step="0.1" min="0" data-sv="minLabelEx"></div>
             <div class="row"><div class="rl">Highlight threshold (Ex)</div><input class="numin" type="number" step="1" min="0" data-sv="highlightMinEx"></div>
+            <div class="row"><div class="rl">Gold at 1 Divine<small>Use the current Divine rate for stash and inventory stacks. The Ex threshold applies if the rate is unavailable.</small></div>
+              <label class="sw"><input type="checkbox" data-sv="highlightAtDivine"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Top items</div><input class="numin" type="number" step="1" min="1" max="15" data-sv="topCount"></div>
             <p class="hint-row">Totals cover the visible items of the open tab. A partial read is marked in the panel. Click its title to collapse it.</p>
           </div>
@@ -920,6 +922,8 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
             <div class="row"><div class="rl">Highlight threshold (Ex)</div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
+            <div class="row"><div class="rl">Gold at 1 Divine<small>Use the current Divine rate and override tier colours at or above it. The Ex threshold applies if the rate is unavailable.</small></div>
+              <label class="sw"><input type="checkbox" data-gi="highlightAtDivine"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Currency-relative price colours<small>Gray, green, yellow, cyan and magenta using Chaos and Divine exchange rates</small></div>
               <label class="sw"><input type="checkbox" data-gi="useCurrencyPriceTiers"><span class="track"></span><span class="knob"></span></label></div>
             <p class="hint-row">Unidentified uniques show their name and price. All other drops show the price only.</p>
@@ -1690,7 +1694,7 @@ function renderRatings(){
     else r.colors[n]=el.value;
     saveWaystone();
   });
-  const query=$('#waSearch').value.toLowerCase().replace(/\s/g,'');
+  const query=$('#waSearch').value.toLowerCase().replace(/[_\s]/g,'');
   const matches=waCatalog.mods.filter(m=>m.search.includes(query)), start=waPage*12;
   $('#waCount').textContent=matches.length?`${start+1}–${Math.min(start+12,matches.length)} of ${matches.length}`:'No mods found';
   $('#waPrev').disabled=!start;
@@ -1718,8 +1722,8 @@ function wireWaystone(){
     }catch{ status.textContent='Cannot load ratings. Close and reopen to retry.'; }
   };
   $('#waSearch').oninput=()=>{ waPage=0; renderRatings(); };
-  $('#waPrev').onclick=()=>{ waPage--; renderRatings(); };
-  $('#waNext').onclick=()=>{ waPage++; renderRatings(); };
+  $('#waPrev').onclick=()=>{ if(waPage>0) waPage--; renderRatings(); };
+  $('#waNext').onclick=()=>{ if(waCatalog) waPage++; renderRatings(); };
   $('#waExport').onclick=()=>{
     if(!wa?.ratings) return;
     json.value=JSON.stringify(wa.ratings); json.select(); status.textContent='Copy the selected JSON.';

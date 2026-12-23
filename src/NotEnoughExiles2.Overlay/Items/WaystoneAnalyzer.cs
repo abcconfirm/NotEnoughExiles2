@@ -157,7 +157,7 @@ public static class WaystoneAnalyzer
         return (title, lines.ToArray());
     }
 
-    private static string? StatLabel(string stat) => stat switch
+    internal static string? StatLabel(string stat) => stat switch
     {
         "map_item_drop_quantity_+%" => "Item quantity",
         "map_item_drop_rarity_+%" => "Item rarity",
