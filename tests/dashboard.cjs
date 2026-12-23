@@ -35,7 +35,8 @@ async function check(browser) {
       { name: 'Star', viewBox: '0 0 20 20', paths: ['M10 0L13 7L20 10L13 13L10 20L7 13L0 10L7 7Z'] },
       { name: 'Diamond', viewBox: '0 0 20 20', paths: ['M10 0L20 10L10 20L0 10Z'] }
     ],
-    '/api/expedition': { settings: { enabled: true, warnKeys: ['fire'], calculateHotkey: 'F4' },
+    '/api/expedition': { settings: { enabled: true, warnKeys: ['fire'], calculateHotkey: 'F4',
+        remnantWeights: { loot: { multiplier: 2, increase: 0.5 } } },
       dangerCatalog: [{ key: 'fire', label: 'Immune to Fire' }, { key: 'cold', label: 'Immune to Cold' }],
       upsideCatalog: [{ key: 'loot', label: 'Chest drops', defMult: 1, defInc: 0.1 }] },
     '/api/landmarks': { entries: [{ area: '*', source: 'user', label: 'Waypoint', pattern: 'Terrain/Features/Waypoint/Entrance' }] },
@@ -488,6 +489,15 @@ async function check(browser) {
   Object.assign(version, { installing: false, failed: true, canInstall: true });
   await page.waitForSelector('#updateNow:enabled');
   assert.match(await page.textContent('#updateMsg'), /Update failed/);
+  await page.selectOption('#mobileNav', 'expedition');
+  await section('Weights');
+  const goalSave = page.waitForRequest(r => r.url().endsWith('/api/expedition/settings') && r.method() === 'POST');
+  await page.click('#expGoals [data-expgoal="Currency"]');
+  const goalPosted = (await goalSave).postDataJSON();
+  assert.equal(goalPosted.chestCurrencyWeight, 8);
+  assert.deepEqual(goalPosted.remnantWeights, responses['/api/expedition'].settings.remnantWeights);
+  assert(await page.locator('#expGoals [data-expgoal="Currency"]').evaluate(b => b.classList.contains('on')));
+  assert(!await page.isVisible('#expGoalCustom'));
   assert.deepEqual(errors, []);
 }
 

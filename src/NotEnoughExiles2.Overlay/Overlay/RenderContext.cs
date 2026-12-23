@@ -280,7 +280,21 @@ public sealed record MonolithMarker(
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
 
 /// <summary>One numbered explosive placement on the route.</summary>
-public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear);
+public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear, bool Next = false)
+{
+    public static ExpeditionStepMark[] MarkNext(IReadOnlyList<ExpeditionStepMark> steps)
+    {
+        var marked = new ExpeditionStepMark[steps.Count];
+        bool found = false;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            bool next = !found && !steps[i].PlacedNear;
+            found |= next;
+            marked[i] = steps[i] with { Next = next };
+        }
+        return marked;
+    }
+}
 
 /// <summary>One dangerous/bricking remnant to mark with a red X so the user sees why the explosive path curves around it.</summary>
 public readonly record struct ExpeditionWarningMark(NumVec2 Grid, Vector3 World, string Reason);

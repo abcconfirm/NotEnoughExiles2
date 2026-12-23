@@ -1,4 +1,5 @@
 using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay;
 using static NotEnoughExiles2.Core.Game.GrandExpedition;
 using Vec = System.Numerics.Vector2;
 
@@ -167,5 +168,14 @@ internal static class GrandExpeditionTests
         var guarded = pair with { Remnants = [new(5, a, default, [])] };
         var safe = ExpeditionPlanner.SolveAsync(guarded, null, cfg).GetAwaiter().GetResult();
         Check(safe.Steps.All(s => Vec.Distance(s.Grid, a) > 31.5f), "Never chase Opulent through an unresolved warning");
+
+        static bool[] NextFlags(params bool[] placed) =>
+            ExpeditionStepMark.MarkNext(placed.Select((p, i) => new ExpeditionStepMark(i + 1, default, default, p)).ToArray())
+                .Select(s => s.Next).ToArray();
+        Check(NextFlags(false, false).SequenceEqual([true, false]), "First step is next");
+        Check(NextFlags(true, false).SequenceEqual([false, true]), "Placed first step advances next");
+        Check(NextFlags(false, true).SequenceEqual([true, false]), "Next is the first unplaced step");
+        Check(NextFlags(true, true).All(n => !n), "No next step when all are placed");
+        Check(NextFlags().Length == 0, "No next step for an empty route");
     }
 }

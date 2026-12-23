@@ -2405,7 +2405,7 @@ public sealed class RadarApp : IDisposable
             .ToArray();
 
         var steps = plan is { Steps.Count: > 0 }
-            ? plan.Steps.Select(s =>
+            ? ExpeditionStepMark.MarkNext(plan.Steps.Select(s =>
             {
                 bool matched = snap.PlacedExplosives.Any(pe =>
                 {
@@ -2414,7 +2414,7 @@ public sealed class RadarApp : IDisposable
                     return dx * dx + dy * dy <= 25f;
                 });
                 return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched);
-            }).ToArray()
+            }).ToArray())
             : Array.Empty<ExpeditionStepMark>();
 
         if (steps.Length == 0 && snap.PlacedExplosives.Count == 0 && (!cfg.ShowWarningRemnants || warnings.Length == 0))
