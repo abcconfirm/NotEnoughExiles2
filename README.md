@@ -64,7 +64,7 @@ installed version starts normally.
 
 | Key | Action |
 |---|---|
-| F5 | Plan the Expedition route |
+| F5 | Plan a new Expedition route before placement. Green marks the next charge. Choose a goal or Prices only in Expedition. |
 | F6 | Add the nearest target. On the Atlas, set the route start, then the end |
 | F7 | Clear routes |
 | F9 | Exit (also in the tray icon menu) |

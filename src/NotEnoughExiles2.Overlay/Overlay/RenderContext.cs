@@ -280,7 +280,46 @@ public sealed record MonolithMarker(
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
 
 /// <summary>One numbered explosive placement on the route.</summary>
-public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear);
+public readonly record struct ExpeditionStepMark(int Index, NumVec2 Grid, Vector3 World, bool PlacedNear, bool Next = false)
+{
+    public static ExpeditionStepMark[] Build(IReadOnlyList<ExpeditionPlanner.PlannedStep> steps, Poe2Expedition.Snapshot snap)
+    {
+        var marks = steps.Select(s => new ExpeditionStepMark(s.Index, s.Grid, s.World, false)).ToArray();
+        // One placed explosive can confirm at most one nearby step.
+        int matched = 0;
+        foreach (var placed in snap.PlacedExplosives)
+        {
+            var grid = new NumVec2(placed.X, placed.Y) / Poe2.WorldToGridRatio;
+            int closest = -1;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < marks.Length; i++)
+            {
+                var distance = NumVec2.DistanceSquared(grid, marks[i].Grid);
+                if (!marks[i].PlacedNear && distance <= 25f && distance < nearest)
+                {
+                    closest = i;
+                    nearest = distance;
+                }
+            }
+            if (closest < 0) continue;
+            marks[closest] = marks[closest] with { PlacedNear = true };
+            matched++;
+        }
+
+        // The HUD can still count charges outside the visible entity set.
+        if (snap.CounterVerified && snap.RemainingExplosives == 0) return marks;
+        int spent = Math.Max(snap.PlacedExplosives.Count, snap.CounterVerified ? snap.TotalExplosives - snap.RemainingExplosives : 0);
+        int unmatched = spent - matched;
+        for (int i = 0; i < marks.Length; i++)
+        {
+            if (marks[i].PlacedNear) continue;
+            if (unmatched > 0) { unmatched--; continue; }
+            marks[i] = marks[i] with { Next = true };
+            break;
+        }
+        return marks;
+    }
+}
 
 /// <summary>One dangerous/bricking remnant to mark with a red X so the user sees why the explosive path curves around it.</summary>
 public readonly record struct ExpeditionWarningMark(NumVec2 Grid, Vector3 World, string Reason);

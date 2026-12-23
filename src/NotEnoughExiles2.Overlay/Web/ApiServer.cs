@@ -1380,6 +1380,12 @@ public sealed class ApiServer : IDisposable
             static string Col(JsonElement o, string k, string cur) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String && HexColor.IsMatch(v.GetString() ?? "") ? v.GetString()!.ToUpperInvariant() : cur;
 
             e.Enabled = Bool(root, "enabled", e.Enabled);
+            e.PricesOnly = Bool(root, "pricesOnly", e.PricesOnly);
+            if (root.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.String)
+                e.Goal = goal.GetString()!;
+            if (root.TryGetProperty("runeMultipliers", out var runes) && runes.ValueKind == JsonValueKind.Object)
+                e.RuneMultipliers = RuneMonolithCatalog.Instance.RuneNames.ToDictionary(
+                    name => name, name => Flt(runes, name, 1, 0, 5));
             e.ShowPlannedCircles = Bool(root, "showPlannedCircles", e.ShowPlannedCircles);
             e.ShowPlacedCircles = Bool(root, "showPlacedCircles", e.ShowPlacedCircles);
             e.MergeOverlappingCircles = Bool(root, "mergeOverlappingCircles", e.MergeOverlappingCircles);

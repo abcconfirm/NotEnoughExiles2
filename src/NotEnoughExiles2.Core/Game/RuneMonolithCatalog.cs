@@ -34,6 +34,7 @@ public sealed class RuneMonolithCatalog
     }
 
     public bool IsLoaded => _recipes.Count > 0;
+    public IEnumerable<string> RuneNames => _runeNames.Values;
 
     /// <summary>The display name of a rune by its Expedition2Runes row index (e.g. 12 → "Cyclonic").</summary>
     public string RuneName(int idx) => _runeNames.TryGetValue(idx, out var n) ? n : $"#{idx}";

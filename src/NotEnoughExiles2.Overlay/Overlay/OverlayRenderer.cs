@@ -1069,6 +1069,8 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
+    private static readonly Color4 NextCharge = new(0.20f, 1f, 0.38f, 1f);
+
     /// <summary>Classic Expedition 3D world overlay: strictly explosive blast circles (with optional
     /// overlap merging), Detonator→#1→#N path polyline, numbered placement markers, and red X marks on
     /// bricking/avoided remnants (zero in-game settings/score UI).</summary>
@@ -1089,7 +1091,7 @@ public sealed class OverlayRenderer : IDisposable
             return float.IsFinite(sx) && float.IsFinite(sy) ? new NumVec2(sx, sy) : null;
         }
 
-        void DrawCircles(IReadOnlyList<NotEnoughExiles2.Core.Game.Vector3> centers, float radiusWorld, Color4 color, float stroke)
+        void DrawCircles(IReadOnlyList<NotEnoughExiles2.Core.Game.Vector3> centers, float radiusWorld, Color4 color, float stroke, bool planned = false)
         {
             if (centers.Count == 0 || radiusWorld <= 1f) return;
             const int segs = 72;
@@ -1101,6 +1103,8 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = color;
             for (int c = 0; c < centers.Count; c++)
             {
+                bool next = planned && exp.PlannedSteps[c].Next;
+                _bStyle.Color = next ? NextCharge : color;
                 var pos = centers[c];
                 if (playerWorld is { } pw)
                 {
@@ -1116,7 +1120,7 @@ public sealed class OverlayRenderer : IDisposable
                     float x1 = pos.X + c1 * radiusWorld, y1 = pos.Y + s1 * radiusWorld;
                     float x2 = pos.X + c2 * radiusWorld, y2 = pos.Y + s2 * radiusWorld;
 
-                    if (exp.MergeCircles && centers.Count > 1)
+                    if (!next && exp.MergeCircles && centers.Count > 1)
                     {
                         bool insideOther = false;
                         for (int o = 0; o < centers.Count; o++)
@@ -1141,7 +1145,7 @@ public sealed class OverlayRenderer : IDisposable
                         if ((sp1.X < -60f && sp2.X < -60f) || (sp1.X > W + 60f && sp2.X > W + 60f) ||
                             (sp1.Y < -60f && sp2.Y < -60f) || (sp1.Y > H + 60f && sp2.Y > H + 60f))
                             continue;
-                        rt.DrawLine(sp1, sp2, _bStyle, stroke);
+                        rt.DrawLine(sp1, sp2, _bStyle, next ? 3f : stroke);
                     }
                 }
             }
@@ -1154,7 +1158,7 @@ public sealed class OverlayRenderer : IDisposable
         {
             var plannedWorlds = new NotEnoughExiles2.Core.Game.Vector3[exp.PlannedSteps.Count];
             for (int i = 0; i < exp.PlannedSteps.Count; i++) plannedWorlds[i] = exp.PlannedSteps[i].World;
-            DrawCircles(plannedWorlds, exp.RadiusWorld, ParseColor(exp.PlannedCircleColor, 0.85f), 1.8f);
+            DrawCircles(plannedWorlds, exp.RadiusWorld, ParseColor(exp.PlannedCircleColor, 0.85f), 1.8f, planned: true);
         }
 
         if (exp.ShowPathInWorld && exp.PlannedSteps.Count > 0)
@@ -1170,11 +1174,11 @@ public sealed class OverlayRenderer : IDisposable
 
                 if (cur is { } sp && sp.X >= -40f && sp.X <= W + 40f && sp.Y >= -25f && sp.Y <= H + 25f)
                 {
-                    var label = st.PlacedNear ? $"#{st.Index} OK" : $"#{st.Index}";
+                    var label = st.Next ? $"#{st.Index} NEXT" : st.PlacedNear ? $"#{st.Index} OK" : $"#{st.Index}";
                     float bw = label.Length * 7.4f + 10f, bh = 19f;
                     var box = new Vortice.RawRectF(sp.X - bw * 0.5f, sp.Y - bh * 0.5f, sp.X + bw * 0.5f, sp.Y + bh * 0.5f);
                     rt.FillRectangle(box, _bPanel!);
-                    _bStyle.Color = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : ParseColor(exp.WorldPathColor, 1f);
+                    _bStyle.Color = st.Next ? NextCharge : st.PlacedNear ? new Color4(0.6f, 0.6f, 0.6f, 1f) : ParseColor(exp.WorldPathColor, 1f);
                     rt.DrawRectangle(box, _bStyle, 1.3f);
                     rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, bw, bh), _bText!, DrawTextOptions.Clip);
                     _bStyle.Color = ParseColor(exp.WorldPathColor, 0.90f);
@@ -1216,7 +1220,7 @@ public sealed class OverlayRenderer : IDisposable
     {
         if (ctx.Expedition is not { } exp) return;
 
-        void DrawMapCircles(IReadOnlyList<NumVec2> grids, float radiusGrid, Color4 color)
+        void DrawMapCircles(IReadOnlyList<NumVec2> grids, float radiusGrid, Color4 color, bool planned = false)
         {
             if (grids.Count == 0 || radiusGrid <= 1f) return;
             const int segs = 36;
@@ -1225,6 +1229,8 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = color;
             for (int c = 0; c < grids.Count; c++)
             {
+                bool next = planned && exp.PlannedSteps[c].Next;
+                _bStyle.Color = next ? NextCharge : color;
                 var g = grids[c];
                 for (int s = 0; s < segs; s++)
                 {
@@ -1232,7 +1238,7 @@ public sealed class OverlayRenderer : IDisposable
                     var (s2, c2) = MathF.SinCos((s + 1) * stepRad);
                     var g1 = new NumVec2(g.X + c1 * radiusGrid, g.Y + s1 * radiusGrid);
                     var g2 = new NumVec2(g.X + c2 * radiusGrid, g.Y + s2 * radiusGrid);
-                    if (exp.MergeCircles && grids.Count > 1)
+                    if (!next && exp.MergeCircles && grids.Count > 1)
                     {
                         bool inside = false;
                         for (int o = 0; o < grids.Count; o++)
@@ -1243,7 +1249,7 @@ public sealed class OverlayRenderer : IDisposable
                         }
                         if (inside) continue;
                     }
-                    rt.DrawLine(Project(g1, player, center, scale), Project(g2, player, center, scale), _bStyle, 1.3f);
+                    rt.DrawLine(Project(g1, player, center, scale), Project(g2, player, center, scale), _bStyle, next ? 2.8f : 1.3f);
                 }
             }
         }
@@ -1260,7 +1266,7 @@ public sealed class OverlayRenderer : IDisposable
         {
             var sg = new NumVec2[exp.PlannedSteps.Count];
             for (int i = 0; i < sg.Length; i++) sg[i] = exp.PlannedSteps[i].Grid;
-            DrawMapCircles(sg, exp.RadiusGrid, ParseColor(exp.PlannedCircleColor, 0.70f));
+            DrawMapCircles(sg, exp.RadiusGrid, ParseColor(exp.PlannedCircleColor, 0.70f), planned: true);
         }
 
         if (exp.ShowPathOnMap && exp.PlannedSteps.Count > 0)
@@ -1274,7 +1280,7 @@ public sealed class OverlayRenderer : IDisposable
                 rt.DrawLine(prev, p, _bStyle, 2.0f);
                 prev = p;
 
-                var pipCol = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : lineCol;
+                var pipCol = st.Next ? NextCharge : st.PlacedNear ? new Color4(0.6f, 0.6f, 0.6f, 1f) : lineCol;
                 _bStyle.Color = pipCol;
                 rt.FillEllipse(new Ellipse(p, 3.2f, 3.2f), _bStyle);
                 rt.DrawText($"#{st.Index}", _tf!, new Rect(p.X + 4f, p.Y - 8f, p.X + 36f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
