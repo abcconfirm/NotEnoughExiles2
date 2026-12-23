@@ -46,6 +46,18 @@ internal static class ApiServerTests
         check(clear.IsSuccessStatusCode && selected.Count == 0, "Dashboard clears the current route");
         using var toggle = http.PostAsJsonAsync(navUrl, new { toggle = "e:5" }).GetAwaiter().GetResult();
         check(toggle.IsSuccessStatusCode && selected is [("e:5", 0)], "Existing navigation commands remain compatible");
+        HttpStatusCode Post(string origin, string type)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, navUrl)
+            { Content = new StringContent("""{"clear":true}""", null, type) };
+            request.Headers.Add("Origin", origin);
+            using var response = http.Send(request);
+            return response.StatusCode;
+        }
+        var own = nav.Address.TrimEnd('/');
+        check(Post("https://example.com", "application/json") == HttpStatusCode.Forbidden &&
+            Post(own, "text/plain") == HttpStatusCode.Forbidden && selected.Count == 1, "Other websites cannot change settings");
+        check(Post(own, "application/json") == HttpStatusCode.OK && selected.Count == 0, "The dashboard's own origin can write");
 
         var log = new ConsoleLog();
         log.Output.Write("par");

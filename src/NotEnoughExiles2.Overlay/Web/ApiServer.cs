@@ -343,9 +343,9 @@ public sealed class ApiServer : IDisposable
                     // name we bind to. A page on another origin that rebinds DNS to 127.0.0.1 still
                     // sends its own hostname in Host, so this rejects drive-by writes. (Reads are
                     // already unreadable cross-origin since we emit no Access-Control-Allow-Origin.)
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     var applied = ApplySettings(ReadBody(ctx));
@@ -380,9 +380,9 @@ public sealed class ApiServer : IDisposable
                     // Same CSRF / DNS-rebinding guard as POST /api/settings: only honor writes whose
                     // Host header is our loopback name. (This is draw-only selection — it never sends
                     // input to the game — but we still gate it so a cross-origin page can't drive it.)
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     ApplyNav(ReadBody(ctx), s.AreaHash);
@@ -404,9 +404,9 @@ public sealed class ApiServer : IDisposable
                 else if (ctx.Request.HttpMethod == "POST")
                 {
                     // Same CSRF / DNS-rebinding guard as the other writes: loopback Host only.
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     ApplyHidden(ReadBody(ctx));
@@ -447,9 +447,9 @@ public sealed class ApiServer : IDisposable
                 }
                 else if (ctx.Request.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     var reset = false;
@@ -514,7 +514,7 @@ public sealed class ApiServer : IDisposable
             {
                 // Set which atlas nodes (by element address) to highlight in-game. Draw-only; loopback-gated.
                 if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
-                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json)); break; }
                 var els = new List<long>();
                 try
                 {
@@ -534,7 +534,7 @@ public sealed class ApiServer : IDisposable
             {
                 // Set the active atlas highlight rules (content tags). Only matching nodes draw in-game.
                 if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
-                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json)); break; }
                 var rules = new List<(string tag, string color, bool track, bool nav, bool arrow)>();
                 try
                 {
@@ -570,7 +570,7 @@ public sealed class ApiServer : IDisposable
             case "/api/expedition/action":
             {
                 if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
-                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json)); break; }
                 if (!IsExpeditionJsonRequest(ctx.Request)) { Write(ctx, 400, "{\"error\":\"expected a bounded JSON request\"}"); break; }
                 var action = "";
                 try
@@ -593,7 +593,7 @@ public sealed class ApiServer : IDisposable
                     break;
                 }
                 if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
-                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json)); break; }
                 if (!IsExpeditionJsonRequest(ctx.Request)) { Write(ctx, 400, "{\"error\":\"expected a bounded JSON request\"}"); break; }
                 var ok = ApplyExpeditionSettings(ReadBody(ctx));
                 Write(ctx, 200, JsonSerializer.Serialize(new { ok, settings = _settings.Expedition }, Json));
@@ -612,9 +612,9 @@ public sealed class ApiServer : IDisposable
                 }
                 else if (ctx.Request.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     ApplyLandmarks(ReadBody(ctx));
@@ -635,9 +635,9 @@ public sealed class ApiServer : IDisposable
                 }
                 else if (ctx.Request.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackHost(ctx.Request))
+                    if (!IsTrustedWrite(ctx.Request))
                     {
-                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json));
+                        Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
                     ApplyDisplayRules(ReadBody(ctx));
@@ -1310,12 +1310,17 @@ public sealed class ApiServer : IDisposable
     }
 
 
-    private static bool IsLoopbackHost(HttpListenerRequest req)
+    private bool IsTrustedWrite(HttpListenerRequest req)
     {
         var host = req.UserHostName; // includes the port
         if (string.IsNullOrEmpty(host)) return false;
         var name = host.Split(':')[0];
-        return name is "localhost" or "127.0.0.1" or "[::1]" or "::1";
+        if (name is not ("localhost" or "127.0.0.1" or "[::1]" or "::1")) return false;
+        // Other websites can post to localhost too. Browsers state their origin, and a JSON body needs
+        // a CORS preflight that this server never approves.
+        var origin = req.Headers["Origin"];
+        return (string.IsNullOrEmpty(origin) || origin.Equals(Address.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) &&
+            req.ContentType?.Split(';')[0].Trim().Equals("application/json", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private static string ReadBody(HttpListenerContext ctx)
