@@ -531,6 +531,13 @@ internal static class DashboardHtml
             <div id="ceLive"><div class="hint-row">Open the Currency Exchange to inspect the live ladder, fill and depth.</div></div>
           </div>
           <div class="group" data-page="ritual" hidden>
+            <h3>Crux grinder</h3>
+            <div class="row"><div class="rl">Plan the best Crux route<small>Numbers every Crux of Nothingness on the Atlas so you reach the most of them with the fewest maps. Shows only this route and marks the map to run next. Other automatic Atlas routes are hidden meanwhile.</small></div>
+              <label class="sw"><input type="checkbox" data-set="atlasCruxGrinder"><span class="track"></span><span class="knob"></span></label></div>
+            <p class="hint-row" id="cruxStatus" role="status"></p>
+            <div id="cruxStops"></div>
+          </div>
+          <div class="group" data-page="ritual" hidden>
             <h3>Ritual Reward Advisor <span class="tag"> · experimental &middot; read-only</span></h3>
             <div class="row"><div class="rl">Reward advice<small>Mark rewards to Take, Defer or Check on the open Favours page and show a tribute and reroll summary; cheap rewards stay unmarked</small></div>
               <label class="sw"><input type="checkbox" data-ra="enabled"><span class="track"></span><span class="knob"></span></label></div>
@@ -1218,6 +1225,7 @@ function selectPage(id,title){
   if(id==='landmarks') loadLandmarks();
   if(id==='atlas'){ pollAtlasSearch(); if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
+  if(id==='ritual') pollCrux();
   if(id==='console'){
     if(logFollow) logLines.scrollTop=logLines.scrollHeight;
     pollConsole();
@@ -1274,6 +1282,7 @@ function setConn(live){
 async function tick(){
   if(activeTab==='console') pollConsole();
   if(activeTab==='atlas') pollAtlasSearch();
+  if(activeTab==='ritual') pollCrux();
   try{
     state = await getJSON('/state');
     setConn(true);
@@ -2425,6 +2434,22 @@ findMap.oninput=()=>setAtlasSearch();
 $('#atlasFindClear').onclick=()=>{ findMap.value=''; setAtlasSearch(); findMap.focus(); };
 findMap.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); $('#atlasFindClear').click(); } };
 mapMatches.onclick=e=>{ const button=e.target.closest('button'); if(button) setAtlasSearch(button); };
+
+async function pollCrux(){
+  const status=$('#cruxStatus'), list=$('#cruxStops');
+  if(!$('[data-set="atlasCruxGrinder"]').checked){ status.textContent=''; list.replaceChildren(); return; }
+  try{
+    const d=await getJSON('/api/crux-plan'), stops=d.stops||[];
+    const maps=n=>n+(n===1?' map':' maps');
+    const best=stops.filter(s=>s.group===1);
+    status.textContent=!stops.length?(d.open?'No reachable Crux on this Atlas.':'Open the Atlas in-game to plan the route.'):
+      'Best now: '+best.length+' Crux in '+maps(best.at(-1).total)+' · All '+stops.length+' in '+maps(stops.at(-1).total)
+      +(d.unreachable?' · '+d.unreachable+' not reachable yet':'')+(d.open?'':' · Open the Atlas to update');
+    list.innerHTML=stops.map((s,i)=>'<div class="row"><div class="rl">'+s.order+'. Crux'
+      +(s.group===1?' <span class="tag">Best</span>':stops[i-1].group===s.group?' <span class="tag">Connected to '+(s.order-1)+'</span>':'')
+      +'<small>'+(s.maps.length?esc(s.maps.join(' → ')):'Ready. No map needed.')+'</small></div><b>'+(s.maps.length?maps(s.maps.length):'Ready')+'</b></div>').join('');
+  }catch(e){ status.textContent='Could not read the plan. Retrying…'; }
+}
 
 let atlasOptsWired=false, atlasGroupsData=[];
 async function wireAtlasOpts(){

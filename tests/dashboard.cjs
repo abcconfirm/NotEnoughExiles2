@@ -39,6 +39,10 @@ async function check(browser) {
         remnantWeights: { loot: { multiplier: 2, increase: 0.5 } } },
       dangerCatalog: [{ key: 'fire', label: 'Immune to Fire' }, { key: 'cold', label: 'Immune to Cold' }],
       upsideCatalog: [{ key: 'loot', label: 'Chest drops', defMult: 1, defInc: 0.1 }] },
+    '/api/crux-plan': { open: true, unreachable: 1, stops: [
+      { order: 1, group: 1, maps: ['Epitaph'], total: 1 },
+      { order: 2, group: 2, maps: ['Marrow <img>', 'Forge'], total: 3 },
+      { order: 3, group: 2, maps: [], total: 3 }] },
     '/api/landmarks': { entries: [{ area: '*', source: 'user', label: 'Waypoint', pattern: 'Terrain/Features/Waypoint/Entrance' }] },
     '/entities': [],
     '/api/tiles': { tiles: [] },
@@ -334,6 +338,14 @@ async function check(browser) {
   assert.equal(await page.locator('#ritualBalance, #ritualRerollCost, #ritualRerolls, #ritualFinalPage, #ritualRewards, #ritualPlan, #ritualManual').count(), 0);
   assert.equal(await page.locator('[data-ra="enabled"]').count(), 1);
   assert(!posts.includes('/api/ritual/advice'));
+  assert.equal(await page.locator('#cruxStops .row').count(), 0);
+  const cruxSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
+  await page.locator('[data-set="atlasCruxGrinder"]').evaluate(el => el.click());
+  assert.equal((await cruxSave).postDataJSON().atlasCruxGrinder, true);
+  await page.waitForSelector('#cruxStops .row');
+  assert.equal(await page.innerText('#cruxStatus'), 'Best now: 1 Crux in 1 map · All 3 in 3 maps · 1 not reachable yet');
+  assert.match(await page.innerText('#cruxStops'), /Marrow <img> → Forge[^]*Connected to 2[^]*Ready/);
+  await fit('Crux grinder');
   await section('Rules');
   await page.click('.drcaret');
   await fit('Ritual rule');

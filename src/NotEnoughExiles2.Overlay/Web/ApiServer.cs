@@ -65,6 +65,9 @@ public sealed class ApiServer : IDisposable
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
     private readonly Func<object>? _atlas;
     public AtlasSearch MapSearch { get; } = new();
+    private CruxPlanner.Plan? _cruxPlan;
+    /// <summary>Written by the world thread. Stays readable while the Atlas is closed.</summary>
+    public CruxPlanner.Plan? CruxPlan { get => Volatile.Read(ref _cruxPlan); set => Volatile.Write(ref _cruxPlan, value); }
     // Atlas node selection (element addresses) to highlight in-game; draw-only, loopback-gated.
     private readonly Action<IReadOnlyList<long>>? _atlasSelect;
     // Atlas highlight rules (tag + colour + track/arrow) — only matching nodes draw in-game; loopback-gated.
@@ -544,6 +547,15 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/crux-plan":
+                Write(ctx, 200, JsonSerializer.Serialize(new
+                {
+                    open = MapSearch.Current.Signature.HasValue,
+                    unreachable = CruxPlan?.Unreachable ?? 0,
+                    stops = CruxPlan?.Stops.Select(s => new { s.Order, s.Group, s.Maps, s.Total })
+                }, Json));
+                break;
+
             case "/api/atlas" when q["search"] == "1":
             {
                 // Poll the published matches without re-reading or serializing the entire Atlas.
@@ -742,6 +754,7 @@ public sealed class ApiServer : IDisposable
         fpsCap = _settings.FpsCap,
         guiOpenAtStart = _settings.GuiOpenAtStart,
         hideFromCapture = _settings.HideFromCapture,
+        atlasCruxGrinder = _settings.AtlasCruxGrinder,
         hpBarNormal = _settings.HpBarNormal,
         hpBarMagic = _settings.HpBarMagic,
         hpBarRare = _settings.HpBarRare,
@@ -857,6 +870,7 @@ public sealed class ApiServer : IDisposable
                 case "showOtherPlayers" when TryBool(p.Value, out var b): _settings.ShowOtherPlayers = b; applied.Add(p.Name); break;
                 case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 0, 360); applied.Add(p.Name); break;
                 case "guiOpenAtStart" when TryBool(p.Value, out var b): _settings.GuiOpenAtStart = b; applied.Add(p.Name); break;
+                case "atlasCruxGrinder" when TryBool(p.Value, out var b): _settings.AtlasCruxGrinder = b; applied.Add(p.Name); break;
                 case "hideFromCapture" when TryBool(p.Value, out var b): _settings.HideFromCapture = b; applied.Add(p.Name); break;
                 case "hpBarNormal" when TryBool(p.Value, out var b): _settings.HpBarNormal = b; applied.Add(p.Name); break;
                 case "hpBarMagic" when TryBool(p.Value, out var b): _settings.HpBarMagic = b; applied.Add(p.Name); break;

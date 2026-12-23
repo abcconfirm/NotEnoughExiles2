@@ -610,6 +610,9 @@ public sealed class Poe2Atlas
         return sb.ToString();
     }
 
+    /// <summary>A copy of the connection graph for a solver on another thread. Neighbour lists are never changed after a rebuild.</summary>
+    public Dictionary<(int X, int Y), List<(int X, int Y)>> GraphSnapshot() { lock (_nodeLock) return new(_graph); }
+
     /// <summary>Multi-source shortest-hop routing over the connection graph: one BFS seeded from every
     /// <paramref name="sources"/> node, then the fewest-hops path from the nearest source reconstructed for
     /// each goal. Returns goal→path (source…goal inclusive) for the REACHABLE goals only. This is the

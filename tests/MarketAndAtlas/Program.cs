@@ -517,6 +517,7 @@ StashTotalTests.Run(Check);
 RitualAdvisorTests.Run();
 GuidedPlayTests.Run();
 MapCuesTests.Run();
+CruxPlannerTests.Run(Check);
 MonsterRingsTests.Run(Check);
 PlayerLabelTests.Run();
 CharacterTests.Run();

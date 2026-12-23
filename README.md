@@ -17,6 +17,8 @@ writes memory or sends input.
   **Crux** marks every unfinished Crux of Nothingness, even in the fog. **Crux ready** marks the ones you
   have reached, where An Audience with the King can be used. A bold line shows the shortest way to every
   other Crux, and its arrow counts the maps to run.
+  **Ritual -> Crux grinder** numbers them in the order that reaches the most Crux with the fewest maps,
+  shows only that route and marks the map to run next.
   **Find a map** routes in light blue to the nearest unfinished map matching all name or content words.
   Click a result to pin it. Completion, Clear or Escape in the field ends the search.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.

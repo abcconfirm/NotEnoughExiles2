@@ -93,6 +93,7 @@ public sealed class RadarApp : IDisposable
         public static readonly AtlasRender OpenWithoutNodes = Closed with { Open = true };
     }
     private int _atlasRulesVersion;
+    private int _cruxPlanKey;                               // world only: Atlas state the Crux plan was solved for
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
     private readonly Dictionary<nint, NumVec2?> _atlasPosCache = new();
@@ -3852,6 +3853,14 @@ public sealed class RadarApp : IDisposable
         stateHash.Add(_atlas.AllTagsResolved);
         if (!hasFrontier) stateHash.Add(curGrid);
         var search = _api.MapSearch.Update(nodes, curGrid, stateHash.ToHashCode(), _atlas.AllTagsResolved, _atlas.RoutesFromSources);
+        var planKey = _settings.AtlasCruxGrinder ? stateHash.ToHashCode() : 0;
+        if (planKey != _cruxPlanKey)
+        {
+            _cruxPlanKey = planKey;
+            _api.CruxPlan = planKey == 0 ? null : CruxPlanner.Solve(nodes, _atlas.GraphSnapshot());
+        }
+        var plan = _api.CruxPlan ?? CruxPlanner.Plan.Empty;
+        stateHash.Add(planKey);
         stateHash.Add(search.Revision);
         stateHash.Add(_settings.AtlasShowRoute);
         foreach (var n in nodes) stateHash.Add(n.Element);
@@ -3919,8 +3928,20 @@ public sealed class RadarApp : IDisposable
         var trackedGrids = new List<(int, int)>();
         var gridColor = new Dictionary<(int, int), string?>();
         foreach (var n in nodes) gridToPoint[n.Grid] = new AtlasPoint(n.Element, n.X, n.Y);
+        var stops = plan.Stops.ToDictionary(s => s.Grid);
+        var planMarks = new List<AtlasMark>();
         foreach (var n in nodes)
         {
+            if (stops.Count > 0 && n.Grid != search.Target)
+            {
+                if (stops.TryGetValue(n.Grid, out var stop)) { planMarks.Add(stop.Mark(n)); continue; }
+                if (n.Grid == plan.Start)
+                {
+                    planMarks.Add(new AtlasMark(n.X, n.Y, true, n.HasContent, false, n.Unlocked, n.Biome, n.IconType, "Run next",
+                        CruxPlanner.StartColor, "Run next", CruxPlanner.StartColor, true, n.Element, null, n.Visible));
+                    continue;
+                }
+            }
             var selected = sel.Contains(n.Element);
             var mTrack = Match(hlTrack, n);
             var mNav = Match(hlNav, n);
@@ -3977,10 +3998,18 @@ public sealed class RadarApp : IDisposable
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
+        planMarks.Reverse(); marks.AddRange(planMarks);
         if (searchMark is { } found) marks.Add(found); // draw above the ordinary rings and arrows
         AtlasPoint? currentPt = (curGrid is { } cg && gridToPoint.TryGetValue(cg, out var ce)) ? ce : null;
         var autoRoutes = new List<AtlasAutoSpec>();
-        var showAuto = _settings.AtlasAutoRoute && _settings.AtlasShowRoute && trackedGrids.Count > 0;
+        // The Crux grinder replaces the other automatic routes: one clear way instead of a web. Best group on top.
+        foreach (var stop in plan.Stops.Where(s => s.Draw).Reverse())
+        {
+            var pts = new List<AtlasPoint>(stop.Path.Count);
+            foreach (var gp in stop.Path) if (gridToPoint.TryGetValue(gp, out var ep)) pts.Add(ep);
+            if (pts.Count > 1) autoRoutes.Add(new AtlasAutoSpec(pts, stop.Color, stop.Maps.Count, true));
+        }
+        var showAuto = stops.Count == 0 && _settings.AtlasAutoRoute && _settings.AtlasShowRoute && trackedGrids.Count > 0;
         if (showAuto || search.Path is { Count: > 1 })
         {
             var sources = Poe2Atlas.RouteSources(nodes, curGrid);

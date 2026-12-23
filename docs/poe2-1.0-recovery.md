@@ -659,6 +659,9 @@ behind the camera get a mirrored position. `AtlasPerspective` finds them by fitt
 overlay mirrors them back, so arrows and routes point the right way. The unrevealed Crux nodes are not
 affected because their positions stay linear in the grid.
 
+A finished Crux unlocks its neighbours like any other map (seen on two of them), so a route may lead through
+one. A few finished maps have neighbours that stay locked, so only the accessible flag counts as reachable.
+
 ### Blue spirits in the Crux of Nothingness (2026-12-23)
 
 Recorded live in one run (area code `RitualLeagueBoss`). A `Metadata/Monsters/LeagueAzmeri/GuidingLight/GuidingLightDaemonMaze_`

@@ -164,6 +164,8 @@ public sealed class RadarSettings
     public bool AtlasOutpostsSeeded { get; set; }
     public bool AtlasPlayerHideoutsSeeded { get; set; }
     public bool AtlasCruxSeeded { get; set; }
+    // Ritual page: number every Crux in the most efficient order and draw only that route.
+    public bool AtlasCruxGrinder { get; set; }
     public bool AtlasTargetsSeeded { get; set; }
     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.
