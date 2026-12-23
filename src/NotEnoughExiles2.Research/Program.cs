@@ -285,6 +285,155 @@ if (HasFlag(args, "--pagediff"))
         TryGetHexArg(args, "--lo") ?? unchecked((nint)0x040180000000L), TryGetHexArg(args, "--hi") ?? unchecked((nint)0x040190000000L),
         TryGetStrArg(args, "--save"), TryGetStrArg(args, "--exclude"), TryGetStrArg(args, "--only"));
 
+// One-shot checks for 1.0. Community layout references and validation steps are in poe2-1.0-recovery.md.
+if (HasFlag(args, "--atlas-rewards"))
+{
+    var (_, state, _, _) = ResolveChain(process, reader);
+    var atlas = new Poe2Atlas(reader);
+    if (state == 0 || !atlas.IsAtlasOpen(state))
+    {
+        Console.WriteLine("No visible Endgame canvas. Open the Atlas on the Endgame tab.");
+        return 1;
+    }
+
+    var nodes = atlas.ReadNodes(state);
+    if (nodes.Count == 0) { Console.WriteLine("No validated nodes."); return 1; }
+    var canvas = SafePtr(reader, nodes[0].Element + Poe2.UiElement.Parent);
+    if (canvas == 0 || SafePtr(reader, canvas + Poe2.UiElement.Self) != canvas) return 1;
+    var expected = TryGetStrArg(args, "--expect-reward");
+    var hideouts = new List<(int X, int Y)>();
+    int named = 0, inert = 0, claimable = 0, matches = 0;
+    foreach (var node in nodes)
+    {
+        // Read the code directly. ReadNodes resolves tags for only 80 new nodes per call.
+        var el = node.Element;
+        var world = SafePtr(reader, el + Poe2.AtlasNode.WorldArea);
+        var code = reader.ReadStringUtf16(SafePtr(reader, world + Poe2.AtlasMapRow.WorldAreaId), 64);
+        if (code.Length == 0) continue;
+        named++;
+        if (code == "PlayerAtlasHideoutInert") inert++;
+        if (code.StartsWith("MapHideout", StringComparison.Ordinal) && code.EndsWith("_Claimable", StringComparison.Ordinal)) claimable++;
+        if (code != Poe2Atlas.PlayerHideoutCode) continue;
+        hideouts.Add(node.Grid);
+
+        // Skip the owner entirely. Compare a bounded candidate with a tooltip supplied by the tester.
+        var row = SafePtr(reader, el + 0x3F8);
+        var name = row == 0 ? "" : reader.ReadStringUtf16(SafePtr(reader, row + 0x1E), 96);
+        var valid = name.Length is > 0 and < 96 && !name.Any(char.IsControl) &&
+            SafePtr(reader, el + Poe2.UiElement.Self) == el && SafePtr(reader, el + Poe2.AtlasNode.WorldArea) == world &&
+            SafePtr(reader, el + 0x3F8) == row && reader.TryReadStruct<short>(row + 8, out _);
+        if (valid && name == expected) matches++;
+        if (hideouts.Count <= 64)
+            Console.WriteLine($"grid={node.Grid} state={node.State} visible={node.Visible} candidate={valid} expectedMatch={valid && name == expected}");
+    }
+    Console.WriteLine($"codes={named}/{nodes.Count} player={hideouts.Count} inert={inert} claimable={claimable} expectedMatches={matches}");
+
+    if (atlas.CurrentNodeGrid() is { } start)
+        foreach (var (grid, path) in atlas.RoutesFromSources([start], hideouts).Take(64))
+            Console.WriteLine($"grid={grid} hops={path.Count - 1}");
+
+    if (reader.TryReadStruct<byte>(canvas + 0x687, out var mode) && mode == 1)
+    {
+        var grids = new Dictionary<(int, int), nint>();
+        foreach (var node in nodes)
+            if (!grids.TryAdd(node.Grid, node.Element)) { Console.WriteLine("Ambiguous Atlas grid."); return 1; }
+        foreach (var offset in new[] { 0x698, 0x6B0 })
+        {
+            if (!reader.TryReadStruct<StdVector>(canvas + offset, out var vec) ||
+                (vec.First != 0 && vec.First < 0x10000) || (vec.First == 0 && vec.Last != 0) ||
+                vec.Last > vec.End || vec.Last < vec.First || (vec.Last - vec.First) % 8 != 0 ||
+                vec.Last - vec.First > 8 * nodes.Count)
+            {
+                Console.WriteLine($"Invalid Rite vector at +{offset:X}");
+                return 1;
+            }
+            var count = (int)(vec.Last - vec.First) / 8;
+            int known = 0, texts = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (!reader.TryReadStruct<long>(vec.First + i * 8, out var xy) ||
+                    !grids.TryGetValue(((int)xy, (int)(xy >> 32)), out var el)) continue;
+                known++;
+                var child = SafePtr(reader, el + 0x420);
+                if (child != 0 && SafePtr(reader, child + Poe2.UiElement.Self) == child &&
+                    ReadStdWString(reader, child + Poe2.UiElement.Text).Length > 0) texts++;
+            }
+            Console.WriteLine($"Rite +{offset:X} known grids={known}/{count} with child text={texts}");
+            if (known != count) return 1;
+        }
+    }
+    else Console.WriteLine("Rite mode not confirmed.");
+    return named == nodes.Count && atlas.IsAtlasOpen(state) && (expected == null || matches > 0) ? 0 : 1;
+}
+
+if (HasFlag(args, "--player-classes"))
+{
+    var (_, _, area, me) = ResolveChain(process, reader);
+    if (me == 0) return 1;
+    var counts = new Dictionary<(string Path, string Class, bool Local), int>();
+    foreach (var (_, entity, meta) in WalkEntities(reader, area).Take(4096))
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(meta, @"^Metadata/Characters/(Str|Dex|Int|StrDex|DexInt|StrInt)/\1Fourb?$")) continue;
+        var player = ResolveComponentAddr(reader, entity, "Player");
+        if (player == 0) continue;
+        var row = SafePtr(reader, player + 0x1A8);
+        var name = row == 0 ? "" : reader.ReadStringUtf16(SafePtr(reader, row + 0x10), 32);
+        if (name is not ("Witch" or "Sorceress" or "Huntress" or "Ranger" or "Monk" or "Shadow" or
+            "Warrior" or "Marauder" or "Druid" or "Templar" or "Mercenary" or "Duelist")) name = "unknown";
+        var key = (meta, name, entity == me);
+        counts[key] = counts.GetValueOrDefault(key) + 1;
+    }
+    foreach (var (key, count) in counts)
+        Console.WriteLine($"{key.Path} candidate={key.Class} local={key.Local} count={count}");
+    return counts.Keys.Any(k => k.Local) ? 0 : 1;
+}
+
+if (HasFlag(args, "--skill-slots"))
+{
+    var (_, state, _, me) = ResolveChain(process, reader);
+    if (me == 0) return 1;
+    var actor = ResolveComponentAddr(reader, me, "Actor");
+    if (actor == 0 || !reader.TryReadStruct<StdVector>(actor + 0xB28, out var vec) || vec.First < 0x10000 ||
+        vec.Last > vec.End || vec.Last - vec.First is <= 0 or > 4096 || (vec.Last - vec.First) % 16 != 0)
+    {
+        Console.WriteLine("No valid active skill vector.");
+        return 1;
+    }
+    var skills = new Dictionary<nint, (uint Id, string Name)>();
+    int count = (int)(vec.Last - vec.First) / 16;
+    for (int i = 0; i < count; i++)
+    {
+        var skill = SafePtr(reader, vec.First + i * 16);
+        if (skill == 0) continue;
+        var effect = SafePtr(reader, skill + 0x48);
+        var name = reader.ReadStringUtf16(SafePtr(reader, effect), 80);
+        if (name.Length is > 0 and < 80 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') &&
+            reader.TryReadStruct<uint>(skill + 0x40, out var id)) skills[skill] = (id, name);
+    }
+    Console.WriteLine($"named skills={skills.Count}/{count} unique IDs={skills.Values.Select(s => s.Id).Distinct().Count()}");
+    var root = SafePtr(reader, state + Poe2.InGameState.UiRoot);
+    var bar = RfChild(reader, RfChild(reader, RfChild(reader, root, 103), 10), 11);
+    var live = new Poe2Live(reader, 0);
+    int matched = 0, rectangles = 0, labels = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        var slot = RfChild(reader, bar, i);
+        if (!live.IsUiElementLive(slot, requiredRoot: root) || SafePtr(reader, slot + Poe2.UiElement.Parent) != bar ||
+            !reader.TryReadStruct<int>(slot + 0x430, out var index) || index != i ||
+            !live.TryUiElementRect(slot, 2560, 1600, out var x, out var y, out var w, out var h) ||
+            !(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 2560 && y + h <= 1600)) continue;
+        rectangles++;
+        var key = RfChild(reader, RfChild(reader, RfChild(reader, RfChild(reader, slot, 16), 0), 0), 1);
+        if (key != 0 && ReadStdWString(reader, key + Poe2.UiElement.Text).Length > 0) labels++;
+        var ptr = SafePtr(reader, slot + 0x2D8);
+        var match = skills.TryGetValue(ptr, out var skill) && reader.TryReadStruct<uint>(slot + 0x2E8, out var id) && id == skill.Id;
+        if (match) matched++;
+        Console.WriteLine($"slot={i} referenceRect={x:F0},{y:F0} {w:F0}x{h:F0} skill={(match ? skill.Name : "unknown")}");
+    }
+    Console.WriteLine($"rectangles={rectangles}/8 keyLabels={labels} pointer+ID matches={matched}");
+    return skills.Count == count && rectangles == 8 && matched > 0 ? 0 : 1;
+}
+
 if (HasFlag(args, "--atlas-live"))
 {
     // Exercise the real Core reader (dynamic locator, no hardcoded addresses) — what the overlay/API use.
