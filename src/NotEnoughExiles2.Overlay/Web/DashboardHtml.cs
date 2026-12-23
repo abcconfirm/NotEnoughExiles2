@@ -1637,7 +1637,7 @@ function renderRatings(){
     else r.colors[n]=el.value;
     saveWaystone();
   });
-  const query=$('#waSearch').value.toLowerCase().replace(/\s/g,'');
+  const query=$('#waSearch').value.toLowerCase().replace(/[_\s]/g,'');
   const matches=waCatalog.mods.filter(m=>m.search.includes(query)), start=waPage*12;
   $('#waCount').textContent=matches.length?`${start+1}–${Math.min(start+12,matches.length)} of ${matches.length}`:'No mods found';
   $('#waPrev').disabled=!start;
@@ -1665,8 +1665,8 @@ function wireWaystone(){
     }catch{ status.textContent='Cannot load ratings. Close and reopen to retry.'; }
   };
   $('#waSearch').oninput=()=>{ waPage=0; renderRatings(); };
-  $('#waPrev').onclick=()=>{ waPage--; renderRatings(); };
-  $('#waNext').onclick=()=>{ waPage++; renderRatings(); };
+  $('#waPrev').onclick=()=>{ if(waPage>0) waPage--; renderRatings(); };
+  $('#waNext').onclick=()=>{ if(waCatalog) waPage++; renderRatings(); };
   $('#waExport').onclick=()=>{
     if(!wa?.ratings) return;
     json.value=JSON.stringify(wa.ratings); json.select(); status.textContent='Copy the selected JSON.';

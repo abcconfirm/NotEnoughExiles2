@@ -39,6 +39,7 @@ public sealed class ItemModTranslator
     public bool IsLoaded => _modStats.Count > 0 && _byStat.Count > 0;
     public int ModCount => _modStats.Count;
     public IEnumerable<string> ModIds => _modStats.Keys;
+    public bool HasDescription(string statId) => _byStat.ContainsKey(statId);
 
     /// <summary>The ordered stat ids a mod grants, or null if the mod id is unknown.</summary>
     public string[]? StatIdsFor(string modId) => _modStats.GetValueOrDefault(modId);

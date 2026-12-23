@@ -1,4 +1,5 @@
 using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Items;
 
 namespace NotEnoughExiles2.Overlay.Config;
 
@@ -31,9 +32,12 @@ public sealed record WaystoneRatings
         mods = ItemModTranslator.Shared.ModIds.Where(Candidate).Select(id =>
         {
             var stats = ItemModTranslator.Shared.StatIdsFor(id)!;
-            var rules = stats.Select(s => Default(s, 1) ?? Default(s, -1)).OfType<string>().Distinct();
-            return new { id, stats, ratings = rules.ToArray() };
-        }).ToArray()
+            // Hidden secondary stats must not advertise a rating that cannot appear on the card.
+            var visible = stats.All(s => WaystoneAnalyzer.StatLabel(s) != null)
+                ? stats : stats.Where(ItemModTranslator.Shared.HasDescription).ToArray();
+            var rules = visible.Select(s => Default(s, 1) ?? Default(s, -1)).OfType<string>().Distinct();
+            return new { id, stats = visible, ratings = rules.ToArray() };
+        }).Where(m => m.stats.Length > 0).ToArray()
     });
 
     public (string Text, uint Color) Line(string id, string stat, int roll, string text)

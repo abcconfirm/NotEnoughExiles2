@@ -115,9 +115,9 @@ public static class WaystoneTabletAnalyzer
                     continue;
                 }
 
-                var indices = new List<int>();
+                var indices = kind == UnknownKind ? null : new List<int>();
                 var rendered = ItemModTranslator.Shared.RenderMod(id, values, indices);
-                var rolls = new List<int>();
+                var rolls = indices == null ? null : new List<int>();
                 var lines = new List<string>();
                 for (var i = 0; i < rendered.Count; i++)
                 {
@@ -125,7 +125,7 @@ public static class WaystoneTabletAnalyzer
                     {
                         if (IsRawFallback(part)) continue;
                         lines.Add(part);
-                        rolls.Add(i < indices.Count ? indices[i] : -1);
+                        if (indices != null) rolls!.Add(i < indices.Count ? indices[i] : -1);
                     }
                 }
                 var unknown = lines.Count == 0;
@@ -134,7 +134,7 @@ public static class WaystoneTabletAnalyzer
                     uses = uses is { } current ? Math.Max(current, values[0]) : values[0];
                 mods.Add(new WaystoneAnalyzedMod(
                     modKind, id, values, lines, unknown, incomplete,
-                    $"{id} [{string.Join(", ", values)}]") { LineRollIndices = rolls });
+                    $"{id} [{string.Join(", ", values)}]") { LineRollIndices = rolls ?? [] });
             }
         }
 

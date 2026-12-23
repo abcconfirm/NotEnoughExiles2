@@ -19,6 +19,14 @@ internal static class ApiServerTests
         using var http = new HttpClient();
         check(http.GetStringAsync(second.Address).GetAwaiter().GetResult().Contains("<html"), "the window finds the dashboard");
 
+        var catalog = http.GetFromJsonAsync<JsonElement>(first.Address + "api/waystone-ratings").Result;
+        var mods = catalog.GetProperty("mods").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString());
+        check(mods.Values.Count(m => m.GetProperty("ratings").GetArrayLength() > 0) >= 300 &&
+            mods["MapMonsterPhysicalReflection"].GetProperty("ratings").EnumerateArray().Select(v => v.GetString()).SequenceEqual(["Dangerous"]) &&
+            mods["TowerDroppedItemQuantityIncrease1"].GetProperty("ratings")[0].GetString() == "Good" &&
+            catalog.GetProperty("colors").GetProperty("Dangerous").GetString() == "#FF7777",
+            "Dashboard offers hundreds of defaults and excludes hidden secondary rewards");
+
         var oldConfig = JsonSerializer.Deserialize<RadarSettings>(
             """{"navMenuCorner":"BottomRight","fpsCap":45,"autoRadar":{"enabled":true}}""", JsonSerializerOptions.Web);
         check(oldConfig is { FpsCap: 45, AutoRadar.Enabled: true } &&
