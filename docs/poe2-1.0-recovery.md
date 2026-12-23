@@ -628,3 +628,16 @@ vector `+0x160`, effect definition `+0x08`, total time `+0x18`, time left `+0x1C
 UTF-16 key pointer at definition `+0x00`. Implausible data shows as "Not readable" in the dashboard.
 Run Research `--buffs` in game with an aura, a flask and a timed buff active and compare the names, times and
 stacks. Then mark the offsets in `Poe2Offsets.cs` as validated.
+
+### Crux of Nothingness on the Atlas (2026-12-23)
+
+Read live with the Atlas open, using the existing node offsets. A Crux is a normal node with WorldArea code
+`RitualLeagueBoss`. The ticket "An Audience with the King" is the item
+`Metadata/Items/MapFragments/CurrencyRitualBossFragment`. Of 19 Crux nodes, 2 were completed and visible.
+The other 17 had the UI visible bit clear: 16 had state 0 and one had state 1 (accessible), while nearly every
+other accessible node was visible. "Crux ready" therefore means accessible and unfinished. Still to confirm: that
+the Audience reveals exactly that node, and how the node changes afterwards.
+
+Atlas node positions are a perspective projection of the grid, fitted to about 1% error over 2360 nodes. Nodes
+behind the camera get a mirrored position, so an off-screen arrow to such a node points the wrong way. The
+unrevealed Crux nodes are not affected because their positions stay linear in the grid.

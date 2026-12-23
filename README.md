@@ -14,6 +14,8 @@ writes memory or sends input.
 - **Atlas** highlights maps and content and routes between nodes. Under **Targets -> Cities**, choose
   All Cities or a single city biome. Counts show unfinished / total ordinary maps, excluding Citadels.
   The Vaal City map name remains a separate filter. A fourth Tablet depends on your Atlas passives.
+  **Crux** marks every unfinished Crux of Nothingness, even in the fog. **Crux ready** marks the ones you
+  have reached, where An Audience with the King can be used.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.

@@ -43,6 +43,10 @@ foreach (var metal in new[] { "Copper", "Iron", "Stone" })
 Check(Poe2Atlas.IsUsableRecruitmentOutpost(Poe2Atlas.RecruitmentOutpostCode, true, false), "Accessible outpost");
 Check(!Poe2Atlas.IsUsableRecruitmentOutpost(Poe2Atlas.RecruitmentOutpostCode, false, false), "Locked outpost");
 Check(!Poe2Atlas.IsUsableRecruitmentOutpost(Poe2Atlas.RecruitmentOutpostCode, true, true), "Consumed outpost");
+Check(Poe2Atlas.CruxState("RitualLeagueBoss", false, false) == "Crux" &&
+    Poe2Atlas.CruxState("RitualLeagueBoss", true, false) == "Crux ready" &&
+    Poe2Atlas.CruxState("RitualLeagueBoss", false, true) == null &&
+    Poe2Atlas.CruxState("MapUberBoss_Ritual", true, false) == null, "Crux of Nothingness states");
 Check(Poe2Atlas.Classify("PlayerAtlasHideout") == Poe2Atlas.PlayerHideoutKind, "Player hideout");
 Check(Poe2Atlas.Classify("PlayerAtlasHideoutInert") == "Normal", "Inert hideout excluded");
 var cityMap = default(Poe2Atlas.AtlasNodeLive) with { Kind = "Normal", MapCode = "MapPit", Biome = 7 };

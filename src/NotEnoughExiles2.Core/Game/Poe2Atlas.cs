@@ -29,6 +29,15 @@ public sealed class Poe2Atlas
     public static bool IsUsableRecruitmentOutpost(string code, bool accessible, bool completed) =>
         string.Equals(code, RecruitmentOutpostCode, StringComparison.Ordinal) && accessible && !completed;
 
+    public const string CruxCode = "RitualLeagueBoss";
+    public const string CruxKind = "Crux";
+    public const string CruxReadyKind = "Crux ready";
+
+    /// <summary>Kind of an unfinished Crux of Nothingness, or null for any other node. "Ready" means a finished
+    /// map leads to it: an Audience with the King reveals it there, or it is revealed and can be run.</summary>
+    public static string? CruxState(string code, bool accessible, bool completed) =>
+        code != CruxCode || completed ? null : accessible ? CruxReadyKind : CruxKind;
+
     /// <summary>Archetype class derived from the code — drives "valuable map" filtering. (Per-node rolled
     /// content like a boss modifier isn't reachable; this is the map TYPE's inherent class.)</summary>
     public static string Classify(string code)
@@ -308,7 +317,7 @@ public sealed class Poe2Atlas
                 else { resolved = ("", "", NoTags, default); allCached = false; } // budget spent — retried next call (not cached)
             }
             var kind = IsUsableRecruitmentOutpost(resolved.code, accessible, completed)
-                ? UsableOutpostKind : Classify(resolved.code);
+                ? UsableOutpostKind : CruxState(resolved.code, accessible, completed) ?? Classify(resolved.code);
             var meta = resolved.meta;             // offline maps.json classification (type/group/tags); default when unmapped
             outNodes.Add(new AtlasNodeLive(el, id, content, state, biome, flags, 0, x, y, w, h, scale, visible, 0, gridX, gridY, resolved.map, resolved.code, resolved.content, accessible, completed, kind,
                 meta.Type ?? "", meta.Group ?? "", meta.Tags ?? NoTags));

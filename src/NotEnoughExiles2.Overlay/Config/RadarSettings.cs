@@ -147,6 +147,7 @@ public sealed class RadarSettings
     public bool AtlasCastlesSeeded { get; set; }
     public bool AtlasOutpostsSeeded { get; set; }
     public bool AtlasPlayerHideoutsSeeded { get; set; }
+    public bool AtlasCruxSeeded { get; set; }
     public bool AtlasTargetsSeeded { get; set; }
     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.

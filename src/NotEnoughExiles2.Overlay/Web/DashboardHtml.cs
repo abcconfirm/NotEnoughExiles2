@@ -574,6 +574,7 @@ internal static class DashboardHtml
               <span class="hint-row" style="margin-right:2px">Quick&nbsp;set:</span>
               <button class="chip" data-preset="castles">Castles</button>
               <button class="chip" data-preset="outposts">Outposts</button>
+              <button class="chip" data-preset="crux" title="Crux of Nothingness. Ready ones can be revealed with An Audience with the King.">Crux</button>
               <button class="chip" data-preset="citadels">&#9733; Citadels</button>
               <button class="chip" data-preset="deadly">&#9760; Deadly Boss</button>
               <button class="chip" data-preset="bosses">Bosses</button>
@@ -2243,7 +2244,7 @@ function renderAtlas(){
 function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
 function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
 // Per-category colour (badge tint).
-const CATCOL={City:'#e9ad67',Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
+const CATCOL={City:'#e9ad67',Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Crux:'#9fb4ff','Crux ready':'#ff4fd8',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
 function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="padding-left:6px;border-left:3px solid '+c+';font-size:12px;color:var(--ink-dim)">'+esc(cat)+'</span>'; }
 // Build the unified filter list (content + map) with {title,count,cat,group}.
 function atlasFilterRows(d){
@@ -2355,6 +2356,7 @@ $$('[data-group]').forEach(b=>b.addEventListener('click',()=>{ atlasGroup=b.data
 const ATLAS_PRESETS={
   castles: {m:r=>r.group==='Kind'&&r.title==='Castle', trk:1,nav:1,arw:1},
   outposts:{m:r=>r.group==='Kind'&&r.title==='Usable Outpost', trk:1,nav:0,arw:0},
+  crux:    {m:r=>r.group==='Kind'&&r.cat.startsWith('Crux'),   trk:1,nav:1,arw:1},
   citadels:{m:r=>r.cat==='Citadel'||/citadel/i.test(r.title), trk:1,nav:1,arw:1},
   deadly:  {m:r=>/deadly/i.test(r.title),                     trk:1,nav:1,arw:0},
   bosses:  {m:r=>/boss/i.test(r.title),                       trk:1,nav:0,arw:0},

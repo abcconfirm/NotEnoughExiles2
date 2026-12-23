@@ -3500,7 +3500,8 @@ public sealed class RadarApp : IDisposable
                 .OrderBy(g => g.Key).Select(g => new { tag = g.Key, count = g.Count() }),
             // Map-archetype KINDS present (Citadel / Boss / Tower / Unique / Merchant) — first-class track
             // targets (improvement 3): tracking "Tower" rings/routes EVERY tower without listing each name.
-            allKinds = nodes.Select(n => n.Kind).Concat(new[] { "Castle", "Citadel", Poe2Atlas.UsableOutpostKind, Poe2Atlas.PlayerHideoutKind })
+            allKinds = nodes.Select(n => n.Kind).Concat(new[] { "Castle", "Citadel", Poe2Atlas.UsableOutpostKind, Poe2Atlas.PlayerHideoutKind,
+                    Poe2Atlas.CruxKind, Poe2Atlas.CruxReadyKind })
                 .Where(k => !string.IsNullOrEmpty(k) && k != "Normal").Distinct()
                 .Select(k => new { tag = k, count = nodes.Count(n => n.Kind == k) }).OrderByDescending(k => k.count),
             // maps.json classification tokens (#7): the map TYPE (e.g. "unique") + cross-cutting TAGS
@@ -3610,6 +3611,16 @@ public sealed class RadarApp : IDisposable
                 if (!tags.Contains(Poe2Atlas.PlayerHideoutKind, StringComparer.OrdinalIgnoreCase)) tags.Add(Poe2Atlas.PlayerHideoutKind);
             _settings.AtlasHighlightColors.TryAdd(Poe2Atlas.PlayerHideoutKind, "#ffd24d");
             _settings.AtlasPlayerHideoutsSeeded = true;
+            changed = true;
+        }
+        if (!_settings.AtlasCruxSeeded)
+        {
+            foreach (var tags in new[] { _settings.AtlasHighlightTags ??= new(), _settings.AtlasNavTags ??= new(), _settings.AtlasArrowTags ??= new() })
+                foreach (var kind in new[] { Poe2Atlas.CruxKind, Poe2Atlas.CruxReadyKind })
+                    if (!tags.Contains(kind, StringComparer.OrdinalIgnoreCase)) tags.Add(kind);
+            _settings.AtlasHighlightColors.TryAdd(Poe2Atlas.CruxKind, "#9fb4ff");
+            _settings.AtlasHighlightColors.TryAdd(Poe2Atlas.CruxReadyKind, "#ff4fd8");
+            _settings.AtlasCruxSeeded = true;
             changed = true;
         }
 
