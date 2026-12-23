@@ -37,7 +37,7 @@ namespace NotEnoughExiles2.Overlay.Web;
 ///   POST /api/watched             — add/update/remove a highlight rule; loopback-Host-gated
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
 ///   GET  /api/grind               — compact map/session grind tracker snapshot (experimental, opt-in)
-///   POST /api/grind               — {action:"reset"} starts a new grind session; loopback-Host-gated
+///   POST /api/grind               — trusted reset or clearHistory action
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
 ///   GET  /api/waystone            — hovered waystone/tablet card + visible stash/vendor profile matches
@@ -76,6 +76,7 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _stashValue;
     private readonly Func<object>? _grind;
     private readonly Action? _grindReset;
+    private readonly Func<bool>? _clearGrindHistory;
     private readonly Func<object>? _waystone;
     private volatile bool _running;
 
@@ -102,7 +103,8 @@ public sealed class ApiServer : IDisposable
         Func<object>? stashProvider = null,
         Func<object>? grindProvider = null,
         Action? grindReset = null,
-        Func<object>? waystoneProvider = null)
+        Func<object>? waystoneProvider = null,
+        Func<bool>? clearGrindHistory = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -114,6 +116,7 @@ public sealed class ApiServer : IDisposable
         _stashValue = stashProvider;
         _grind = grindProvider;
         _grindReset = grindReset;
+        _clearGrindHistory = clearGrindHistory;
         _waystone = waystoneProvider;
         _settings = settings;
         _navGet = navGet;
@@ -452,22 +455,29 @@ public sealed class ApiServer : IDisposable
                         Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
-                    var reset = false;
+                    string? command = null;
                     try
                     {
                         using var doc = JsonDocument.Parse(ReadBody(ctx));
-                        if (doc.RootElement.TryGetProperty("action", out var action) &&
-                            action.ValueKind == JsonValueKind.String &&
-                            string.Equals(action.GetString(), "reset", StringComparison.OrdinalIgnoreCase))
-                            reset = true;
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                            doc.RootElement.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String)
+                            command = action.GetString();
                     }
                     catch (JsonException) { }
-                    if (!reset)
+                    if (string.Equals(command, "reset", StringComparison.OrdinalIgnoreCase)) _grindReset?.Invoke();
+                    else if (command == "clearHistory")
                     {
-                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "action reset required" }, Json));
+                        if (_clearGrindHistory?.Invoke() != true)
+                        {
+                            Write(ctx, 500, JsonSerializer.Serialize(new { error = "Cannot clear history file" }, Json));
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "Unknown grind action" }, Json));
                         break;
                     }
-                    _grindReset?.Invoke();
                     Write(ctx, 200, JsonSerializer.Serialize(new { ok = true }, Json));
                 }
                 else

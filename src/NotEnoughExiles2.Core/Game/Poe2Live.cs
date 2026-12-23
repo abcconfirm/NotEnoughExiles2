@@ -710,9 +710,14 @@ public sealed partial class Poe2Live
                 identified = idf != 0;
         }
 
+        return (rarity, ReadItemArt(ResolveComponent(item, "RenderItem")), identified,
+            ReadBaseName(ResolveComponent(item, "Base")));
+    }
+
+    private string? ReadItemArt(nint renderItem)
+    {
         // 2D-art .dds path → basename (the price key). RenderItem+0x28 is a pointer to the UTF-16 path.
         string? art = null;
-        var renderItem = ResolveComponent(item, "RenderItem");
         if (renderItem != 0)
         {
             var pathPtr = Ptr(renderItem + Poe2.RenderItemComponent.ResourcePath);
@@ -723,11 +728,15 @@ public sealed partial class Poe2Live
             }
         }
 
+        return art;
+    }
+
+    private string? ReadBaseName(nint baseComp)
+    {
         // Rendered base-type display NAME (Base +0x10 → row +0x30 → UTF-16). The price key for NON-uniques:
         // currency/runes/essences TIERS share one .dds art (Orb/Greater/Perfect → "CurrencyAddModToMagic"),
         // so only the exact name (e.g. "Greater Orb of Augmentation") disambiguates them.
         string? name = null;
-        var baseComp = ResolveComponent(item, "Base");
         if (baseComp != 0)
         {
             var nameRow = Ptr(baseComp + Poe2.BaseComponent.NameRow);
@@ -741,7 +750,7 @@ public sealed partial class Poe2Live
             }
         }
 
-        return (rarity, art, identified, name);
+        return name;
     }
 
     /// <summary>"Art/2DItems/Weapons/.../Uniques/Earthbound.dds" → "Earthbound" (last path segment, no
