@@ -469,6 +469,15 @@ internal static class DashboardHtml
 
           <div class="group" data-part="Weights">
             <h3>Target Weights</h3>
+            <div class="row"><div class="rl">Goal<small>Preset for the nine target weights</small></div>
+              <div class="controls" id="expGoals">
+                <button class="chip" data-expgoal="Balanced">Balanced</button>
+                <button class="chip" data-expgoal="Currency">Currency</button>
+                <button class="chip" data-expgoal="Logbooks">Logbooks</button>
+                <button class="chip" data-expgoal="Maps">Maps</button>
+                <button class="chip" data-expgoal="Uniques">Uniques</button>
+                <span class="tag" id="expGoalCustom" hidden>Custom</span>
+              </div></div>
             <div class="row"><div class="rl">Monolith value weight (per 1 ex)<small>Grand Expeditions also prioritize distinct spread runes and rewards worth at least 1 Divine</small></div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="monolithExWeight"></div>
             <div class="row"><div class="rl">Runic Monster (map)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterWeight"></div>
             <div class="row"><div class="rl">Runic Monster (logbook)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterLogbookWeight"></div>
@@ -2687,12 +2696,31 @@ async function expAction(act){
     if(!j.ok && j.error) $('#expStatus').textContent=j.error;
   }catch(e){}
 }
+const EXP_GOALS={
+  Balanced:{runicMonsterWeight:3,runicMonsterLogbookWeight:3,normalMonsterWeight:0.2,chestCurrencyWeight:2,chestLeagueWeight:2,chestMapsWeight:1.2,chestUniquesWeight:1,chestOtherWeight:0.8,monolithExWeight:0.5},
+  Currency:{chestCurrencyWeight:8,monolithExWeight:1},
+  Logbooks:{runicMonsterLogbookWeight:10,runicMonsterWeight:5},
+  Maps:{chestMapsWeight:8},
+  Uniques:{chestUniquesWeight:8}
+};
+const expGoalWeights=name=>({...EXP_GOALS.Balanced,...EXP_GOALS[name]});
+function renderExpeditionGoals(){
+  if(!expSettings) return;
+  const goal = Object.keys(EXP_GOALS).find(name=>{
+    const w = expGoalWeights(name);
+    return Object.keys(w).every(k=>Math.abs(Number(expSettings[k])-w[k])<1e-4);
+  });
+  $$('#expGoals [data-expgoal]').forEach(b=>b.classList.toggle('on',b.dataset.expgoal===goal));
+  const goalCustom = $('#expGoalCustom');
+  if(goalCustom) goalCustom.hidden = !!goal;
+}
 function renderExpeditionControls(){
   if(!expSettings || !expData) return;
   $$('[data-exp]').forEach(el=>{ el.checked = !!expSettings[el.dataset.exp]; });
   $$('[data-expc]').forEach(el=>{ if(expSettings[el.dataset.expc]) el.value = expSettings[el.dataset.expc]; });
   $$('[data-expn]').forEach(el=>{ const v=expSettings[el.dataset.expn]; if(v!==undefined) el.value = v; });
   $$('[data-exps]').forEach(el=>{ const v=expSettings[el.dataset.exps]; if(v!==undefined) el.value = v; });
+  renderExpeditionGoals();
 
   const present = new Set(expData.presentDangerKeys || []);
   const warns = new Set(expSettings.warnKeys || []);
@@ -2745,7 +2773,11 @@ function renderExpeditionLive(){
   else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
 
   const btnStart = $('#expStart'), btnStop = $('#expStop');
-  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason||''; }
+  if(btnStart){
+    btnStart.disabled = !!d.startBlockedReason;
+    btnStart.title=d.startBlockedReason||'';
+    btnStart.textContent = d.searchState==='stopped' && d.plan?.steps?.length ? 'New route' : 'Start search';
+  }
   if(btnStop) btnStop.hidden = d.searchState !== 'searching';
 
   const present = new Set(d.presentDangerKeys || []);
@@ -2813,9 +2845,15 @@ function wireExpedition(){
   $('#expStop')?.addEventListener('click',()=>expAction('stop'));
   $('#expClear')?.addEventListener('click',()=>expAction('clear'));
   $('#expReset')?.addEventListener('click',()=>saveExpedition({resetDefaults:true}).then(()=>pollExpedition(true)));
+  $$('#expGoals [data-expgoal]').forEach(b=>b.addEventListener('click',()=>{
+    if(!expSettings) return;
+    Object.assign(expSettings, expGoalWeights(b.dataset.expgoal));
+    renderExpeditionControls();
+    saveExpedition();
+  }));
   $$('[data-exp]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exp]=el.checked; saveExpedition(); }));
   $$('[data-expc]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expc]=el.value; saveExpedition(); }));
-  $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
+  $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; renderExpeditionGoals(); saveExpedition(); }));
   $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 

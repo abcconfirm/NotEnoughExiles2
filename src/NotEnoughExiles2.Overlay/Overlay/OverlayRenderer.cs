@@ -1192,6 +1192,9 @@ public sealed class OverlayRenderer : IDisposable
             var plannedWorlds = new NotEnoughExiles2.Core.Game.Vector3[exp.PlannedSteps.Count];
             for (int i = 0; i < exp.PlannedSteps.Count; i++) plannedWorlds[i] = exp.PlannedSteps[i].World;
             DrawCircles(plannedWorlds, exp.RadiusWorld, ParseColor(exp.PlannedCircleColor, 0.85f), 1.8f);
+            var next = exp.PlannedSteps.FirstOrDefault(s => s.Next);
+            if (next.Next)
+                DrawCircles(new[] { next.World }, exp.RadiusWorld, new Color4(0.2f, 1f, 0.35f, 1f), 4f);
         }
 
         if (exp.ShowPathInWorld && exp.PlannedSteps.Count > 0)
@@ -1207,11 +1210,13 @@ public sealed class OverlayRenderer : IDisposable
 
                 if (cur is { } sp && sp.X >= -40f && sp.X <= W + 40f && sp.Y >= -25f && sp.Y <= H + 25f)
                 {
-                    var label = st.PlacedNear ? $"#{st.Index} OK" : $"#{st.Index}";
+                    var label = st.Next ? $"NEXT #{st.Index}" : st.PlacedNear ? $"#{st.Index} OK" : $"#{st.Index}";
                     float bw = label.Length * 7.4f + 10f, bh = 19f;
                     var box = new Vortice.RawRectF(sp.X - bw * 0.5f, sp.Y - bh * 0.5f, sp.X + bw * 0.5f, sp.Y + bh * 0.5f);
                     rt.FillRectangle(box, _bPanel!);
-                    _bStyle.Color = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : ParseColor(exp.WorldPathColor, 1f);
+                    _bStyle.Color = st.Next ? new Color4(0.2f, 1f, 0.35f, 1f)
+                        : st.PlacedNear ? new Color4(0.6f, 0.6f, 0.6f, 1f)
+                        : ParseColor(exp.WorldPathColor, 1f);
                     rt.DrawRectangle(box, _bStyle, 1.3f);
                     rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, bw, bh), _bText!, DrawTextOptions.Clip);
                     _bStyle.Color = ParseColor(exp.WorldPathColor, 0.90f);
@@ -1253,7 +1258,7 @@ public sealed class OverlayRenderer : IDisposable
     {
         if (ctx.Expedition is not { } exp) return;
 
-        void DrawMapCircles(IReadOnlyList<NumVec2> grids, float radiusGrid, Color4 color)
+        void DrawMapCircles(IReadOnlyList<NumVec2> grids, float radiusGrid, Color4 color, float stroke = 1.3f)
         {
             if (grids.Count == 0 || radiusGrid <= 1f) return;
             const int segs = 36;
@@ -1280,7 +1285,7 @@ public sealed class OverlayRenderer : IDisposable
                         }
                         if (inside) continue;
                     }
-                    rt.DrawLine(Project(g1, player, center, scale), Project(g2, player, center, scale), _bStyle, 1.3f);
+                    rt.DrawLine(Project(g1, player, center, scale), Project(g2, player, center, scale), _bStyle, stroke);
                 }
             }
         }
@@ -1298,6 +1303,9 @@ public sealed class OverlayRenderer : IDisposable
             var sg = new NumVec2[exp.PlannedSteps.Count];
             for (int i = 0; i < sg.Length; i++) sg[i] = exp.PlannedSteps[i].Grid;
             DrawMapCircles(sg, exp.RadiusGrid, ParseColor(exp.PlannedCircleColor, 0.70f));
+            var next = exp.PlannedSteps.FirstOrDefault(s => s.Next);
+            if (next.Next)
+                DrawMapCircles(new[] { next.Grid }, exp.RadiusGrid, new Color4(0.2f, 1f, 0.35f, 1f), 4f);
         }
 
         if (exp.ShowPathOnMap && exp.PlannedSteps.Count > 0)
@@ -1311,10 +1319,11 @@ public sealed class OverlayRenderer : IDisposable
                 rt.DrawLine(prev, p, _bStyle, 2.0f);
                 prev = p;
 
-                var pipCol = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : lineCol;
+                var pipCol = st.Next ? new Color4(0.2f, 1f, 0.35f, 1f)
+                    : st.PlacedNear ? new Color4(0.6f, 0.6f, 0.6f, 1f) : lineCol;
                 _bStyle.Color = pipCol;
                 rt.FillEllipse(new Ellipse(p, 3.2f, 3.2f), _bStyle);
-                rt.DrawText($"#{st.Index}", _tf!, new Rect(p.X + 4f, p.Y - 8f, p.X + 36f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
+                rt.DrawText(st.Next ? $"NEXT #{st.Index}" : $"#{st.Index}", _tf!, new Rect(p.X + 4f, p.Y - 8f, p.X + 36f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
                 _bStyle.Color = lineCol;
             }
         }
