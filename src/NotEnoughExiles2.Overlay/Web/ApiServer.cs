@@ -741,6 +741,11 @@ public sealed class ApiServer : IDisposable
         hpBarMagic = _settings.HpBarMagic,
         hpBarRare = _settings.HpBarRare,
         hpBarUnique = _settings.HpBarUnique,
+        monsterRingNormal = _settings.MonsterRingNormal,
+        monsterRingMagic = _settings.MonsterRingMagic,
+        monsterRingRare = _settings.MonsterRingRare,
+        monsterRingUnique = _settings.MonsterRingUnique,
+        monsterRingRadius = _settings.MonsterRingRadius,
         scaleMul = _settings.ScaleMul,
         offX = _settings.OffX,
         offY = _settings.OffY,
@@ -849,6 +854,12 @@ public sealed class ApiServer : IDisposable
                 case "hpBarMagic" when TryBool(p.Value, out var b): _settings.HpBarMagic = b; applied.Add(p.Name); break;
                 case "hpBarRare" when TryBool(p.Value, out var b): _settings.HpBarRare = b; applied.Add(p.Name); break;
                 case "hpBarUnique" when TryBool(p.Value, out var b): _settings.HpBarUnique = b; applied.Add(p.Name); break;
+                case "monsterRingNormal" when TryBool(p.Value, out var b): _settings.MonsterRingNormal = b; applied.Add(p.Name); break;
+                case "monsterRingMagic" when TryBool(p.Value, out var b): _settings.MonsterRingMagic = b; applied.Add(p.Name); break;
+                case "monsterRingRare" when TryBool(p.Value, out var b): _settings.MonsterRingRare = b; applied.Add(p.Name); break;
+                case "monsterRingUnique" when TryBool(p.Value, out var b): _settings.MonsterRingUnique = b; applied.Add(p.Name); break;
+                case "monsterRingRadius" when TryFloat(p.Value, out var f):
+                    _settings.MonsterRingRadius = RadarSettings.ClampMonsterRingRadius(f); applied.Add(p.Name); break;
                 // Atlas declutter + content-icon + route-chevron options (#3/#4/#5).
                 case "atlasArrowMode" when p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is "custom" or "highlights" or "off":
                     _settings.AtlasArrowMode = p.Value.GetString()!;

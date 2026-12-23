@@ -31,6 +31,9 @@ public readonly record struct ItemSlotHighlight(nint Element, nint Item, float X
 /// so the bar tracks the moving monster smoothly. The renderer just projects + fills.</summary>
 public readonly record struct HpBarTarget(Vector3 World, float Frac, float Width, uint Fill, float BorderWidth, uint Border);
 
+/// <summary>A monster ground ring: live world position and rarity (colour chosen per rarity in the renderer).</summary>
+public readonly record struct MonsterRingTarget(Vector3 World, Poe2Live.Rarity Rarity);
+
 /// <summary>A priced ground-item label drawn over the in-world loot icon. <see cref="World"/> is the
 /// dropped item's world position (projected via the camera matrix, like HP bars). <see cref="Name"/> is
 /// the resolved unique name (from the art→price map — shown even for UNIDENTIFIED items), <see cref="Value"/>
@@ -442,4 +445,6 @@ public sealed record RenderContext(
     RitualRangeFrame? RitualRange = null,
     IReadOnlyList<SpiritMark>? Spirits = null,
     SpiritMark? NextSpirit = null,
-    IReadOnlyList<BuffChip>? BuffBar = null);
+    IReadOnlyList<BuffChip>? BuffBar = null,
+    float MonsterRingRadius = 60f,
+    IReadOnlyList<MonsterRingTarget>? MonsterRings = null);

@@ -110,6 +110,16 @@ public sealed class RadarSettings
     public bool HpBarRare { get; set; } = true;
     public bool HpBarUnique { get; set; } = true;
 
+    // ── Monster ground rings by rarity. Defaults off; radius in world units. ──
+    public bool MonsterRingNormal { get; set; } = false;
+    public bool MonsterRingMagic { get; set; } = false;
+    public bool MonsterRingRare { get; set; } = false;
+    public bool MonsterRingUnique { get; set; } = false;
+    public float MonsterRingRadius { get; set; } = 60f;
+
+    public static float ClampMonsterRingRadius(float value) =>
+        float.IsFinite(value) ? Math.Clamp(value, 20f, 200f) : 60f;
+
     // ── Projection calibration (PageUp/Down = scale, arrows = offset, Home = reset). ──
     public float ScaleMul { get; set; } = 1.0f;
     public float OffX { get; set; } = 0f;
@@ -306,6 +316,7 @@ public sealed class RadarSettings
             loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
             loaded.RitualAdvisor ??= new RitualAdvisorSettings();
             loaded.RitualAdvisor.Sanitize();
+            loaded.MonsterRingRadius = ClampMonsterRingRadius(loaded.MonsterRingRadius);
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())

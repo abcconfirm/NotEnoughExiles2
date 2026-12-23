@@ -60,6 +60,7 @@ public sealed class RadarApp : IDisposable
     // closure every render frame. Bound once after _displayRules is constructed.
     private Func<Poe2Live.EntityDot, DisplayRule?>? _resolveEntity;
     private Func<string, DisplayRule?>? _resolveTileDraw;
+    private Func<Poe2Live.EntityDot, bool>? _hiddenForRing;
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
@@ -242,6 +243,7 @@ public sealed class RadarApp : IDisposable
     private readonly record struct WispSpec(nint Render, NotEnoughExiles2.Core.Game.Vector3 World);
     private readonly List<SpiritMark> _spiritFrame = new();   // render-thread scratch
     private readonly List<NotEnoughExiles2.Core.Game.Vector3> _wispFrame = new();   // render-thread scratch
+    private readonly List<MonsterRingTarget> _monsterRingFrame = new();   // render-thread scratch
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
     private int _charLevel;                                 // world only (published in the snapshot)
@@ -261,7 +263,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
         GuidancePrompt? Guidance = null,
-        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null)
+        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null,
+        IReadOnlyList<(nint Render, NotEnoughExiles2.Core.Game.Vector3 World, Poe2Live.Rarity Rarity)>? MonsterRings = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -412,6 +415,7 @@ public sealed class RadarApp : IDisposable
         _displayRules = new DisplayRules(Path.Combine(ConfigDir, "display_rules.json"));
         _resolveEntity = _displayRules.Resolve;
         _resolveTileDraw = p => _displayRules.ResolveTile(p, requireMatch: false);
+        _hiddenForRing = e => { var rule = _resolveEntity(e); return rule is null || rule.Hide; };
         if (_displayRules.Count == 0)
         {
             _displayRules.Replace(DisplayRules.BuildDefault(
@@ -1587,6 +1591,9 @@ public sealed class RadarApp : IDisposable
             foreach (var spec in snap.Wisps ?? []) _wispFrame.Add(LiveWorld(spec.Render, spec.World));
             _spiritFrame.Clear();
             foreach (var (render, mark) in snap.Spirits ?? []) _spiritFrame.Add(mark with { World = LiveWorld(render, mark.World) });
+            _monsterRingFrame.Clear();
+            foreach (var (render, world, rarity) in snap.MonsterRings ?? [])
+                _monsterRingFrame.Add(new MonsterRingTarget(LiveWorld(render, world), rarity));
 
             // HP bars, priced item labels, loot-tag chips, vitals are auxiliary render data:
             // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
@@ -1842,7 +1849,9 @@ public sealed class RadarApp : IDisposable
             RitualRange: worldFresh && panels == GamePanelKind.None && playerWorld is { } feet
                 ? RitualRangeFrame.Create(_wispFrame, feet, _settings.Guidance.RitualRangeMetres) : null,
             MapOverlay: mapOverlay,
-            GrindHud: grindHud);
+            GrindHud: grindHud,
+            MonsterRingRadius: RadarSettings.ClampMonsterRingRadius(_settings.MonsterRingRadius),
+            MonsterRings: worldFresh && panels == GamePanelKind.None && _monsterRingFrame.Count > 0 ? _monsterRingFrame : null);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1975,6 +1984,7 @@ public sealed class RadarApp : IDisposable
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
         // immutable list so the render thread can read it lock-free off the published snapshot.
         var hpSpecs = BuildHpSpecs();
+        var monsterRingSpecs = BuildMonsterRingSpecs();
 
         // Resolve + price unique ground drops (art basename → name + ex value) for the loot overlay.
         _priceBook.RefreshIfDue();
@@ -2067,7 +2077,7 @@ public sealed class RadarApp : IDisposable
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _navTargets, _selectedSnapshot,
-            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs);
+            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs, monsterRingSpecs);
     }
 
     /// <summary>This frame's position from a Render component. A freed component reads as garbage, so a jump keeps the last one.</summary>
@@ -2262,6 +2272,17 @@ public sealed class RadarApp : IDisposable
             if (!_live.TryBarComponents(e.Address, out var render, out var life)) continue;
             specs.Add(new HpBarSpec(e.Address, render, life, bw, PackColor(fillHex), borderW, PackColor(borderHex)));
         }
+        return specs;
+    }
+
+    private List<(nint Render, NotEnoughExiles2.Core.Game.Vector3 World, Poe2Live.Rarity Rarity)>? BuildMonsterRingSpecs()
+    {
+        var selected = MonsterRings.Select(_entities, _settings, _hiddenForRing!);
+        if (selected.Count == 0) return null;
+        var specs = new List<(nint Render, NotEnoughExiles2.Core.Game.Vector3 World, Poe2Live.Rarity Rarity)>();
+        foreach (var e in selected)
+            if (_live.TryBarComponents(e.Address, out var render, out _))
+                specs.Add((render, e.World, e.Rarity));
         return specs;
     }
 

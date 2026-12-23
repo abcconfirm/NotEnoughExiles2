@@ -130,6 +130,7 @@ public sealed class OverlayRenderer : IDisposable
             {
                 DrawSpirits(rt, ctx);                      // blue spirits and boss portal in the Crux maze
                 DrawRitualRange(rt, ctx);                  // range circles around active Ritual wisps
+                DrawMonsterRings(rt, ctx);                 // ground rings around living hostile monsters
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
@@ -542,6 +543,28 @@ public sealed class OverlayRenderer : IDisposable
         foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 7f);
         _bStyle.Color = range.Inside ? new Color4(0.25f, 1f, 0.45f, 1f) : new Color4(1f, 0.45f, 0.05f, 1f);
         foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 4f);
+    }
+
+    /// <summary>Flat ground rings around living hostile monsters, coloured by rarity.</summary>
+    private void DrawMonsterRings(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.CameraMatrix is not { } m || ctx.MonsterRings is not { Count: > 0 } rings) return;
+        foreach (var ring in rings)
+        {
+            _ringSegments.Clear();
+            RitualRange.Project(ring.World, ctx.MonsterRingRadius, m, ctx.WindowWidth, ctx.WindowHeight, _ringSegments);
+            _bStyle!.Color = new Color4(0f, 0f, 0f, 0.5f);
+            foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 5f);
+            _bStyle.Color = ring.Rarity switch
+            {
+                Poe2Live.Rarity.Normal => new Color4(0.85f, 0.85f, 0.85f, 1f),
+                Poe2Live.Rarity.Magic  => new Color4(0.35f, 0.55f, 1f, 1f),
+                Poe2Live.Rarity.Rare   => new Color4(1f, 0.85f, 0.2f, 1f),
+                Poe2Live.Rarity.Unique => new Color4(0.95f, 0.5f, 0.15f, 1f),
+                _ => new Color4(1f, 1f, 1f, 1f),
+            };
+            foreach (var (from, to) in _ringSegments) rt.DrawLine(from, to, _bStyle, 3f);
+        }
     }
 
     /// <summary>
