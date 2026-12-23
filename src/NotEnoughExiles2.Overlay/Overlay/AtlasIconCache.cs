@@ -20,7 +20,7 @@ namespace NotEnoughExiles2.Overlay;
 /// </summary>
 public sealed class AtlasIconCache : IDisposable
 {
-    internal readonly record struct Decoded(byte[] Bgra, int W, int H);
+    private readonly record struct Decoded(byte[] Bgra, int W, int H);
 
     // basename (e.g. "AtlasIconContentBreach") → decoded pixels (device-independent) and → D2D bitmap (lazy).
     private readonly Dictionary<string, Decoded> _decoded = new(StringComparer.OrdinalIgnoreCase);
@@ -45,7 +45,7 @@ public sealed class AtlasIconCache : IDisposable
                 var basename = res[(idx + marker.Length)..^4]; // strip the trailing ".png"
                 using var s = asm.GetManifestResourceStream(res);
                 if (s == null) continue;
-                if (Decode(factory, s) is { } d) _decoded[basename] = d;
+                if (DecodePng(factory, s) is { } d) _decoded[basename] = d;
             }
         }
         catch (Exception ex)
@@ -54,7 +54,7 @@ public sealed class AtlasIconCache : IDisposable
         }
     }
 
-    internal static Decoded? Decode(IWICImagingFactory factory, Stream s)
+    private static Decoded? DecodePng(IWICImagingFactory factory, Stream s)
     {
         try
         {

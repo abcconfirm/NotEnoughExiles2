@@ -533,9 +533,12 @@ BossRoomRoutingChecks.Run();
 WindowRulesTests.Run(Check);
 ApiServerTests.Run(Check);
 HotkeyTests.Run(Check);
-Check(NotEnoughExiles2.Overlay.Gui.SplashScreen.Decode() is { W: 401, H: 384 } splash &&
-      splash.Bgra[(10 * 401 + 200) * 4 + 3] == 0 && splash.Bgra[(200 * 401 + 100) * 4 + 3] == 255,
-    "The splash picture is embedded with a transparent speech bubble");
+foreach (var (w, h) in new[] { (1920, 1080), (1080, 1920) })
+{
+    var splash = NotEnoughExiles2.Overlay.Gui.SplashScreen.Decode(w, h);
+    Check(splash[(h / 2 * w + 5) * 4 + 3] == 255 && splash[(h / 2 * w + w - 5) * 4 + 3] == 255 && splash[^1] == 255,
+        $"The splash picture fills a {w}x{h} screen");
+}
 DataFolderTests.Run(Check);
 AtlasPerspectiveTests.Run(Check);
 AtlasSearchTests.Run(Check);

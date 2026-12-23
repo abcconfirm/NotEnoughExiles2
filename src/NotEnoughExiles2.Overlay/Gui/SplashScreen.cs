@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
 using NotEnoughExiles2.Overlay.Native;
+using Vortice.Mathematics;
 using Vortice.WIC;
 
 namespace NotEnoughExiles2.Overlay.Gui;
 
-/// <summary>Shows the embedded picture in the middle of the main screen for two seconds while the overlay loads.
+/// <summary>Fills the main screen with the embedded picture for two seconds while the overlay loads.
 /// It never takes focus or clicks and never delays the start.</summary>
 public static class SplashScreen
 {
@@ -19,28 +20,45 @@ public static class SplashScreen
             catch (Exception ex) { Console.Error.WriteLine($"Splash screen skipped: {ex.Message}"); }
         }) { IsBackground = true, Name = $"{RuntimeIdentity.Name}.Splash" }.Start();
 
-    /// <summary>The picture as premultiplied BGRA, or null when it cannot be read.</summary>
-    public static (byte[] Bgra, int W, int H)? Decode()
+    /// <summary>The picture as premultiplied BGRA, enlarged to fill the given size. Overhanging edges are cut off.</summary>
+    public static byte[] Decode(int width, int height)
     {
-        using var stream = typeof(SplashScreen).Assembly.GetManifestResourceStream("splash.gif");
-        if (stream == null) return null;
+        using var stream = typeof(SplashScreen).Assembly.GetManifestResourceStream("splash.gif")!;
         using var factory = new IWICImagingFactory();
-        return AtlasIconCache.Decode(factory, stream) is { } d ? (d.Bgra, d.W, d.H) : null;
+        using var decoder = factory.CreateDecoderFromStream(stream, DecodeOptions.CacheOnLoad);
+        using var frame = decoder.GetFrame(0);
+        using var converter = factory.CreateFormatConverter();
+        converter.Initialize(frame, PixelFormat.Format32bppPBGRA);
+        converter.GetSize(out var w, out var h);
+        var scale = Math.Max((double)width / w, (double)height / h);
+        int fullWidth = (int)Math.Ceiling(w * scale), fullHeight = (int)Math.Ceiling(h * scale);
+        using var scaler = factory.CreateBitmapScaler();
+        scaler.Initialize(converter, (uint)fullWidth, (uint)fullHeight, BitmapInterpolationMode.Fant);
+        var pixels = new byte[width * height * 4];
+        var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
+        {
+            scaler.CopyPixels(new RectI((fullWidth - width) / 2, (fullHeight - height) / 2, width, height),
+                (uint)(width * 4), (uint)pixels.Length, pinned.AddrOfPinnedObject());
+        }
+        finally { pinned.Free(); }
+        return pixels;
     }
 
     private static void Run(bool hideFromCapture)
     {
-        if (Decode() is not { } image) return;
+        int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+        var pixels = Decode(width, height);
         var hwnd = OverlayNative.CreateWindowExW(
             OverlayNative.WS_EX_LAYERED | OverlayNative.WS_EX_TOPMOST | OverlayNative.WS_EX_TRANSPARENT |
             OverlayNative.WS_EX_NOACTIVATE | OverlayNative.WS_EX_TOOLWINDOW,
-            "Static", RuntimeIdentity.Name, OverlayNative.WS_POPUP, 0, 0, image.W, image.H, 0, 0, 0, 0);
+            "Static", RuntimeIdentity.Name, OverlayNative.WS_POPUP, 0, 0, width, height, 0, 0, 0, 0);
         if (hwnd == 0) return;
         try
         {
             // Rather no splash than one on a stream that should not show the overlay.
             if (hideFromCapture && !OverlayNative.SetWindowDisplayAffinity(hwnd, OverlayNative.WDA_EXCLUDEFROMCAPTURE)) return;
-            if (!Paint(hwnd, image.Bgra, image.W, image.H)) return;
+            if (!Paint(hwnd, pixels, width, height)) return;
             OverlayNative.SetWindowPos(hwnd, OverlayNative.HWND_TOPMOST, 0, 0, 0, 0, OverlayNative.SWP_NOMOVE |
                 OverlayNative.SWP_NOSIZE | OverlayNative.SWP_NOACTIVATE | OverlayNative.SWP_SHOWWINDOW);
             var end = Environment.TickCount64 + DurationMs;
@@ -69,7 +87,7 @@ public static class SplashScreen
         if (bitmap == 0) { OverlayNative.DeleteDC(dc); return false; }
         Marshal.Copy(bgra, 0, bits, bgra.Length);
         var previous = OverlayNative.SelectObject(dc, bitmap);
-        var position = new OverlayNative.POINT { X = (GetSystemMetrics(0) - w) / 2, Y = (GetSystemMetrics(1) - h) / 2 };
+        var position = new OverlayNative.POINT();
         var size = new OverlayNative.SIZE { cx = w, cy = h };
         var source = new OverlayNative.POINT();
         var blend = new OverlayNative.BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = OverlayNative.AC_SRC_ALPHA };
