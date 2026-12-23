@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using NotEnoughExiles2.Core.Game;
 using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Navigation;
 
 namespace NotEnoughExiles2.Overlay.Web;
 
@@ -267,6 +268,13 @@ public sealed class DisplayRules
         Match = new() { SupplyTerrain.Path },
         Shape = "Ring", Color = "#FFB347", Size = 7f,
         Label = SupplyTerrain.Label, Navigable = true,
+    };
+
+    /// <summary>The guiding spirits and the boss portal in the Crux of Nothingness maze.</summary>
+    public static IEnumerable<DisplayRule> CruxRules() => new[]
+    {
+        new DisplayRule { Name = "Blue spirit", Match = new() { SpiritGuide.SpiritMetadata }, Shape = "Star", Color = "#4DB8FF", Size = 7f },
+        new DisplayRule { Name = "Boss portal", Match = new() { SpiritGuide.PortalMetadata }, Shape = "Portal", Color = "#4DB8FF", Size = 8f, Label = "Boss portal" },
     };
 
     public static IEnumerable<DisplayRule> ChestRarityRules(RadarStyles styles)

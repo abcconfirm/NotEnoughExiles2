@@ -312,13 +312,14 @@ public sealed class RadarApp : IDisposable
     private RitualGrindPlanner.Tour? _ritualTour;
     private readonly MapCues _mapCues = new();
     private readonly RitualRange _ritualRange = new();
+    private readonly SpiritGuide _spiritGuide = new();
     private readonly VoiceCues _voice = new();
     private readonly LowLifeWarning _lowLife = new();   // render thread
     private GuidancePrompt? _spokenDanger;              // render thread
     private readonly BuffWatch _buffWatch = new();      // world thread
     private long _nextBuffRead;                         // world thread
     private volatile BuffSnapshot? _buffs;              // world thread publishes, render thread reads; null = off or not in game
-    private long _spokenGuided, _spokenCue, _spokenRange;   // expiry of the last spoken prompt, which identifies it
+    private long _spokenGuided, _spokenCue, _spokenRange, _spokenSpirit;   // expiry of the last spoken prompt, which identifies it
     private readonly GuidedPlay _guidedPlay = new(); // world-thread guided prompts; display-only, no game reads
     private const int MaxSelectedTargets = 8; // == OverlayRenderer.PathPalette.Length
     // Background A* replanner (single reused PathPlanner on a worker thread) + one RouteTracker per
@@ -435,6 +436,16 @@ public sealed class RadarApp : IDisposable
                 _displayRules.Replace(rules);
             }
             _settings.SupplyChestRuleSeeded = true;
+            _settings.Save();
+        }
+        if (!_settings.CruxRulesSeeded)
+        {
+            // Behind the hide rules, before the broad monster and transition rules.
+            var rules = _displayRules.All.ToList();
+            var first = rules.FindIndex(rule => !rule.Hide);
+            rules.InsertRange(first >= 0 ? first : rules.Count, DisplayRules.CruxRules());
+            _displayRules.Replace(rules);
+            _settings.CruxRulesSeeded = true;
             _settings.Save();
         }
         if (!_settings.SupplyChestPathMigrated)
@@ -2110,6 +2121,7 @@ public sealed class RadarApp : IDisposable
                 .Select(t => t.Grid).ToArray()
             : [];
         var range = _ritualRange.Update(areaHash, Environment.TickCount64, settings, suppressed, player, wisps, markers);
+        var spirit = _spiritGuide.Update(areaHash, Environment.TickCount64, settings, suppressed, player, _entities);
         var cue = _mapCues.Update(areaHash, Environment.TickCount64, settings, suppressed, _entities,
             inMap ? ValueDrop : static _ => null, inMap ? markers : null, bossRooms);
         if (!settings.Enabled || suppressed)
@@ -2127,6 +2139,7 @@ public sealed class RadarApp : IDisposable
         var guided = _guidedPlay.Update(areaHash, Environment.TickCount64, settings, suppressed, player, markers,
             _navTargets, routeOrder, _selectedSnapshot);
         Speak(range, ref _spokenRange);
+        Speak(spirit, ref _spokenSpirit);
         if (guided != null && MapCues.Replaces(cue))
         {
             _spokenGuided = guided.ExpiresAtMs;
@@ -2134,7 +2147,7 @@ public sealed class RadarApp : IDisposable
         }
         Speak(guided, ref _spokenGuided);
         Speak(cue, ref _spokenCue);
-        return range ?? guided ?? cue;
+        return range ?? spirit ?? guided ?? cue;
     }
 
     /// <summary>Name and stack value of a ground drop with a trustworthy price. Chase uniques always count.</summary>

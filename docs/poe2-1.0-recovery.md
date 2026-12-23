@@ -642,3 +642,11 @@ Atlas node positions are a perspective projection of the grid, fitted to about 1
 behind the camera get a mirrored position. `AtlasPerspective` finds them by fitting that projection and the
 overlay mirrors them back, so arrows and routes point the right way. The unrevealed Crux nodes are not
 affected because their positions stay linear in the grid.
+
+### Blue spirits in the Crux of Nothingness (2026-12-23)
+
+Recorded live in one run (area code `RitualLeagueBoss`). A `Metadata/Monsters/LeagueAzmeri/GuidingLight/GuidingLightDaemonMaze_`
+waits motionless at each maze node. When the player comes close it flies ahead, waits if the player falls behind
+and disappears at the end of its leg. `SpiritGuide` therefore announces a spirit once it has moved 3 grid units.
+The boss portal is `Metadata/MiscellaneousObjects/PortalToggleableReverseVoodooKing`, loaded within about 175 grid units.
+The prompt itself was only tested against the recorded positions. Whether the portal's open state is readable is unknown.

@@ -213,6 +213,7 @@ public sealed class RadarSettings
     public bool BuiltInTileRulesSeeded { get; set; }
     public bool CampaignRulesV1 { get; set; }
     public bool SupplyChestRuleSeeded { get; set; }
+    public bool CruxRulesSeeded { get; set; }
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
 

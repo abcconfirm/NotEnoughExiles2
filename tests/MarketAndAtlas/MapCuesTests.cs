@@ -58,6 +58,7 @@ internal static class MapCuesTests
         Check(MapCues.Spoken(new(GuidancePromptKind.Loot, "Valuable drop · Divine Orb", 0)) == "Valuable drop. Divine Orb", "Spoken drop");
         Check(VoiceCues.Markup("A & <B>", 150) == "<volume level=\"100\"><lang langid=\"409\">A &amp; &lt;B&gt;</lang></volume>", "Voice markup is escaped");
         MapDone();
+        Spirits();
         Range();
         Projection();
     }
@@ -187,6 +188,31 @@ internal static class MapCuesTests
         Fresh();
         Check(!Leaves(one, settings: on with { RitualRange = false }) && !Leaves(one, settings: new()), "Both switches silence the warning");
         Check(!Leaves(one, settings: on with { RitualRangeMetres = 6 }), "The radius setting applies");
+    }
+
+    /// <summary>Positions follow a run recorded on 2026-12-23.</summary>
+    private static void Spirits()
+    {
+        var on = new GuidanceSettings { Enabled = true };
+        SpiritGuide guide = new();
+        long now = 0;
+        Dot Spirit(uint id, float x, float y, int hp = 100) => new(id, 0, new Vector2(x, y), default, Poe2Live.EntityCategory.Monster,
+            "Metadata/Monsters/LeagueAzmeri/GuidingLight/GuidingLightDaemonMaze_@79", hp, 100, false, 0, Poe2Live.Rarity.Normal, false);
+        bool At(float x, float y, Dot[] dots, bool hidden = false, GuidanceSettings? settings = null, uint area = 1) =>
+            guide.Update(area, now += 500, settings ?? on, hidden, new Vector2(x, y), dots) is { Kind: GuidancePromptKind.Spirit };
+
+        Check(!SpiritGuide.IsSpirit("Metadata/Monsters/LeagueAzmeri/GuidingLight/GuidingLightDaemon"), "Only the maze spirits lead");
+        var waiting = Spirit(854, 782.5f, 540.5f);
+        Check(!At(702, 661, [Spirit(858, 667.5f, 632.5f), waiting]) && !At(687, 653, [Spirit(858, 668.3f, 633.3f), waiting]), "Waiting spirits stay silent");
+        Check(At(678, 644, [Spirit(858, 673.5f, 642.5f), waiting]), "A spirit that sets off is announced");
+        now += SpiritGuide.DurationMs;
+        Check(!At(682, 667, [Spirit(858, 701.8f, 662.6f), waiting]), "Each spirit is announced once");
+        Check(!At(786, 548, [Spirit(854, 800.3f, 540.5f)], hidden: true) && At(805, 548, [Spirit(854, 814.7f, 540.5f)]), "A panel delays the next spirit");
+        Check(!At(0, 0, [waiting], area: 2) && !At(0, 0, [Spirit(854, 800, 540)], area: 2), "A distant spirit leads someone else");
+        Check(!At(790, 540, [Spirit(854, 805, 540)], settings: on with { SpiritGuide = false }, area: 2) &&
+            !At(790, 540, [Spirit(854, 805, 540)], settings: new(), area: 2) &&
+            !At(790, 540, [Spirit(854, 805, 540, hp: 0)], area: 2), "Both switches and a dead spirit are silent");
+        Check(MapCues.Spoken(new(GuidancePromptKind.Spirit, SpiritGuide.Text, 0)) == "Follow the blue spirit", "Spoken spirit");
     }
 
     private static void Projection()

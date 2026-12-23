@@ -772,6 +772,7 @@ public sealed class ApiServer : IDisposable
                         RitualRange = ReadAutoRadarBool(guidance, "ritualRange", current.RitualRange),
                         RitualRangeMetres = guidance.TryGetProperty("ritualRangeMetres", out var range) && TryFloat(range, out var metres)
                             ? Math.Clamp(metres, 1f, 10f) : current.RitualRangeMetres,
+                        SpiritGuide = ReadAutoRadarBool(guidance, "spiritGuide", current.SpiritGuide),
                         ValuableDrops = ReadAutoRadarBool(guidance, "valuableDrops", current.ValuableDrops),
                         LootMinEx = guidance.TryGetProperty("lootMinEx", out var lootMin) && TryFloat(lootMin, out var minEx)
                             ? Math.Max(0, minEx) : current.LootMinEx,

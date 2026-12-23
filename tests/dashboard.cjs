@@ -56,7 +56,7 @@ async function check(browser) {
       itemHighlight: { rules: [{ name: 'Rings', enabled: true, scope: 'Both', badge: 'Ring', color: '#ffc58c' }] },
       waystoneAnalyzer: { profiles: [{ name: 'High tier maps', kind: 'Waystone', minTier: 14, enabled: true }] },
       atlasGroups: [{ name: 'Towers', color: '#7ed9b3', maps: ['The Lost Towers'] }],
-      guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
+      guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, spiritGuide: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
       character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss', 'Currency', 'Uniques'], uniqueMinEx: 150, currencyMinEx: 10, otherMinEx: 20, highlightMinEx: 100, enabled: true }, autoRadar: { enabled: true, ritualGrind: true } }
   };
   const posts = [];
@@ -225,7 +225,7 @@ async function check(browser) {
   const guidanceSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.check('[data-gd="enabled"]');
   assert.deepEqual((await guidanceSave).postDataJSON().guidance, { enabled: true });
-  for (const key of ['ritualCompletion', 'ritualApproach', 'bossDefeated', 'mapDone', 'ritualRange', 'valuableDrops', 'voice']) {
+  for (const key of ['ritualCompletion', 'ritualApproach', 'bossDefeated', 'mapDone', 'ritualRange', 'spiritGuide', 'valuableDrops', 'voice']) {
     const toggle = page.locator('[data-gd="' + key + '"]');
     assert(await toggle.isChecked());
     const saveCue = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');

@@ -20,7 +20,7 @@ writes memory or sends input.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.
-- **Mapping tools:** dangerous monster mods, Waystone and Tablet analyzer, session tracker, a range circle around Ritual wisps, and prompts with an optional voice when a Ritual, boss or map is done or something valuable drops. An optional low life warning and buff timers cover your own character.
+- **Mapping tools:** dangerous monster mods, Waystone and Tablet analyzer, session tracker, a range circle around Ritual wisps, the blue spirits that lead to the boss portal in a Crux of Nothingness, and prompts with an optional voice when a Ritual, boss or map is done or something valuable drops. An optional low life warning and buff timers cover your own character.
 - **Customization:** display rules, colors and your own SVG icons, edited live in the settings window.
 
 Several helpers are experimental and off by default. Turn them on in the settings window.

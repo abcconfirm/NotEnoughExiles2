@@ -4,7 +4,7 @@ using NumVec2 = System.Numerics.Vector2;
 
 namespace NotEnoughExiles2.Overlay.Navigation;
 
-public enum GuidancePromptKind { Completion, Approach, Boss, Loot, MapDone, Range, Danger }
+public enum GuidancePromptKind { Completion, Approach, Boss, Loot, MapDone, Range, Danger, Spirit }
 
 /// <summary>A short-lived, immutable overlay prompt published from the world snapshot.</summary>
 public sealed record GuidancePrompt(GuidancePromptKind Kind, string Text, long ExpiresAtMs);
