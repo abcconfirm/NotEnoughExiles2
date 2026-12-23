@@ -956,6 +956,7 @@ public sealed class RadarApp : IDisposable
     {
         if (!ReferenceEquals(_world, WorldSnapshot.Empty)) _world = WorldSnapshot.Empty;
         _guidedPlay.Reset();
+        _api.MapSearch.Close();
         if (!ReferenceEquals(_atlasRender, AtlasRender.Closed))
         {
             _atlasRender = AtlasRender.Closed;
@@ -1802,7 +1803,7 @@ public sealed class RadarApp : IDisposable
             AtlasRoute: (ar.Open && _settings.AtlasShowRoute) ? atlasRoute : null,
             // Auto-route from the current node to tracked tiles + the "you are here" marker (improvement 1).
             AtlasCurrent: (ar.Open && _settings.AtlasShowRoute) ? atlasCurrent : null,
-            AtlasAutoRoutes: (ar.Open && _settings.AtlasShowRoute && _settings.AtlasAutoRoute) ? atlasAutoRoutes : null,
+            AtlasAutoRoutes: atlasAutoRoutes,
             AtlasBiomeBorder: _settings.AtlasShowBiomeBorder,
             AtlasContentIcons: _settings.AtlasShowContentIcons,
             AtlasContentIconSize: _settings.AtlasContentIconSize,
@@ -1876,6 +1877,9 @@ public sealed class RadarApp : IDisposable
         {
             _terrain = null;
             _lastAreaInstance = areaInstance;
+            _api.MapSearch.Close();
+            _atlasRender = AtlasRender.Closed;
+            _builtAtlasOnce = false;
             _retiredSupplyEstimates.Clear();
             _supplyApproaches.Clear();
         }
@@ -3701,8 +3705,12 @@ public sealed class RadarApp : IDisposable
             // miss and a racy visible-bit read, while still clearing promptly on a real close.
             var worldOpen = _atlas.IsWorldOpen(inGameState);
             var atlasOpen = worldOpen && _atlas.IsAtlasOpen(inGameState);
-            var grace = !worldOpen && (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
-            if (_atlasRender.Open && (atlasOpen || grace)) return;
+            var grace = (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
+            var previousSearch = _api.MapSearch.Current;
+            // Keep the normal Atlas grace behaviour, but expire search results if reads stop.
+            var keepView = atlasOpen && previousSearch.Input.Query.Length == 0;
+            if (_atlasRender.Open && !previousSearch.Pending && (keepView || grace && (atlasOpen || !worldOpen))) return;
+            _api.MapSearch.Close();
             _builtAtlasOnce = false; _lastAtlasSig = 0;      // force a rebuild on reopen
             _atlasRender = worldOpen ? AtlasRender.OpenWithoutNodes : AtlasRender.Closed;
             return;                                          // (manual START/END grids persist)
@@ -3737,6 +3745,7 @@ public sealed class RadarApp : IDisposable
         float pscale = (_window.Height > 0 ? _window.Height / 1600f : 0.675f) * (_atlasZoom > 0.01f ? _atlasZoom : 0.85f);
         double cxSum = 0, cySum = 0; int onCount = 0; float vw = _window.Width, vh = _window.Height; const float vm = 80f;
         var stateHash = new HashCode();
+        var hasFrontier = false;
         foreach (var n in nodes)
         {
             float sx = n.X * pscale, sy = n.Y * pscale;
@@ -3744,7 +3753,17 @@ public sealed class RadarApp : IDisposable
             stateHash.Add(n.Grid);
             stateHash.Add(n.State);
             stateHash.Add(n.Biome);
+            stateHash.Add(n.MapName);
+            stateHash.Add(n.Tags); // immutable cached array, replaced on resolution
+            hasFrontier |= n.Accessible;
         }
+        stateHash.Add(_atlas.GraphVersion);
+        stateHash.Add(_atlas.AllTagsResolved);
+        if (!hasFrontier) stateHash.Add(curGrid);
+        var search = _api.MapSearch.Update(nodes, curGrid, stateHash.ToHashCode(), _atlas.AllTagsResolved, _atlas.RoutesFromSources);
+        stateHash.Add(search.Revision);
+        stateHash.Add(_settings.AtlasShowRoute);
+        foreach (var n in nodes) stateHash.Add(n.Element);
         long viewSig = onCount == 0 ? 0
             : (long)Math.Round(cxSum / onCount) * 73856093L
             ^ (long)Math.Round(cySum / onCount) * 19349663L
@@ -3802,6 +3821,7 @@ public sealed class RadarApp : IDisposable
                         if (!string.IsNullOrWhiteSpace(m)) groupColor.TryAdd(m, grp.Color);
         }
         var marks = new List<AtlasMark>(128);
+        AtlasMark? searchMark = null;
         // Routing inputs gathered alongside the marks: grid→node ELEMENT (so the render thread re-reads each
         // route point's live relPos per frame), the tracked tiles to route to, and each tile's ring colour.
         var gridToPoint = new Dictionary<(int, int), AtlasPoint>(nodes.Count);
@@ -3825,7 +3845,8 @@ public sealed class RadarApp : IDisposable
             // #3 declutter: hide done maps (and optionally accessible-now ones). Manual route endpoints are
             // drawn separately (BuildAtlasRoute), so they survive. Completed maps are already nav-excluded.
             if (_settings.AtlasHideCompleted && n.Completed) continue;
-            if (_settings.AtlasHideAccessible && n.Accessible && !n.Completed) continue;
+            var hit = n.Grid == search.Target ? search.Active : null;
+            if (_settings.AtlasHideAccessible && n.Accessible && !n.Completed && hit == null) continue;
 
             // #5 on-node content icons: resolve this node's content tags to icon asset basenames. Drawn on
             // tracked nodes and, crucially, on FOGGED nodes the game hides icons on (surfacing what's hidden).
@@ -3837,6 +3858,11 @@ public sealed class RadarApp : IDisposable
                     if (AtlasMapData.Shared.ContentIcon(t) is { Length: > 0 } bn && (ic ??= new List<string>()).Contains(bn) == false)
                         ic!.Add(bn);
                 contentIcons = ic;
+            }
+            if (hit != null)
+            {
+                searchMark = hit.Mark(n, contentIcons);
+                continue; // replace any ordinary ring and route at this grid for this search only
             }
             // An untracked node still earns a mark when it's a FOGGED content node with a drawable icon (the
             // renderer draws icons only for !Visible nodes), so we reveal content on un-revealed maps. Otherwise
@@ -3860,32 +3886,28 @@ public sealed class RadarApp : IDisposable
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
-        // Sources = the player's CURRENT atlas node when known, else the accessible-now frontier (every
-        // map you can run right now). One multi-source BFS gives the fewest-hops route to each tracked tile.
+        if (searchMark is { } found) marks.Add(found); // draw above the ordinary rings and arrows
         AtlasPoint? currentPt = (curGrid is { } cg && gridToPoint.TryGetValue(cg, out var ce)) ? ce : null;
         var autoRoutes = new List<AtlasAutoSpec>();
-        if (_settings.AtlasAutoRoute && trackedGrids.Count > 0)
+        var showAuto = _settings.AtlasAutoRoute && _settings.AtlasShowRoute && trackedGrids.Count > 0;
+        if (showAuto || search.Path is { Count: > 1 })
         {
-            // Sources = the ACCESSIBLE-NOW frontier (every map you can run right now) — fixed regardless of
-            // the mouse. We deliberately do NOT seed from the current-node marker: on some patches that
-            // element tracks the HOVERED tile, which made every route re-origin from the cursor ("navs to
-            // whatever I mouse over"). Fall back to the marker only when no accessible node is known (rare).
-            var sources = new List<(int, int)>();
-            foreach (var n in nodes) if (n.Accessible) sources.Add(n.Grid);
-            if (sources.Count == 0 && curGrid is { } c0 && _atlas.GraphHas(c0)) sources.Add(c0);
+            var sources = Poe2Atlas.RouteSources(nodes, curGrid);
             if (sources.Count > 0)
             {
                 var crux = nodes.Where(n => n.Kind is Poe2Atlas.CruxKind or Poe2Atlas.CruxReadyKind).ToDictionary(n => n.Grid, n => n.Element);
-                foreach (var kv in Poe2Atlas.RoutesToDraw(_atlas.RoutesFromSources(sources, trackedGrids),
-                    crux.Keys.ToHashSet(), _settings.AtlasAutoRouteMaxHops, 30))   // keep the view readable
+                var routes = showAuto ? _atlas.RoutesFromSources(sources, trackedGrids) : [];
+                foreach (var kv in Poe2Atlas.RoutesToDraw(routes, crux.Keys.ToHashSet(), _settings.AtlasAutoRouteMaxHops, 30, search.Path))
                 {
-                    int hops = kv.Value.Count - 1;
+                    int hops = Poe2Atlas.Hops(kv.Value);
                     var pts = new List<AtlasPoint>(kv.Value.Count);
                     foreach (var gp in kv.Value) if (gridToPoint.TryGetValue(gp, out var ep)) pts.Add(ep);
-                    if (pts.Count < 2) continue;
+                    var isSearch = search.Active != null && kv.Key == search.Target;
+                    if (pts.Count < 2 || (isSearch && pts.Count != kv.Value.Count)) continue;
                     gridColor.TryGetValue(kv.Key, out var col);
                     var isCrux = crux.TryGetValue(kv.Key, out var element);
-                    autoRoutes.Add(new AtlasAutoSpec(pts, col, hops, isCrux));
+                    autoRoutes.Add(new AtlasAutoSpec(pts, isSearch ? AtlasSearch.Color : col, hops, isCrux || isSearch));
+                    if (isSearch) continue;
                     // The arrow shows the distance, so the closest Crux is easy to pick.
                     var mark = isCrux ? marks.FindIndex(m => m.Element == element && m.ArrowLabel != null) : -1;
                     if (mark >= 0) marks[mark] = marks[mark] with { ArrowLabel = $"{marks[mark].ArrowLabel} - {hops} {(hops == 1 ? "map" : "maps")}" };

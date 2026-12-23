@@ -40,14 +40,27 @@ public sealed class Poe2Atlas
 
     /// <summary>The routes worth drawing, most important last so they end up on top. Only the closest
     /// <paramref name="limit"/> ordinary targets are kept, but every Crux keeps its route: they are rare and
-    /// usually further away than the nearest cities.</summary>
+    /// usually further away than the nearest cities. A temporary search path draws last, outside both limits.</summary>
     public static IEnumerable<KeyValuePair<(int X, int Y), List<(int X, int Y)>>> RoutesToDraw(
-        IReadOnlyDictionary<(int X, int Y), List<(int X, int Y)>> routes, IReadOnlySet<(int, int)> crux, int maxHops, int limit)
+        IReadOnlyDictionary<(int X, int Y), List<(int X, int Y)>> routes, IReadOnlySet<(int, int)> crux, int maxHops, int limit,
+        List<(int X, int Y)>? search = null)
     {
-        var wanted = routes.Where(r => r.Value.Count > 1 && (maxHops <= 0 || r.Value.Count - 1 <= maxHops))
+        var wanted = routes.Where(r => r.Value.Count > 1 && (maxHops <= 0 || Hops(r.Value) <= maxHops)
+                && (search is not { Count: > 1 } || r.Key != search[^1]))
             .OrderBy(r => r.Value.Count).ToList();
-        return wanted.Where(r => !crux.Contains(r.Key)).Take(limit)
+        var ordinary = wanted.Where(r => !crux.Contains(r.Key)).Take(limit)
             .Concat(wanted.Where(r => crux.Contains(r.Key)).Reverse());
+        return search is { Count: > 1 } ? ordinary.Append(new(search[^1], search)) : ordinary;
+    }
+
+    public static int Hops(IReadOnlyList<(int, int)> path) => path.Count - 1;
+
+    public static List<(int, int)> RouteSources(IReadOnlyList<AtlasNodeLive> nodes, (int, int)? current)
+    {
+        // The current marker can follow the cursor. Only use it when the frontier is unknown.
+        var sources = nodes.Where(n => n.Accessible).Select(n => n.Grid).ToList();
+        if (sources.Count == 0 && current is { } fallback) sources.Add(fallback);
+        return sources;
     }
 
     /// <summary>Archetype class derived from the code — drives "valuable map" filtering. (Per-node rolled
@@ -357,9 +370,12 @@ public sealed class Poe2Atlas
     }
 
     private int _graphGridCount;
+    private int _graphVersion;
+    public int GraphVersion { get { lock (_nodeLock) return _graphVersion; } }
 
     private void ClearGraph()
     {
+        if (_graph.Count > 0) _graphVersion++;
         _graph.Clear();
         _graphGridCount = 0;
         _graphBegin = 0;
@@ -421,6 +437,7 @@ public sealed class Poe2Atlas
             AddEdge(source, target);
             AddEdge(target, source);
         }
+        _graphVersion++;
         _graphOffset = offset;
         _graphBegin = begin;
         _graphEnd = end;
@@ -602,16 +619,23 @@ public sealed class Poe2Atlas
     public Dictionary<(int X, int Y), List<(int X, int Y)>> RoutesFromSources(
         IReadOnlyCollection<(int, int)> sources, IReadOnlyCollection<(int, int)> goals)
     {
-        var result = new Dictionary<(int X, int Y), List<(int X, int Y)>>();
-        if (sources.Count == 0 || goals.Count == 0) return result;
+        if (sources.Count == 0 || goals.Count == 0) return [];
 
         Dictionary<(int, int), List<(int, int)>> g;
         lock (_nodeLock)
         {
-            if (_graph.Count == 0) return result;
+            if (_graph.Count == 0) return [];
             g = new Dictionary<(int, int), List<(int, int)>>(_graph);   // snapshot — don't race EnsureGraph
         }
 
+        return RoutesFromSources(g, sources, goals);
+    }
+
+    public static Dictionary<(int X, int Y), List<(int X, int Y)>> RoutesFromSources(
+        IReadOnlyDictionary<(int, int), List<(int, int)>> g,
+        IReadOnlyCollection<(int, int)> sources, IReadOnlyCollection<(int, int)> goals)
+    {
+        var result = new Dictionary<(int X, int Y), List<(int X, int Y)>>();
         var srcSet = new HashSet<(int, int)>();
         var cameFrom = new Dictionary<(int, int), (int, int)>();
         var visited = new HashSet<(int, int)>();

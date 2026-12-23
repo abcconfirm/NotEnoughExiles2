@@ -59,6 +59,12 @@ async function check(browser) {
       guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, spiritGuide: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
       character: { enabled: false, lowLife: true, lowLifePercent: 35, buffBar: false, buffExpiry: false, watchlist: ['onslaught'] }, groundItems: { categories: ['Abyss', 'Currency', 'Uniques'], uniqueMinEx: 150, currencyMinEx: 10, otherMinEx: 20, highlightMinEx: 100, enabled: true }, autoRadar: { enabled: true, ritualGrind: true } }
   };
+  let search = { revision: 0, open: false, query: '' };
+  const maps = [
+    { gridX: -1, gridY: 2, name: 'Sun <img> Temple', tags: ['Breach & Ritual'], city: 'Vaal City', hops: 1 },
+    { gridX: 4, gridY: 6, name: 'Sun Temple', tags: ['Breach'], hops: 3 },
+    { gridX: 9, gridY: 9, name: 'Sun Temple', tags: ['Breach'], hops: null }
+  ];
   const posts = [];
   const log = Array.from({ length: 100 }, (_, i) => ({ sequence: i + 1, text: 'line ' + i }));
   const cursors = [];
@@ -74,6 +80,14 @@ async function check(browser) {
       nav.selected = command.clear ? [] : [...nav.selected, { id: command.toggle, slot: nav.selected.length }];
       nav.order = nav.selected.map(t => t.id);
       nav.colors = ['#33e566', '#ff8c19'].slice(0, nav.order.length);
+    }
+    if (path === '/api/atlas' && new URL(route.request().url()).searchParams.has('search')) {
+      const after = new URL(route.request().url()).searchParams.get('after');
+      return route.fulfill({ json: +after === search.revision ? {} : search });
+    }
+    if (path === '/api/atlas-search') {
+      const input = route.request().postDataJSON();
+      search = { revision: search.revision + 1, open: true, ready: true, gridX: -1, gridY: 2, ...input, rows: input.query ? maps : [] };
     }
     if (path === '/api/console') {
       const after = Number(new URL(route.request().url()).searchParams.get('after'));
@@ -175,6 +189,37 @@ async function check(browser) {
   assert.equal(await page.locator('.tab.on').getAttribute('data-tab'), 'campaign');
   await page.setViewportSize({ width: 390, height: 900 });
   await page.selectOption('#mobileNav', 'atlas');
+  const find = page.getByLabel('Find a map');
+  assert.match(await page.innerText('#atlasFindStatus'), /Open the Atlas/);
+  const searchPost = () => page.waitForRequest(r => r.url().endsWith('/api/atlas-search') && r.method() === 'POST');
+  const query = searchPost();
+  await find.fill('sun bre');
+  assert.deepEqual((await query).postDataJSON(), { query: 'sun bre' });
+  await page.waitForSelector('#atlasMatches [aria-pressed=true][data-x="-1"]');
+  assert.match(await page.innerText('#atlasMatches'), /Sun <img> Temple.*Breach & Ritual · Vaal City.*1 map.*3 maps.*Unreachable/s);
+  assert.equal(await page.locator('#atlasMatches img').count(), 0);
+  await fit('atlas search');
+  const pin = searchPost();
+  await page.click('#atlasMatches [data-x="4"]');
+  assert.deepEqual((await pin).postDataJSON(), { query: 'sun bre', gridX: 4, gridY: 6 });
+  await page.waitForSelector('#atlasMatches [aria-pressed=true][data-x="4"]');
+  const escape = searchPost();
+  await find.press('Escape');
+  assert.deepEqual((await escape).postDataJSON(), { query: '' });
+  assert.equal(await find.inputValue(), '');
+  assert.equal(await page.locator('#atlasMatches button').count(), 0);
+  await find.fill('sun');
+  await page.waitForSelector('#atlasMatches button');
+  const clearMap = searchPost();
+  await page.click('#atlasFindClear');
+  assert.deepEqual((await clearMap).postDataJSON(), { query: '' });
+  assert.equal(await find.inputValue(), '');
+  await find.fill('sun');
+  await page.waitForSelector('#atlasMatches button');
+  search = { revision: search.revision + 1, open: true, ready: true, query: '', rows: [] };
+  await page.waitForFunction(() => !document.querySelector('#atlasFind').value);
+  assert.equal(await page.locator('#atlasMatches button').count(), 0);
+  assert(!posts.includes('/api/atlas-highlight'));
   const mode = page.locator('#atlasArrowMode');
   const arrow = tag => page.getByLabel('Arrow ' + tag, { exact: true });
   assert.equal(await mode.inputValue(), 'custom');

@@ -64,6 +64,7 @@ public sealed class ApiServer : IDisposable
     // Atlas map-data provider (catalog + current-region map set). Read-only, computed on demand (it
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
     private readonly Func<object>? _atlas;
+    public AtlasSearch MapSearch { get; } = new();
     // Atlas node selection (element addresses) to highlight in-game; draw-only, loopback-gated.
     private readonly Action<IReadOnlyList<long>>? _atlasSelect;
     // Atlas highlight rules (tag + colour + track/arrow) — only matching nodes draw in-game; loopback-gated.
@@ -502,6 +503,38 @@ public sealed class ApiServer : IDisposable
                 // This build's version + latest known on GitHub + download URL (for the update banner).
                 Write(ctx, 200, JsonSerializer.Serialize(_version?.Invoke() ?? new { current = "?", latest = (string?)null, updateAvailable = false, url = "" }, Json));
                 break;
+
+            case "/api/atlas-search":
+            {
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, "{}"); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, "{}"); break; }
+                if (ctx.Request.ContentLength64 > 1024) { Write(ctx, 400, "{}"); break; }
+                // Chunked JSON has no declared length. Bound the read itself too.
+                var body = new byte[1025];
+                var length = ctx.Request.InputStream.ReadAtLeast(body, body.Length, throwOnEndOfStream: false);
+                if (length == body.Length) { Write(ctx, 400, "{}"); break; }
+                AtlasSearch.Request? input;
+                try { input = JsonSerializer.Deserialize<AtlasSearch.Request>(body.AsSpan(0, length), Json); }
+                catch (JsonException) { input = null; }
+                if (input is not { Valid: true }) { Write(ctx, 400, "{}"); break; }
+                MapSearch.Set(input);
+                Write(ctx, 200, "{}");
+                break;
+            }
+
+            case "/api/atlas" when q["search"] == "1":
+            {
+                // Poll the published matches without re-reading or serializing the entire Atlas.
+                var search = MapSearch.Current;
+                if (search.Pending) { Write(ctx, 200, """{"pending":true}"""); break; }
+                if (int.TryParse(q["after"], out var revision) && revision == search.Revision) { Write(ctx, 200, "{}"); break; }
+                Write(ctx, 200, JsonSerializer.Serialize(new
+                {
+                    search.Revision, search.Input.Query, search.Ready, open = search.Signature.HasValue,
+                    gridX = search.Target?.X, gridY = search.Target?.Y, search.Rows
+                }, Json));
+                break;
+            }
 
             case "/api/atlas":
                 // Inspection view of the atlas map-data we can read (catalog + current-region map set).
