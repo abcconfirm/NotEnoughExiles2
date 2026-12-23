@@ -12,6 +12,7 @@ Console.WriteLine("=============================");
 #if AUTO_UPDATE
 if (UpdateChecker.Start(args)) return 0;
 #endif
+NotEnoughExiles2.Overlay.Gui.SplashScreen.Show(RadarSettings.Load().HideFromCapture);
 
 var pidIndex = Array.IndexOf(args, "--pid");
 var pid = 0;
