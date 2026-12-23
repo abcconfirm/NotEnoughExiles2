@@ -779,9 +779,11 @@ public sealed class WaystoneAnalyzerSettings
     public bool HighlightNpc { get; set; } = true;
     public bool HighlightStash { get; set; } = true;
     public List<WaystoneProfile> Profiles { get; set; } = new();
+    public WaystoneRatings Ratings { get; set; } = new();
 
     public void Sanitize()
     {
+        if (Ratings?.Valid() != true) Ratings = new();
         Profiles ??= new List<WaystoneProfile>();
         if (Profiles.Count > 32) Profiles = Profiles.Take(32).ToList();
         for (var i = 0; i < Profiles.Count; i++)

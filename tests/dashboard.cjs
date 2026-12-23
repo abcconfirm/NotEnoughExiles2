@@ -16,6 +16,11 @@ async function check(browser) {
   }));
   const responses = {
     '/api/display-rules': { rules },
+    '/api/waystone-ratings': {
+      colors: { Dangerous: '#FF7777', Annoying: '#FFB555', Good: '#78DF97', Great: '#71DEFF' },
+      mods: [{ id: 'MapPlayerRecoveryRate1', stats: ['map_player_life_and_es_recovery_speed_+%_final'], ratings: ['Dangerous'] },
+        { id: 'TowerRitualChanceForNoCost', stats: ['map_ritual_offered_rewards_from_rerolls_have_permyriad_chance_to_cost_no_tribute'], ratings: ['Great'] }]
+    },
     '/api/nav': { areaHash: 42, selected: [{ id: 'e:1', slot: 0 }], order: ['e:1'], colors: ['#33e566'],
       targets: [{ id: 'e:1', name: 'Ritual altar', isEntity: true }, { id: 't:door', name: 'Boss entrance' },
         { id: 't:waypoint', name: 'Waypoint' }] },
@@ -327,6 +332,37 @@ async function check(browser) {
   offline = false;
   await page.waitForSelector('#routeList button');
   await page.selectOption('#mobileNav', 'value');
+  await section('Waystones & tablets');
+  await page.click('#waRatings summary');
+  await page.waitForSelector('#waResults select');
+  await fit('Mod ratings');
+  await page.fill('#waSearch', 'recovery speed');
+  assert.equal(await page.locator('#waResults select').count(), 1);
+  assert.match(await page.innerText('#waResults'), /Dangerous/);
+  const ratingPost = () => page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST' && r.postDataJSON().waystoneAnalyzer);
+  const changed = ratingPost();
+  await page.selectOption('#waResults select', 'Neutral');
+  assert.deepEqual((await changed).postDataJSON().waystoneAnalyzer.ratings.mods, { MapPlayerRecoveryRate1: 'Neutral' });
+  await page.locator('[data-rating="Great"]').evaluate(el => { el.value = '#123456'; el.dispatchEvent(new Event('change')); });
+  await page.click('#waExport');
+  const shared = await page.inputValue('#waJson');
+  assert.deepEqual(JSON.parse(shared).colors, { Great: '#123456' });
+  for (const bad of ['{', 'null', '{"mods":[],"colors":{}}', '{"mods":{"bad":"Good"},"colors":{}}',
+    '{"mods":{"MapPlayerRecoveryRate1":"bogus"},"colors":{}}', '{"mods":{},"colors":{"Good":"<img>"}}', shared + ' '.repeat(262145)]) {
+    await page.locator('#waJson').evaluate((el, text) => el.value = text, bad);
+    await page.click('#waImport');
+    assert.match(await page.innerText('#waStatus'), /No changes made/);
+    assert.equal(await page.inputValue('#waResults select'), 'Neutral');
+  }
+  await page.click('#waReset');
+  assert.equal(await page.inputValue('#waResults select'), 'Default');
+  assert.equal(await page.inputValue('[data-rating="Great"]'), '#71deff');
+  await page.fill('#waJson', shared);
+  const imported = ratingPost();
+  await page.click('#waImport');
+  const analyzer = (await imported).postDataJSON().waystoneAnalyzer;
+  assert.deepEqual(analyzer.ratings, JSON.parse(shared));
+  assert.equal(analyzer.profiles[0].name, 'High tier maps');
   await section('Ground loot');
   const price = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.click('[data-gicat="Ritual"]');

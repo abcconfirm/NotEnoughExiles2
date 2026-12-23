@@ -884,6 +884,17 @@ internal static class DashboardHtml
             <div id="waHover" class="znotes" style="display:block;margin:10px 0 4px"></div>
             <div class="row"><div class="rl"><b>Visible stash / vendor matches</b><small>Matches appear when a stash or vendor panel is open.</small></div><span class="hint-row" id="waMatchInfo">&mdash;</span></div>
             <div id="waMatches"></div>
+            <details id="waRatings" style="margin:12px 0">
+              <summary style="cursor:pointer">Mod ratings and colours</summary>
+              <p class="hint-row">Defaults depend on the roll. An override applies to every line of that mod. The list includes historical IDs.</p>
+              <div id="waPalette" class="modedit"></div>
+              <input id="waSearch" type="search" class="matchin" placeholder="Search mod ID or stat" aria-label="Search mod ID or stat">
+              <div id="waResults"></div>
+              <div class="modedit"><button class="chip" id="waPrev">Previous</button><span class="hint-row" id="waCount"></span><button class="chip" id="waNext">Next</button></div>
+              <textarea id="waJson" class="matchin" rows="3" aria-label="Mod ratings JSON" placeholder="Paste ratings JSON here or export to copy"></textarea>
+              <div class="modedit"><button class="chip" id="waExport">Export</button><button class="chip" id="waImport">Import</button><button class="chip" id="waReset">Reset ratings</button></div>
+              <p role="status" id="waStatus" class="hint-row"></p>
+            </details>
             <div class="row"><div class="rl"><b>Profiles</b><small>Kind Any/Waystone/Tablet &middot; min tier for Waystones &middot; type and min uses for Tablets &middot; mod groups: comma = OR, + = AND, avoided = NOT. Unknown fields and unreadable or incomplete mods fail closed.</small></div></div>
             <div id="waProfiles"></div>
             <button type="button" class="addbtn" id="waAddProfile">+ Add analyzer profile</button>
@@ -1543,6 +1554,7 @@ function wireWaGroups(row, p){
 function renderWaystone(){
   if(!wa) return;
   wa.profiles=wa.profiles||[];
+  renderRatings();
   $$('[data-wa]').forEach(el=>{ el.checked=!!wa[el.dataset.wa]; });
   const host=$('#waProfiles'); if(!host) return;
   host.innerHTML = wa.profiles.length ? wa.profiles.map((p,i)=>`<div class="mechrow" data-wai="${i}">
@@ -1577,7 +1589,67 @@ function renderWaystone(){
   });
   renderWaystoneLive();
 }
+let waCatalog, waPage=0;
+function renderRatings(){
+  if(!waCatalog || !wa) return;
+  const r=wa.ratings??={mods:{},colors:{}}, names=Object.keys(waCatalog.colors);
+  $('#waPalette').innerHTML=names.map(n=>`<label><input type="color" value="${esc(r.colors[n]||waCatalog.colors[n])}" data-rating="${esc(n)}"> ${esc(n)}</label>`).join('');
+  $$('#waPalette input').forEach(el=>el.onchange=()=>{
+    const n=el.dataset.rating;
+    if(el.value.toUpperCase()===waCatalog.colors[n].toUpperCase()) delete r.colors[n];
+    else r.colors[n]=el.value;
+    saveWaystone();
+  });
+  const query=$('#waSearch').value.toLowerCase().replace(/\s/g,'');
+  const matches=waCatalog.mods.filter(m=>m.search.includes(query)), start=waPage*12;
+  $('#waCount').textContent=matches.length?`${start+1}–${Math.min(start+12,matches.length)} of ${matches.length}`:'No mods found';
+  $('#waPrev').disabled=!start;
+  $('#waNext').disabled=start+12>=matches.length;
+  $('#waResults').innerHTML=matches.slice(start,start+12).map(m=>`<div class="row">
+    <div class="rl" style="overflow-wrap:anywhere">${esc(m.id)}<small>Default · ${esc(m.ratings.join(' / ')||'Neutral')}</small></div>
+    <select aria-label="${esc(m.id)}" data-mod="${esc(m.id)}">${['Default','Neutral',...names].map(n=>`<option${r.mods[m.id]===n?' selected':''}>${esc(n)}</option>`).join('')}</select>
+  </div>`).join('');
+  $$('#waResults select').forEach(el=>el.onchange=()=>{
+    if(el.value==='Default') delete r.mods[el.dataset.mod];
+    else r.mods[el.dataset.mod]=el.value;
+    saveWaystone();
+  });
+}
 function wireWaystone(){
+  const status=$('#waStatus'), json=$('#waJson');
+  $('#waRatings').ontoggle=async e=>{
+    if(!e.target.open || waCatalog) return;
+    try{
+      const data=await getJSON('/api/waystone-ratings');
+      for(const m of data.mods) m.search=(m.id+' '+m.stats.join(' ')).toLowerCase().replace(/[_\s]/g,'');
+      waCatalog=data;
+      status.textContent='';
+      renderRatings();
+    }catch{ status.textContent='Cannot load ratings. Close and reopen to retry.'; }
+  };
+  $('#waSearch').oninput=()=>{ waPage=0; renderRatings(); };
+  $('#waPrev').onclick=()=>{ waPage--; renderRatings(); };
+  $('#waNext').onclick=()=>{ waPage++; renderRatings(); };
+  $('#waExport').onclick=()=>{
+    if(!wa?.ratings) return;
+    json.value=JSON.stringify(wa.ratings); json.select(); status.textContent='Copy the selected JSON.';
+  };
+  $('#waReset').onclick=()=>{
+    if(!wa) return;
+    wa.ratings={mods:{},colors:{}}; renderRatings(); saveWaystone(); status.textContent='Defaults restored.';
+  };
+  $('#waImport').onclick=()=>{
+    if(!waCatalog || !wa) return;
+    const object=v=>v && typeof v==='object' && !Array.isArray(v);
+    try{
+      if(json.value.length>262144) throw 0;
+      const r=JSON.parse(json.value), ids=new Set(waCatalog.mods.map(m=>m.id)), names=Object.keys(waCatalog.colors);
+      if(!object(r)||!object(r.colors)||!object(r.mods)||Object.keys(r).length!==2||Object.keys(r.mods).length>4096||
+        Object.entries(r.colors).some(([n,c])=>!names.includes(n)||typeof c!=='string'||!/^#[0-9a-f]{6}$/i.test(c))||
+        Object.entries(r.mods).some(([id,n])=>!ids.has(id)||!(n==='Neutral'||names.includes(n)))) throw 0;
+      wa.ratings=r; renderRatings(); saveWaystone(); status.textContent='Ratings imported.';
+    }catch{ status.textContent='Invalid or oversized ratings JSON. No changes made.'; }
+  };
   $('#waAddProfile')?.addEventListener('click',()=>{
     if(!wa) return;
     wa.profiles=wa.profiles||[];

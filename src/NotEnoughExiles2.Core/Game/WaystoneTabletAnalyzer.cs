@@ -11,7 +11,11 @@ public sealed record WaystoneAnalyzedMod(
     IReadOnlyList<string> Lines,
     bool IsUnknown,
     bool IsIncomplete,
-    string RawText);
+    string RawText)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> LineRollIndices { get; init; } = [];
+}
 
 /// <summary>Offline waystone / Precursor Tablet card data. Unknown values remain null.</summary>
 public sealed record WaystoneTabletAnalysis(
@@ -111,13 +115,17 @@ public static class WaystoneTabletAnalyzer
                     continue;
                 }
 
-                var rendered = ItemModTranslator.Shared.RenderMod(id, values);
+                var indices = new List<int>();
+                var rendered = ItemModTranslator.Shared.RenderMod(id, values, indices);
+                var rolls = new List<int>();
                 var lines = new List<string>();
-                foreach (var rawLine in rendered)
+                for (var i = 0; i < rendered.Count; i++)
                 {
-                    foreach (var part in rawLine.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    foreach (var part in rendered[i].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
-                        if (!IsRawFallback(part)) lines.Add(part);
+                        if (IsRawFallback(part)) continue;
+                        lines.Add(part);
+                        rolls.Add(i < indices.Count ? indices[i] : -1);
                     }
                 }
                 var unknown = lines.Count == 0;
@@ -126,7 +134,7 @@ public static class WaystoneTabletAnalyzer
                     uses = uses is { } current ? Math.Max(current, values[0]) : values[0];
                 mods.Add(new WaystoneAnalyzedMod(
                     modKind, id, values, lines, unknown, incomplete,
-                    $"{id} [{string.Join(", ", values)}]"));
+                    $"{id} [{string.Join(", ", values)}]") { LineRollIndices = rolls });
             }
         }
 

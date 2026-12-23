@@ -283,6 +283,9 @@ public sealed class ApiServer : IDisposable
                 Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
                 break;
 
+            case "/api/waystone-ratings":
+                Write(ctx, 200, JsonSerializer.Serialize(WaystoneRatings.Catalog.Value, Json));
+                break;
             case "/api/waystone":
                 Write(ctx, 200, JsonSerializer.Serialize(_waystone?.Invoke() ?? new { enabled = false, hover = (object?)null, matches = Array.Empty<object>() }, Json));
                 break;
@@ -849,7 +852,7 @@ public sealed class ApiServer : IDisposable
                     try
                     {
                         var analyzer = p.Value.Deserialize<WaystoneAnalyzerSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
-                        if (analyzer != null) { analyzer.Sanitize(); _settings.WaystoneAnalyzer = analyzer; applied.Add(p.Name); }
+                        if (analyzer?.Ratings?.Valid() == true) { analyzer.Sanitize(); _settings.WaystoneAnalyzer = analyzer; applied.Add(p.Name); }
                     }
                     catch (JsonException) { }
                     break;

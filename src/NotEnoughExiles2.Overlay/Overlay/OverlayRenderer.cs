@@ -840,11 +840,12 @@ public sealed class OverlayRenderer : IDisposable
             rt.DrawText(hp.Sub, _tf!, new Rect(x + pad, y + rowH + 3f, x + w - pad, y + chipH - 2f), _bText!, DrawTextOptions.Clip);
 
         // Waystone / Precursor Tablet card: sits beside the price chip when there is room, else below.
-        if (hp.CardLines is not { Count: > 0 } cardLines) return;
+        if (hp.CardLines is not { Length: > 0 } cardLines) return;
         const float cardRowH = 15f, cardPad = 6f;
-        var cardLen = Math.Max(hp.CardTitle?.Length ?? 0, cardLines.Max(l => l.Length));
+        var cardLen = hp.CardTitle?.Length ?? 0;
+        foreach (var line in cardLines) cardLen = Math.Max(cardLen, line.Text.Length);
         var cardW = Math.Min(ctx.WindowWidth - 4f, MathF.Max(220f, cardLen * charW + 2f * cardPad));
-        var cardH = (hp.CardTitle is { Length: > 0 } ? cardRowH : 0f) + cardLines.Count * cardRowH + 2f * cardPad;
+        var cardH = (hp.CardTitle is { Length: > 0 } ? cardRowH : 0f) + cardLines.Length * cardRowH + 2f * cardPad;
         var cardX = box.Right + gap;
         if (cardX + cardW > ctx.WindowWidth - 2f) cardX = box.Left - gap - cardW;
         if (cardX < 2f) cardX = 2f;
@@ -863,7 +864,9 @@ public sealed class OverlayRenderer : IDisposable
         }
         foreach (var line in cardLines)
         {
-            rt.DrawText(line, _tf!, new Rect(cardX + cardPad, lineY, cardX + cardW - cardPad, lineY + cardRowH), _bText!, DrawTextOptions.Clip);
+            if (line.Color != 0) _bStyle.Color = ColorFromU(line.Color);
+            rt.DrawText(line.Text, _tf!, new Rect(cardX + cardPad, lineY, cardX + cardW - cardPad, lineY + cardRowH),
+                line.Color != 0 ? _bStyle : _bText!, DrawTextOptions.Clip);
             lineY += cardRowH;
         }
     }

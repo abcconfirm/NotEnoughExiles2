@@ -113,37 +113,57 @@ public static class WaystoneAnalyzer
 
     /// <summary>Compact factual overlay card: only available name/tier/type fields, translated mod lines,
     /// explicit profile match, and the optional labelled base-item estimate. Raw technical IDs never appear.</summary>
-    public static (string Title, string[] Lines) BuildHoverCard(WaystoneTabletAnalysis analysis, string? baseEstimate,
-        string? profileName = null)
+    public static (string Title, (string Text, uint Color)[] Lines) BuildHoverCard(WaystoneTabletAnalysis analysis, string? baseEstimate,
+        string? profileName = null, WaystoneRatings? ratings = null)
     {
+        ratings ??= new();
         var title = BuildTitle(analysis);
-        var lines = new List<string>(analysis.Mods.Count + 3);
-        if (!string.IsNullOrWhiteSpace(profileName)) lines.Add($"Profile: {profileName}");
+        var lines = new List<(string, uint)>(analysis.Mods.Count + 3);
+        if (!string.IsNullOrWhiteSpace(profileName)) lines.Add(($"Profile: {profileName}", 0));
         if (analysis.Mods.Count == 0)
         {
-            lines.Add(analysis.Identified ? "Mods not read" : "Unidentified · mods not read");
+            lines.Add((analysis.Identified ? "Mods not read" : "Unidentified · mods not read", 0));
         }
         else
         {
             foreach (var mod in analysis.Mods)
             {
-                var shown = 0;
-                foreach (var rawLine in mod.Lines)
+                var stats = ItemModTranslator.Shared.StatIdsFor(mod.Id);
+                if (mod.IsUnknown)
                 {
-                    foreach (var part in rawLine.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    // These bundled stat IDs have no English template. Show only complete, unambiguous rolls.
+                    if (stats is { Length: > 0 } && stats.Length == mod.Values.Count && stats.All(s => StatLabel(s) != null))
                     {
-                        if (string.IsNullOrWhiteSpace(part)) continue;
-                        if (analysis.Uses is not null && WaystoneTabletAnalyzer.IsUseCountLine(part)) continue;
-                        lines.Add(part);
-                        shown++;
+                        for (var i = 0; i < stats.Length; i++)
+                            lines.Add(ratings.Line(mod.Id, stats[i], mod.Values[i], $"{StatLabel(stats[i])} {mod.Values[i]:+0;-0;0}%"));
                     }
+                    else lines.Add(("Unrecognized mod", 0));
+                    continue;
                 }
-                if (shown == 0 && mod.IsUnknown) lines.Add("Unrecognized mod");
-                else if (mod.IsIncomplete) lines.Add("Partial mod info");
+                for (var i = 0; i < mod.Lines.Count; i++)
+                {
+                    var text = mod.Lines[i];
+                    if (analysis.Uses != null && WaystoneTabletAnalyzer.IsUseCountLine(text)) continue;
+                    var index = i < mod.LineRollIndices.Count ? mod.LineRollIndices[i] : -1;
+                    lines.Add(stats != null && index >= 0 && index < stats.Length && index < mod.Values.Count
+                        ? ratings.Line(mod.Id, stats[index], mod.Values[index], text)
+                        : ratings.Line(mod.Id, "", 0, text));
+                }
+                if (mod.IsIncomplete) lines.Add(("Partial mod info", 0));
             }
         }
         if (!string.IsNullOrWhiteSpace(baseEstimate))
-            lines.Add($"Base estimate: {baseEstimate} (base item only, not mod-specific)");
+            lines.Add(($"Base estimate: {baseEstimate} (base item only, not mod-specific)", 0));
         return (title, lines.ToArray());
     }
+
+    private static string? StatLabel(string stat) => stat switch
+    {
+        "map_item_drop_quantity_+%" => "Item quantity",
+        "map_item_drop_rarity_+%" => "Item rarity",
+        "map_pack_size_+%" => "Pack size",
+        "map_number_of_magic_packs_+%" => "Magic packs",
+        "map_number_of_rare_packs_+%" => "Rare packs",
+        _ => null
+    };
 }

@@ -176,7 +176,7 @@ public sealed class RadarApp : IDisposable
     //    TOTAL (Text) and the per-unit breakdown (Sub); Sub is empty for singles. ──
     private readonly record struct HoverPriceSpec(float BoxX, float BoxY, float BoxW, float BoxH,
         string Text, string Sub, bool Highlight, uint Color = 0,
-        string? CardTitle = null, IReadOnlyList<string>? CardLines = null, uint CardColor = 0);
+        string? CardTitle = null, (string Text, uint Color)[]? CardLines = null, uint CardColor = 0);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private readonly Pricing.RollPricer _rollPricer;
@@ -1374,11 +1374,11 @@ public sealed class RadarApp : IDisposable
         if (pr is { } est)
             baseEstimate = _priceBook.Format(est.Exalted) + (est.LowConfidence(_settings.GroundItems.MinQuantity) ? " ?" : "");
         string? cardTitle = null;
-        string[]? cardLines = null;
+        (string Text, uint Color)[]? cardLines = null;
         if (wayAnalysis is { } wa)
         {
             var profileName = WaystoneAnalyzer.Match(wa, wayCfg)?.Profile.Name;
-            var card = WaystoneAnalyzer.BuildHoverCard(wa, baseEstimate, profileName);
+            var card = WaystoneAnalyzer.BuildHoverCard(wa, baseEstimate, profileName, wayCfg.Ratings);
             cardTitle = card.Title;
             cardLines = card.Lines;
             _hoverWaystone = new WaystoneHoverInfo(wa, baseEstimate, profileName);
@@ -2732,7 +2732,7 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>Parse a "#RRGGBB" hex colour to packed 0xFFRRGGBB once (opacity = 1, matching the old
     /// per-frame ParseColor(hex, 1f) for HP bars). Falls back to opaque white on a malformed string.</summary>
-    private static uint PackColor(string hex)
+    internal static uint PackColor(string hex)
     {
         if (hex is { Length: >= 7 } && hex[0] == '#'
             && byte.TryParse(hex.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, null, out var r)

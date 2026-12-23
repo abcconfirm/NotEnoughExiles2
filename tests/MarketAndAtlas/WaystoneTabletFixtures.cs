@@ -54,18 +54,52 @@ internal static class WaystoneTabletFixtures
             "Unknown mod makes the item's mods incomplete");
         var waystoneCard = WaystoneAnalyzer.BuildHoverCard(waystone, "2 ex");
         check(waystoneCard.Title == "Waystone · Tier 15 · ilvl 80", "Waystone card title has available factual fields");
-        check(waystoneCard.Lines.Any(l => l.Contains("Monster Damage")) &&
-            waystoneCard.Lines.Any(l => l.Contains("Recovery Rate")) &&
-            waystoneCard.Lines.Contains("Unrecognized mod"),
+        check(waystoneCard.Lines.Select(l => l.Text).Any(l => l.Contains("Monster Damage")) &&
+            waystoneCard.Lines.Select(l => l.Text).Any(l => l.Contains("Recovery Rate")) &&
+            waystoneCard.Lines.Select(l => l.Text).Contains("Unrecognized mod"),
             "Waystone card lists translated lines and marks unrecognized mods");
-        check(!waystoneCard.Lines.Any(l => l.Contains("MysteryWaystoneMod") || l.Contains("map_") || l.Contains("Score") ||
-            l.Contains("Avoid") || l.Contains("Keep") || l.Contains("Danger") || l.Contains("Reward") ||
+        check(!waystoneCard.Lines.Select(l => l.Text).Any(l => l.Contains("MysteryWaystoneMod") || l.Contains("map_") || l.Contains("Score") ||
+            l.Contains("Avoid") || l.Contains("Keep") || l.Contains("Reward") ||
             l.Contains("Area level") || l.StartsWith("Base:", StringComparison.Ordinal) || l.Contains("?")),
             "Waystone card hides raw IDs, verdicts, unavailable fields and redundant lines");
-        check(waystoneCard.Lines.Any(l => l.StartsWith("Base estimate: 2 ex", StringComparison.Ordinal) &&
+        check(waystoneCard.Lines.Select(l => l.Text).Any(l => l.StartsWith("Base estimate: 2 ex", StringComparison.Ordinal) &&
             l.Contains("base item only")), "Optional base-item estimate remains labelled");
         var profiledWaystoneCard = WaystoneAnalyzer.BuildHoverCard(waystone, null, "My Profile");
-        check(profiledWaystoneCard.Lines[0] == "Profile: My Profile", "Card states explicit user profile match");
+        check(profiledWaystoneCard.Lines[0].Text == "Profile: My Profile", "Card states explicit user profile match");
+
+        check(waystoneCard.Lines.Any(l => l.Text.StartsWith("Dangerous · ") && l.Text.Contains("Monster Damage") && l.Color == 0xFFFF7777) &&
+            waystoneCard.Lines.Any(l => l.Text.StartsWith("Dangerous · ") && l.Text.Contains("Recovery Rate")) &&
+            waystoneCard.Lines.Any(l => l.Text.StartsWith("Good · ") && l.Text.Contains("Strongbox")) &&
+            waystoneCard.Lines.Single(l => l.Text == "Unrecognized mod").Color == 0, "Hover rates signed rolls and keeps unknown mods neutral");
+        var ratings = new WaystoneRatings
+        {
+            Mods = new() { ["MapMonsterDamageIncrease1"] = "Annoying", ["MapPlayerRecoveryRate1"] = "Neutral" },
+            Colors = new() { ["Annoying"] = "#112233" }
+        };
+        var custom = WaystoneAnalyzer.BuildHoverCard(waystone, null, ratings: ratings);
+        check(ratings.Valid() && custom.Lines.Any(l => l.Text.StartsWith("Annoying · ") && l.Color == 0xFF112233) &&
+            custom.Lines.Single(l => l.Text.Contains("Recovery Rate")).Color == 0, "Per-mod rating, colour and neutral overrides");
+        check(!new WaystoneRatings { Mods = new() { ["MapMonsterDamageIncrease1"] = "bad" } }.Valid() &&
+            !new WaystoneRatings { Mods = new() { ["MysteryWaystoneMod"] = "Good" } }.Valid() &&
+            !new WaystoneRatings { Colors = new() { ["Great"] = "#ff0000\n" } }.Valid() &&
+            !new WaystoneRatings { Mods = null }.Valid(), "Reject invalid rating settings");
+        var mixed = WaystoneTabletAnalyzer.Analyze("", "Waystone", true, null,
+            [new("Explicit", "MapMonsterPhysicalReflection", [5, 10]), new("Explicit", "MapPlayerTemporalChains1", [1, 2, 3]),
+             new("Explicit", "MapPlayerMaximumResists1", [-5, 2, 3]), new("Explicit", "MapMonsterDamageIncrease1", [-1, 5, 2])]);
+        var mixedLines = WaystoneAnalyzer.BuildHoverCard(mixed, null).Lines;
+        check(mixedLines.Any(l => l.Text.StartsWith("Annoying · ") && l.Text.Contains("Temporal Chains")) &&
+            mixedLines.Any(l => l.Text.StartsWith("Dangerous · ") && l.Text.Contains("Resistances")) &&
+            mixedLines.Any(l => l.Text.StartsWith("Dangerous · ") && l.Text.Contains("reflect", StringComparison.OrdinalIgnoreCase)) &&
+            !mixedLines.Any(l => l.Text.StartsWith("Dangerous · ") && l.Text.Contains("Monster Damage")),
+            "Translated lines use the correct roll even when earlier stat descriptions are absent");
+        check(WaystoneRatings.Default("map_item_drop_quantity_+%", -1) == null &&
+            WaystoneRatings.Default("map_monsters_damage_+%", 0) == null &&
+            WaystoneRatings.Default("map_player_life_and_es_recovery_speed_+%_final", 20) == null,
+            "Do not rate opposite or zero rolls");
+        var rewards = WaystoneTabletAnalyzer.Analyze("", "Ritual Tablet", true, null,
+            [new("Explicit", "TowerRitualChanceForNoCost", [500, 1])]);
+        check(WaystoneAnalyzer.BuildHoverCard(rewards, null).Lines.Any(l => l.Text.StartsWith("Great · ")),
+            "Free Ritual rewards are Great");
 
         // Positive/negative roll direction and tablet uses.
         var tablet = WaystoneTabletAnalyzer.Analyze(
@@ -82,9 +116,9 @@ internal static class WaystoneTabletFixtures
             "Tablet implicit translation includes description and uses line");
         var tabletCard = WaystoneAnalyzer.BuildHoverCard(tablet, null);
         check(tabletCard.Title == "Tablet · Breach · 3 uses · ilvl 82", "Tablet title includes type/uses/ilvl");
-        check(tabletCard.Lines.Any(l => l.Contains("Breach")) &&
-            !tabletCard.Lines.Any(l => WaystoneTabletAnalyzer.IsUseCountLine(l)) &&
-            !tabletCard.Lines.Any(l => l.Contains("Area level") || l.Contains("Score") || l.Contains("Danger")),
+        check(tabletCard.Lines.Select(l => l.Text).Any(l => l.Contains("Breach")) &&
+            !tabletCard.Lines.Select(l => l.Text).Any(l => WaystoneTabletAnalyzer.IsUseCountLine(l)) &&
+            !tabletCard.Lines.Select(l => l.Text).Any(l => l.Contains("Area level") || l.Contains("Score") || l.Contains("Danger")),
             "Tablet card hides unavailable/redundant lines and keeps factual mods");
 
         // Unavailable uses/area level/ilvl stay hidden (no unknown/placeholder lines).
@@ -93,7 +127,7 @@ internal static class WaystoneTabletFixtures
         check(noUses.Uses == null && noUses.ItemLevel == null, "Unavailable tablet fields stay null");
         var noUsesCard = WaystoneAnalyzer.BuildHoverCard(noUses, null);
         check(noUsesCard.Title == "Tablet · Breach" &&
-            !noUsesCard.Lines.Any(l => l.Contains("uses", StringComparison.OrdinalIgnoreCase) ||
+            !noUsesCard.Lines.Select(l => l.Text).Any(l => l.Contains("uses", StringComparison.OrdinalIgnoreCase) ||
                 l.Contains("Area level") || l.Contains("ilvl") || l.Contains("unknown") || l.Contains('?')),
             "Unavailable uses/area level/ilvl are hidden from the card");
 
@@ -104,15 +138,15 @@ internal static class WaystoneTabletFixtures
             untranslated.Mods[0].Lines.Count == 0 && !untranslated.ModsComplete,
             "Untranslated mod is marked incomplete and has no display lines");
         var untranslatedCard = WaystoneAnalyzer.BuildHoverCard(untranslated, null);
-        check(untranslatedCard.Lines.Contains("Unrecognized mod") &&
-            !untranslatedCard.Lines.Any(l => l.Contains("TowerDroppedItemQuantityIncrease1") || l.Contains("map_item_drop")),
+        check(untranslatedCard.Lines.Single().Text == "Good · Item quantity +12%" &&
+            !untranslatedCard.Lines.Select(l => l.Text).Any(l => l.Contains("TowerDroppedItemQuantityIncrease1") || l.Contains("map_item_drop")),
             "Card hides raw technical IDs for untranslated mods");
         var missingValues = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
             [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [])]);
         check(missingValues.Mods.Count == 1 && missingValues.Mods[0].IsUnknown && missingValues.Mods[0].IsIncomplete &&
             missingValues.Mods[0].Lines.Count == 0 && !missingValues.ModsComplete,
             "Missing roll values are not fabricated as zero");
-        check(!WaystoneAnalyzer.BuildHoverCard(missingValues, null).Lines.Any(l => l.Contains("0%")),
+        check(!WaystoneAnalyzer.BuildHoverCard(missingValues, null).Lines.Any(l => l.Text.Contains("0%")),
             "Missing roll values do not display guessed zeroes");
 
         var truncated = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
@@ -125,11 +159,11 @@ internal static class WaystoneTabletFixtures
             [new WaystoneInputMod("Explicit", "MapMonsterDamageIncrease1", [30, 5, 2])]);
         check(!unidentified.ModsReadable && !unidentified.ModsComplete && unidentified.Mods.Count == 0 &&
             unidentified.Uses == null, "Unidentified item exposes no mods or uses");
-        check(WaystoneAnalyzer.BuildHoverCard(unidentified, null).Lines.Any(l => l.Contains("Unidentified")),
+        check(WaystoneAnalyzer.BuildHoverCard(unidentified, null).Lines.Any(l => l.Text.Contains("Unidentified")),
             "Unidentified card states mods not read");
         var missingMods = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80, null);
         check(!missingMods.ModsReadable && !missingMods.ModsComplete &&
-            WaystoneAnalyzer.BuildHoverCard(missingMods, null).Lines.Contains("Mods not read"),
+            WaystoneAnalyzer.BuildHoverCard(missingMods, null).Lines.Select(l => l.Text).Contains("Mods not read"),
             "Missing mods read fails closed and card says mods not read");
         var partialMods = WaystoneTabletAnalyzer.Analyze("meta", "Waystone (Tier 15)", true, 80,
             [
@@ -139,7 +173,7 @@ internal static class WaystoneTabletFixtures
         check(partialMods.ModsReadable && !partialMods.ModsComplete && partialMods.UnknownMods == 1 &&
             partialMods.Mods[1].IsUnknown && partialMods.Mods[1].IsIncomplete,
             "Blank/partial mod entry makes mods incomplete");
-        check(WaystoneAnalyzer.BuildHoverCard(partialMods, null).Lines.Contains("Unrecognized mod"),
+        check(WaystoneAnalyzer.BuildHoverCard(partialMods, null).Lines.Select(l => l.Text).Contains("Unrecognized mod"),
             "Partial mods remain visible as unrecognized without raw IDs");
 
         // Unknown item stays unknown, no invented fields.

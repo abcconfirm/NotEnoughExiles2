@@ -38,6 +38,7 @@ public sealed class ItemModTranslator
     /// <summary>True when both tables loaded (non-empty).</summary>
     public bool IsLoaded => _modStats.Count > 0 && _byStat.Count > 0;
     public int ModCount => _modStats.Count;
+    public IEnumerable<string> ModIds => _modStats.Keys;
 
     /// <summary>The ordered stat ids a mod grants, or null if the mod id is unknown.</summary>
     public string[]? StatIdsFor(string modId) => _modStats.GetValueOrDefault(modId);
@@ -48,7 +49,7 @@ public sealed class ItemModTranslator
     /// (multi-stat mods like "Adds # to # Damage" collapse to a single line). Unknown mods / stats
     /// fall back to a readable <c>id = value</c> so nothing is silently dropped.
     /// </summary>
-    public List<string> RenderMod(string modId, IReadOnlyList<int> values)
+    public List<string> RenderMod(string modId, IReadOnlyList<int> values, List<int>? lineRollIndices = null)
     {
         var statIds = _modStats.GetValueOrDefault(modId);
         if (statIds == null || statIds.Length == 0)
@@ -87,7 +88,20 @@ public sealed class ItemModTranslator
             var line = RenderEntry(entry, vals);
             if (line == null) continue;          // no condition rule matched these values
             foreach (var id in entry.Ids.Where(present.Contains)) consumed.Add(id);
-            if (line.Length > 0) lines.Add(line); // empty = fully "ignore"d line
+            if (line.Length == 0) continue;
+            lines.Add(line);
+            // Description order can differ from roll order. Keep combined lines neutral.
+            if (lineRollIndices != null)
+            {
+                var index = -1;
+                foreach (var id in entry.Ids)
+                {
+                    if (!present.Contains(id)) continue;
+                    if (index >= 0) { index = -1; break; }
+                    index = Array.IndexOf(statIds, id);
+                }
+                lineRollIndices.Add(index);
+            }
         }
 
         // Stats with no description rule that matched → raw fallback (so nothing is silently dropped).
