@@ -19,6 +19,7 @@ writes memory or sends input.
   other Crux, and its arrow counts the maps to run.
   **Ritual -> Crux grinder** numbers them in the order that reaches the most Crux with the fewest maps,
   shows only that route and marks the map to run next.
+  **Player Hideout** marks other players' hideouts and shows the reward when it can be read (experimental).
   **Find a map** routes in light blue to the nearest unfinished map matching all name or content words.
   Click a result to pin it. Completion, Clear or Escape in the field ends the search.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.

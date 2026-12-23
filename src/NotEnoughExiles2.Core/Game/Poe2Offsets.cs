@@ -661,6 +661,9 @@ public static class Poe2
         public const int MapNodeId   = 0x358; // node index, which can repeat across regions
         public const int Current     = 0x35C; // set on the Atlas node showing the player marker
         public const int ContentVec  = 0x388; // Steam 27464856: pairs of 32-bit stat IDs and values
+        // Player hideouts only, from GameHelper2 (2026-12-21), not yet seen live. +0x3D8 holds the owner: never read it.
+        public const int HideoutReward     = 0x3F8; // EndgamePlayerHideoutRewards row pointer
+        public const int HideoutRewardName = 0x1E;  // within the row: unaligned pointer to the localized UTF-16 name
 
         /// <summary>Alternate node-DATA model (GameHelper2): <c>*(*(node+0x10)+0x20)</c> → a struct with
         /// biome <c>+0x2CE</c> / status byte <c>+0x2CF</c> (bit0 accessible, bit1 completed) / mapId at

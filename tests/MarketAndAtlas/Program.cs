@@ -67,6 +67,13 @@ Check(drawn.Count == 32 && drawn[^1] == (100, 0) && drawn[^2] == (101, 0),
 Check(Poe2Atlas.RoutesToDraw(atlasRoutes, cruxGrids, 10, 30).Select(r => r.Key).ToList() is var near &&
     near.Contains((100, 0)) && !near.Contains((101, 0)), "The hop limit still applies to a Crux");
 Check(Poe2Atlas.Classify("PlayerAtlasHideout") == Poe2Atlas.PlayerHideoutKind, "Player hideout");
+Check(Poe2Atlas.RewardTag("Greater Jeweller's Orb") == "Reward: Greater Jeweller's Orb" && Poe2Atlas.RewardTag("Göttliche Sphäre") != null &&
+    new[] { "", "ab", "123", " Orb", "Orb\u0001x", "Orb\uE000", "Orb\uD800", new string('a', 96) }.All(t => Poe2Atlas.RewardTag(t) == null),
+    "Hideout rewards accept only clean names");
+var rewardNode = default(Poe2Atlas.AtlasNodeLive) with { Kind = Poe2Atlas.PlayerHideoutKind, Tags = ["Breach", "Reward: Divine Orb"] };
+Check(rewardNode.CityLabel(Poe2Atlas.PlayerHideoutKind) == "Player Hideout - Divine Orb" &&
+    (rewardNode with { Tags = ["Breach"] }).CityLabel(Poe2Atlas.PlayerHideoutKind) == "Player Hideout" &&
+    rewardNode.CityLabel("Breach") == "Breach", "Hideout label shows only a real reward");
 Check(Poe2Atlas.Classify("PlayerAtlasHideoutInert") == "Normal", "Inert hideout excluded");
 var cityMap = default(Poe2Atlas.AtlasNodeLive) with { Kind = "Normal", MapCode = "MapPit", Biome = 7 };
 var allCities = new HashSet<string> { "All Cities" };

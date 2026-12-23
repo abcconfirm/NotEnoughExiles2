@@ -25,6 +25,13 @@ public sealed class Poe2Atlas
     public const string UsableOutpostKind = "Usable Outpost";
     public const string PlayerHideoutCode = "PlayerAtlasHideout";
     public const string PlayerHideoutKind = "Player Hideout";
+    public const string RewardPrefix = "Reward: ";
+
+    /// <summary>The content tag for a hideout reward, or null when the text is not a clean display name.</summary>
+    public static string? RewardTag(string name) =>
+        name.Length is >= 3 and < 96 && name.Trim() == name && name.Any(char.IsLetter) &&
+        name.All(c => char.IsLetterOrDigit(c) || char.IsPunctuation(c) || c is ' ' or '+' or '\u00A0')
+            ? RewardPrefix + name : null;
 
     public static bool IsUsableRecruitmentOutpost(string code, bool accessible, bool completed) =>
         string.Equals(code, RecruitmentOutpostCode, StringComparison.Ordinal) && accessible && !completed;
@@ -197,6 +204,8 @@ public sealed class Poe2Atlas
             Ezomyte => "Ezomyte City",
             Faridun => "Faridun City",
             Vaal => "Vaal City",
+            PlayerHideoutKind when Tags?.FirstOrDefault(t => t.StartsWith(RewardPrefix, StringComparison.Ordinal)) is { } reward =>
+                $"{PlayerHideoutKind} - {reward[RewardPrefix.Length..]}",
             _ => rule
         };
 
@@ -336,7 +345,8 @@ public sealed class Poe2Atlas
             var completed = state == 3;
             // Resolved (cached): map names and rolled content tags.
             // Budget-limited per call so the first read doesn't hitch the tick; fills in over a few calls.
-            if (!_tagCache.TryGetValue(el, out var resolved))
+            // A hideout without a tag yet is read again: its reward may load after the node.
+            if (!_tagCache.TryGetValue(el, out var resolved) || (resolved.code == PlayerHideoutCode && resolved.content.Length == 0 && resolveBudget > 0))
             {
                 if (resolveBudget > 0) { resolved = ResolveTags(el); _tagCache[el] = resolved; resolveBudget--; }
                 else { resolved = ("", "", NoTags, default); allCached = false; } // budget spent — retried next call (not cached)
@@ -696,6 +706,11 @@ public sealed class Poe2Atlas
                 : (code.StartsWith("Map", StringComparison.Ordinal) ? Prettify(code) : ""));
 
         var tags = new List<string>(4);
+
+        if (code == PlayerHideoutCode && Ptr(el + Poe2.AtlasNode.HideoutReward) is var reward and not 0 &&
+            RewardTag(_reader.ReadStringUtf16(Ptr(reward + Poe2.AtlasNode.HideoutRewardName), 96)) is { } rewardTag &&
+            Ptr(el + Poe2.AtlasNode.HideoutReward) == reward)
+            tags.Add(rewardTag);
 
         // A null EndgameMapAtlas row means no headline/mechanic content,
         // but the node may still carry CONTENT BADGES — read below regardless).

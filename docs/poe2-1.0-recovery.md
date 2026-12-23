@@ -707,6 +707,9 @@ suggest a direct reward reference on the widget, independent of hover.
   reveal. The probe prints no owners or arbitrary label text. Availability in fog, beyond streamed
   regions and on other hideout types remains unknown.
 
+The overlay now reads the row and name as a `Reward: ...` content tag. Anything but a clean display name is
+dropped, and the owner is never read. Still unverified: 2,107 loaded nodes on one Atlas held no player hideout.
+
 #### Player class — recommend exact metadata matching
 
 Area +750 awake tree → entity +08 → details +08 std::wstring. Require a Player component and
