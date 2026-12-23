@@ -28,6 +28,7 @@ internal sealed class ItemPanelScanner : IDisposable
     private Frame? _valueFrame;
     private long _nextValueValidation;
     private volatile StashValueSnapshot _visibleValues = StashValueSnapshot.Empty;
+    private readonly StashTotal _stashTotal = new();
 
     public ItemPanelScanner(ProcessHandle process, nint gameStateSlot) =>
         _reader = new Poe2Live(new MemoryReader(process), gameStateSlot);
@@ -63,6 +64,7 @@ internal sealed class ItemPanelScanner : IDisposable
                 var waystoneRows = new List<WaystoneMatchRow>();
                 IReadOnlyList<StashValuation.PanelResult> values = [];
                 var priceRevision = prices.Revision;
+                var priceLeague = prices.League;
                 var waystones = waystoneOn ? new WaystoneSnapshot([], true) : WaystoneSnapshot.Empty;
                 if (MapPanelPolicy.ShouldScanOpenPanels(items, indicators.PotentialItemPanel))
                 {
@@ -102,10 +104,26 @@ internal sealed class ItemPanelScanner : IDisposable
                         if (marks.Count >= 64) break;
                     }
                     if (value)
-                        values = StashValuation.Build(scan, valuation,
-                            item => item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
-                                item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null,
-                            prices.Format, minQuantity);
+                    {
+                        Func<Poe2Live.ItemDetails, PriceResult?> priceOf = item =>
+                            item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
+                            item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null;
+                        values = StashValuation.Build(scan, valuation, priceOf, prices.Format, minQuantity);
+                        if (valuation.ShowSeenTotal)
+                        {
+                            _stashTotal.Update(scan, priceOf, area, priceRevision, priceLeague);
+                            if (_stashTotal.Tabs >= 2)
+                            {
+                                var amount = prices.Format(_stashTotal.Exalted);
+                                var seen = amount.Length > 0
+                                    ? $"Seen tabs: {_stashTotal.Tabs} · {amount}"
+                                    : $"Seen tabs: {_stashTotal.Tabs}";
+                                values = values.Select(v => v.Panel.Panel == UiItemPanelKind.Stash
+                                    ? v with { Panel = v.Panel with { SeenTotal = seen } }
+                                    : v).ToArray();
+                            }
+                        }
+                    }
                     if (waystoneOn) waystones = new WaystoneSnapshot(waystoneRows, scan.Complete);
                 }
                 if (!ct.IsCancellationRequested)

@@ -573,6 +573,7 @@ public sealed record StashValueSettings
     public bool ShowSlotLabels { get; init; } = true;
     public bool ShowPanel { get; init; } = true;
     public bool IncludeInventory { get; init; } = true;
+    public bool ShowSeenTotal { get; init; } = true;
     public double MinLabelEx { get; init; } = 30;
     public double HighlightMinEx { get; init; } = 10;
     public int TopCount { get; init; } = 6;

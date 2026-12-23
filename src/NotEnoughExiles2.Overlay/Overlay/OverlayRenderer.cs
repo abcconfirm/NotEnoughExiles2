@@ -662,8 +662,9 @@ public sealed class OverlayRenderer : IDisposable
         {
             var inventory = p.Panel == NotEnoughExiles2.Core.Game.UiItemPanelKind.Inventory;
             var collapsed = inventory ? cfg.InventoryPanelCollapsed : cfg.PanelCollapsed;
+            var seen = !inventory ? p.SeenTotal : null;
             var w = MathF.Min(260f, MathF.Max(20f, ctx.WindowWidth - 8f));
-            var h = collapsed ? 24f : 44f + p.Top.Count * 16f;
+            var h = collapsed ? 24f : 44f + p.Top.Count * 16f + (seen is { Length: > 0 } ? 16f : 0f);
             var x = inventory ? MathF.Min(p.AnchorX - w, ctx.WindowWidth * .5f - w / 2f) :
                 MathF.Max(p.AnchorX, ctx.WindowWidth * .5f - w / 2f);
             x = Math.Clamp(x, 4f, MathF.Max(4f, ctx.WindowWidth - w - 4f));
@@ -685,6 +686,7 @@ public sealed class OverlayRenderer : IDisposable
                 if (w > 84f) rt.DrawText(row.Stack > 1 ? $"{row.Stack}x {row.Name}" : row.Name, _tf!, new Rect(x + 79f, rowY, w - 84f, 16f), _bText!, DrawTextOptions.Clip);
                 rowY += 16f;
             }
+            if (seen is { Length: > 0 }) rt.DrawText(seen, _tf!, new Rect(x + 5f, rowY, w - 10f, 16f), _bText!, DrawTextOptions.Clip);
         }
     }
     private static readonly Color4 ColItemText = new(0.92f, 0.92f, 0.92f, 1.0f);  // off-white — below-threshold label
