@@ -41,6 +41,8 @@ public sealed class DashboardWindow : IDisposable
     private ScreenRect _bounds;
     private bool _placed, _placing, _reload;
     private long _hiddenAt;
+    private nint _captureHwnd;
+    private bool _captureHidden, _captureApplied, _captureAppliedHidden;
 
     public DashboardWindow(RadarSettings settings, string url, string dataFolder, Func<nint> gameWindow, Action requestShutdown)
     {
@@ -109,6 +111,7 @@ public sealed class DashboardWindow : IDisposable
                 if (_disposed) return;
                 _hwnd = hwnd;
             }
+            ApplyCaptureAffinity(hwnd);
             _dispatcher = new Dispatcher(hwnd);
             SynchronizationContext.SetSynchronizationContext(_dispatcher);
             _ = StartBrowserAsync(hwnd);
@@ -121,7 +124,7 @@ public sealed class DashboardWindow : IDisposable
         catch (Exception ex) { FallBack(ex); }
         finally
         {
-            lock (_gate) _hwnd = 0;
+            lock (_gate) { _hwnd = 0; _captureHwnd = 0; _captureApplied = false; }
             CloseBrowser();
             if (hwnd != 0) OverlayNative.DestroyWindow(hwnd); // no-op after a normal quit
             UnregisterClassW(ClassName, OverlayNative.GetModuleHandleW(null));
@@ -154,6 +157,35 @@ public sealed class DashboardWindow : IDisposable
         DwmSetWindowAttribute(hwnd, DwmDarkMode, ref dark, sizeof(int));
         DwmSetWindowAttribute(hwnd, DwmCaptionColor, ref caption, sizeof(int)); // Windows 11; ignored before
         return hwnd;
+    }
+
+    /// <summary>Exclude this window from screen capture (WDA_EXCLUDEFROMCAPTURE).</summary>
+    public void SetCaptureHidden(bool hidden)
+    {
+        nint hwnd;
+        lock (_gate)
+        {
+            _captureHidden = hidden;
+            hwnd = _hwnd;
+        }
+        ApplyCaptureAffinity(hwnd);
+    }
+
+    private void ApplyCaptureAffinity(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        bool hidden;
+        lock (_gate)
+        {
+            hidden = _captureHidden;
+            if (_captureHwnd == hwnd && _captureApplied && _captureAppliedHidden == hidden) return;
+            _captureHwnd = hwnd;
+            _captureApplied = true;
+            _captureAppliedHidden = hidden;
+        }
+        if (!OverlayNative.SetWindowDisplayAffinity(hwnd,
+                hidden ? OverlayNative.WDA_EXCLUDEFROMCAPTURE : OverlayNative.WDA_NONE))
+            Console.Error.WriteLine($"Hide on stream unavailable for settings window (Windows 10 2004 or newer required; error {Marshal.GetLastPInvokeError()}).");
     }
 
     private async Task StartBrowserAsync(nint hwnd)

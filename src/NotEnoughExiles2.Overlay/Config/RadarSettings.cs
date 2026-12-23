@@ -119,6 +119,9 @@ public sealed class RadarSettings
     // Default off (overlay hides when unfocused).
     public bool AlwaysShowOverlay { get; set; } = false;
 
+    // Exclude the overlay and settings windows from screenshots/recordings (WDA_EXCLUDEFROMCAPTURE).
+    public bool HideFromCapture { get; set; } = false;
+
     // NOTE: the atlas canvas→screen projection has NO stored settings — it's derived live from the game
     // window height (UIscale = winH/1600 × live zoom) in RadarApp.AtlasProjection, so it's resolution-
     // correct everywhere with no calibration. (The old F10/F11 homography calibration + its AtlasScale/
@@ -255,6 +258,9 @@ public sealed class RadarSettings
     // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay includes nearby recipe advice). ──
     public ExpeditionSettings Expedition { get; set; } = new();
 
+    // ── Configurable overlay hotkeys. Defaults preserve the original F6/F7/F9/F10/F12 controls. ──
+    public HotkeySettings Hotkeys { get; set; } = new();
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -293,6 +299,8 @@ public sealed class RadarSettings
                 loaded.Save();
             }
             loaded.Expedition ??= new ExpeditionSettings();
+            HotkeySettings.TryValidate(loaded.Hotkeys, loaded.Expedition.CalculateHotkey, out var hotkeys);
+            loaded.Hotkeys = hotkeys;
             loaded.Grind ??= new GrindSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.Guidance ??= new GuidanceSettings();
@@ -585,6 +593,64 @@ public sealed record StashValueSettings
         HighlightMinEx = double.IsFinite(HighlightMinEx) ? Math.Max(0, HighlightMinEx) : 10,
         TopCount = Math.Clamp(TopCount, 1, 15),
     };
+}
+
+public sealed record HotkeySettings
+{
+    public string AddTarget { get; set; } = "F6";
+    public string ClearTargets { get; set; } = "F7";
+    public string Quit { get; set; } = "F9";
+    public string AtlasPick { get; set; } = "F10";
+    public string SettingsWindow { get; set; } = "F12";
+
+    /// <summary>Convert a hotkey name to its virtual key code; None/unknown is 0. Reuses the Expedition table for its keys.</summary>
+    public static int VirtualKey(string? key)
+    {
+        var value = key?.Trim().ToUpperInvariant();
+        if (value == "NONE") return 0;
+        if (value is { Length: >= 2 and <= 3 } && value[0] == 'F' && int.TryParse(value[1..], out var n) && n is >= 1 and <= 12)
+            return 0x70 + n - 1;
+        return ExpeditionSettings.CalculateHotkeyVk(key);
+    }
+
+    private static string? CanonicalName(string? key)
+    {
+        var value = key?.Trim();
+        if (string.IsNullOrEmpty(value)) return null;
+        if (string.Equals(value, "None", StringComparison.OrdinalIgnoreCase)) return "None";
+        if (VirtualKey(value) == 0) return null;
+        var upper = value.ToUpperInvariant();
+        if (upper.StartsWith("NUMPAD", StringComparison.Ordinal) && upper.Length == 7) return "Numpad" + upper[6];
+        return upper switch
+        {
+            "INSERT" => "Insert", "HOME" => "Home", "END" => "End",
+            "PAGEUP" => "PageUp", "PAGEDOWN" => "PageDown", "PAUSE" => "Pause",
+            _ => upper,
+        };
+    }
+
+    /// <summary>Sanitize key names (unknown -> default) and reject duplicate actions or a clash with the Expedition key.</summary>
+    public static bool TryValidate(HotkeySettings? candidate, string? expeditionHotkey, out HotkeySettings valid)
+    {
+        candidate ??= new HotkeySettings();
+        valid = new HotkeySettings
+        {
+            AddTarget = CanonicalName(candidate.AddTarget) ?? "F6",
+            ClearTargets = CanonicalName(candidate.ClearTargets) ?? "F7",
+            Quit = CanonicalName(candidate.Quit) ?? "F9",
+            AtlasPick = CanonicalName(candidate.AtlasPick) ?? "F10",
+            SettingsWindow = CanonicalName(candidate.SettingsWindow) ?? "F12",
+        };
+        var expeditionVk = ExpeditionSettings.CalculateHotkeyVk(expeditionHotkey);
+        var used = new HashSet<int>();
+        foreach (var name in new[] { valid.AddTarget, valid.ClearTargets, valid.Quit, valid.AtlasPick, valid.SettingsWindow })
+        {
+            var vk = VirtualKey(name);
+            if (vk == 0) continue;
+            if (!used.Add(vk) || vk == expeditionVk) { valid = new HotkeySettings(); return false; }
+        }
+        return true;
+    }
 }
 
 public sealed record ExpeditionSettings
