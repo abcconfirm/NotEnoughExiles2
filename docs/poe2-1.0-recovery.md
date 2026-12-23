@@ -487,6 +487,8 @@ Pending manual checks:
 
 - Check signed rolls, colours, overrides, card placement and the five fallback labels on actual
   Waystones and Tablets. The embedded catalogue includes historical IDs.
+- Verify gold at the Divine boundary on ground tags, projected drops and stash or backpack
+  stack totals after a price refresh. Keep low-confidence prices subdued and respect label floors.
 - The visible slot scan lacks a verified selected stash tab ID or name. Slot addresses and item
   contents can change within one tab. Verify a stable tab identity across edits, reopening and
   scrolling before accumulating values across tabs.

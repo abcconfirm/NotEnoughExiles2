@@ -66,6 +66,7 @@ async function check(browser) {
       terrain: { interiorColor: '#507aa1', interiorOpacity: 0.35, edgeColor: '#aad0d5', edgeOpacity: 0.9 },
       ritualAdvisor: { enabled: true, reserveTribute: 700, minValuePerTributeEx: 0.02, minUniqueEx: 150, minValueEx: 20, valuableMinEx: 100 },
       itemHighlight: { rules: [{ name: 'Rings', enabled: true, scope: 'Both', badge: 'Ring', color: '#ffc58c' }] },
+      stashValue: { highlightMinEx: 77, enabled: true },
       waystoneAnalyzer: { profiles: [{ name: 'High tier maps', kind: 'Waystone', minTier: 14, enabled: true }] },
       atlasGroups: [{ name: 'Towers', color: '#7ed9b3', maps: ['The Lost Towers'] }],
       guidance: { enabled: false, ritualCompletion: true, ritualApproach: true, bossDefeated: true, mapDone: true, ritualRange: true, ritualRangeMetres: 3, spiritGuide: true, valuableDrops: true, lootMinEx: 30, voice: true, voiceVolume: 80 },
@@ -457,7 +458,17 @@ async function check(browser) {
   const analyzer = (await imported).postDataJSON().waystoneAnalyzer;
   assert.deepEqual(analyzer.ratings, JSON.parse(shared));
   assert.equal(analyzer.profiles[0].name, 'High tier maps');
+  await page.selectOption('#mobileNav', 'stash');
+  const stashSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST' && r.postDataJSON().stashValue);
+  await page.check('[data-sv="highlightAtDivine"]');
+  assert.deepEqual((await stashSave).postDataJSON().stashValue, { highlightMinEx: 77, enabled: true, highlightAtDivine: true });
+  await page.selectOption('#mobileNav', 'value');
   await section('Ground loot');
+  const goldSave = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST' && r.postDataJSON().groundItems);
+  await page.check('[data-gi="highlightAtDivine"]');
+  const gold = (await goldSave).postDataJSON().groundItems;
+  assert.equal(gold.highlightAtDivine, true);
+  assert.equal(gold.highlightMinEx, 100);
   const price = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST');
   await page.click('[data-gicat="Ritual"]');
   assert.deepEqual((await price).postDataJSON().groundItems.categories, ['Uniques', 'Currency', 'Abyss', 'Ritual']);

@@ -105,7 +105,7 @@ internal sealed class ItemPanelScanner : IDisposable
                         values = StashValuation.Build(scan, valuation,
                             item => item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
                                 item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null,
-                            prices.Format, minQuantity);
+                            prices.Format, minQuantity, prices.ExPerDivine);
                     if (waystoneOn) waystones = new WaystoneSnapshot(waystoneRows, scan.Complete);
                 }
                 if (!ct.IsCancellationRequested)

@@ -5,7 +5,7 @@ using NotEnoughExiles2.Overlay.Pricing;
 namespace NotEnoughExiles2.Overlay.Items;
 
 public sealed record SlotValueLabel(float X, float Y, float W, float H, string Text, bool Highlight);
-public sealed record StashValueRow(string Name, int Stack, double Exalted, string Value, bool LowConfidence);
+public sealed record StashValueRow(string Name, int Stack, double Exalted, string Value, bool LowConfidence, bool Highlight);
 public sealed record StashValuePanel(UiItemPanelKind Panel, double Exalted, string Total, int Priced, int Items,
     bool Complete, int LowConfidence, IReadOnlyList<StashValueRow> Top, float AnchorX, float AnchorY);
 public sealed record StashValueSnapshot(IReadOnlyList<SlotValueLabel> Labels, IReadOnlyList<StashValuePanel> Panels)
@@ -21,7 +21,7 @@ public static class StashValuation
         Poe2Live.UiItemSlot First, Poe2Live.UiItemSlot Last);
 
     public static IReadOnlyList<PanelResult> Build(Poe2Live.ItemPanelScan scan, StashValueSettings cfg,
-        Func<Poe2Live.ItemDetails, PriceResult?> price, Func<double, string> format, int minQuantity)
+        Func<Poe2Live.ItemDetails, PriceResult?> price, Func<double, string> format, int minQuantity, double exPerDivine = 1)
     {
         var results = new List<PanelResult>();
         var distinct = scan.Slots.Where(s => s.InViewport && (s.Panel == UiItemPanelKind.Stash ||
@@ -40,9 +40,10 @@ public static class StashValuation
                 if (!double.IsFinite(total)) continue;
                 var thin = entry.LowConfidence(minQuantity);
                 var value = format(total) + (thin ? "?" : "");
-                rows.Add(new(entry.Name, stack, total, value, thin));
+                var highlight = PriceTierColors.Highlight(total, thin, cfg.HighlightMinEx, cfg.HighlightAtDivine, exPerDivine);
+                rows.Add(new(entry.Name, stack, total, value, thin, highlight));
                 if (cfg.ShowSlotLabels && total >= cfg.MinLabelEx)
-                    labels.Add(new(slot.X, slot.Y, slot.W, slot.H, value, total >= cfg.HighlightMinEx && !thin));
+                    labels.Add(new(slot.X, slot.Y, slot.W, slot.H, value, highlight));
             }
             var ex = rows.Sum(r => r.Exalted);
             var anchorX = group.Key == UiItemPanelKind.Stash ? slots.Max(s => s.X + s.W) + 8f : slots.Min(s => s.X) - 8f;

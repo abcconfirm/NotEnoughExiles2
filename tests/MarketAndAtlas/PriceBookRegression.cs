@@ -564,6 +564,34 @@ internal static class PriceBookRegression
                 i => prices.TryByName(i.BaseName), prices.Format, 2);
             Check(panels.Count == 1 && panels[0].Labels.Single().Text == "40ex" && panels[0].Panel.Total == "40ex",
                 "Stack totals use the compact Exalted format");
+            var fresh = new RadarSettings();
+            var old = JsonSerializer.Deserialize<RadarSettings>(
+                """{"groundItems":{"highlightMinEx":123,"useCurrencyPriceTiers":true},"stashValue":{"highlightMinEx":77}}""",
+                JsonSerializerOptions.Web)!;
+            Check(fresh.GroundItems.HighlightAtDivine && fresh.StashValue.HighlightAtDivine &&
+                !old.GroundItems.HighlightAtDivine && !old.StashValue.HighlightAtDivine &&
+                old.GroundItems.HighlightMinEx == 123 && old.StashValue.HighlightMinEx == 77 &&
+                PriceTierColors.GroundLabel(old.GroundItems, 100, false, 5, 100) == (false, 0xFF00F0FFu),
+                "Fresh settings use Divine thresholds while legacy settings retain their Ex values and tiers");
+            var ground = fresh.GroundItems;
+            ground.UseCurrencyPriceTiers = true;
+            Check(PriceTierColors.GroundLabel(ground, 100, false, 5, 100) == (true, 0u) &&
+                PriceTierColors.GroundLabel(ground, 2000, false, 5, 100) == (true, 0u) &&
+                PriceTierColors.GroundLabel(ground, 99, false, 5, 100) == (false, 0xFFFFD43Bu) &&
+                PriceTierColors.GroundLabel(ground, 100, true, 5, 100) == (false, 0xFF8C8C8Cu),
+                "Gold overrides higher tiers only for confident drops worth at least one Divine");
+            Check(!PriceTierColors.Highlight(-1, false, 0, true, 1) &&
+                !PriceTierColors.Highlight(double.NaN, false, 0, true, 1) &&
+                !PriceTierColors.Highlight(4, false, 5, true, 1) && PriceTierColors.Highlight(5, false, 5, true, double.NaN),
+                "Invalid prices never highlight and missing Divine rates fall back to Ex");
+            var bag = slot with { Panel = UiItemPanelKind.Inventory, Item = item with { ItemAddr = 12, Stack = 1 } };
+            var scan = new Poe2Live.ItemPanelScan([slot, bag], true);
+            var divine = cfg with { HighlightAtDivine = true };
+            var gold = StashValuation.Build(scan, divine, i => prices.TryByName(i.BaseName), prices.Format, 2, 40);
+            Check(gold.Count == 2 && gold.All(p => p.Labels.Single().Highlight == (p.Panel.Panel == UiItemPanelKind.Stash) &&
+                p.Panel.Top.Single().Highlight == p.Labels.Single().Highlight) &&
+                StashValuation.Build(scan, divine, i => prices.TryByName(i.BaseName), prices.Format, 2, 20)
+                    .All(p => p.Labels.Single().Highlight), "Stash and bag labels and top rows follow stack totals and rate changes");
             var unknown = slot with { Item = item with { ItemAddr = 12, BaseName = "Mystery Item" } };
             var none = StashValuation.Build(new Poe2Live.ItemPanelScan([unknown], true), cfg,
                 i => prices.TryByName(i.BaseName), prices.Format, 2);

@@ -680,7 +680,7 @@ public sealed class OverlayRenderer : IDisposable
             var rowY = y + 43f;
             foreach (var row in p.Top)
             {
-                _bStyle.Color = row.Exalted >= cfg.HighlightMinEx && !row.LowConfidence ? ColItemHi : ColItemText;
+                _bStyle.Color = row.Highlight ? ColItemHi : ColItemText;
                 rt.DrawText(row.Value, _tf!, new Rect(x + 5f, rowY, 72f, 16f), _bStyle, DrawTextOptions.Clip);
                 if (w > 84f) rt.DrawText(row.Stack > 1 ? $"{row.Stack}x {row.Name}" : row.Name, _tf!, new Rect(x + 79f, rowY, w - 84f, 16f), _bText!, DrawTextOptions.Clip);
                 rowY += 16f;

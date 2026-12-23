@@ -1247,7 +1247,8 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(p.Exalted);
             var thin = p.LowConfidence(cfg.MinQuantity);
             if (thin) value += " ?";
-            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx && !thin, ValueTierColor(p.Exalted, thin)));
+            var style = Pricing.PriceTierColors.GroundLabel(cfg, p.Exalted, thin, _priceBook.ExPerChaos, _priceBook.ExPerDivine);
+            specs.Add(new LootTagSpec(el, text, value, style.Highlight, style.Color));
         }
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
@@ -2682,8 +2683,8 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(pr.Exalted);
             var thin = pr.LowConfidence(cfg.MinQuantity);
             if (thin) value += " ?";
-            labels.Add(new ItemLabelSpec(render, pr.Name, value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName,
-                Color: ValueTierColor(pr.Exalted, thin)));
+            var style = Pricing.PriceTierColors.GroundLabel(cfg, pr.Exalted, thin, _priceBook.ExPerChaos, _priceBook.ExPerDivine);
+            labels.Add(new ItemLabelSpec(render, pr.Name, value, style.Highlight, ShowName: showName, Color: style.Color));
         }
         return labels;
     }
