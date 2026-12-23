@@ -126,6 +126,7 @@ public sealed class OverlayRenderer : IDisposable
             }
             else if (ctx.Active && ctx.InGame)
             {
+                DrawSpirits(rt, ctx);                      // blue spirits and boss portal in the Crux maze
                 DrawRitualRange(rt, ctx);                  // range circles around active Ritual wisps
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
@@ -491,6 +492,36 @@ public sealed class OverlayRenderer : IDisposable
             ly = Math.Clamp(ly, 2f, H - 20f);
             rt.FillRectangle(new Vortice.RawRectF(lx - 3f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
             rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
+        }
+    }
+
+    /// <summary>A dot on every blue spirit and the boss portal, plus one edge arrow when the next one is off screen.</summary>
+    private void DrawSpirits(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.CameraMatrix is not { } m || ctx.Spirits is not { Count: > 0 } spirits) return;
+        float W = ctx.WindowWidth, H = ctx.WindowHeight;
+        const float edge = 40f;
+        foreach (var mark in spirits)
+        {
+            var p = SpiritGuide.Project(mark.World, m, W, H, out var front);
+            var color = mark.Active || mark.Portal ? new Color4(0.2f, 0.75f, 1f, 1f) : new Color4(0.3f, 0.72f, 1f, 0.65f);
+            if (!front || !(p.X >= edge && p.X <= W - edge && p.Y >= edge && p.Y <= H - edge))
+            {
+                if (mark == ctx.NextSpirit) DrawAtlasArrow(rt, p.X, p.Y, W / 2f, H / 2f, W, H, color, mark.Label);
+                continue;
+            }
+            var r = mark.Active || mark.Portal ? 11f : 7f;
+            _bStyle!.Color = new Color4(0f, 0f, 0f, 0.7f);
+            rt.FillEllipse(new Ellipse(p, r + 3f, r + 3f), _bStyle);
+            _bStyle.Color = color;
+            rt.FillEllipse(new Ellipse(p, r, r), _bStyle);
+            rt.DrawEllipse(new Ellipse(p, r + 9f, r + 9f), _bStyle, 3f);
+            if (!mark.Active && !mark.Portal) continue;
+            var width = mark.Label.Length * 7f + 10f;
+            var left = p.X - width / 2f;
+            var top = p.Y - r - 32f;
+            rt.FillRectangle(new Vortice.RawRectF(left, top, left + width, top + 18f), _bPanel!);
+            rt.DrawText(mark.Label, _tf!, new Rect(left + 5f, top + 1f, width, 17f), _bText!, DrawTextOptions.Clip);
         }
     }
 

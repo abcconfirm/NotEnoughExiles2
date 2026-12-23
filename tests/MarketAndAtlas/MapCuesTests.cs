@@ -212,6 +212,25 @@ internal static class MapCuesTests
         Check(!At(790, 540, [Spirit(854, 805, 540)], settings: on with { SpiritGuide = false }, area: 2) &&
             !At(790, 540, [Spirit(854, 805, 540)], settings: new(), area: 2) &&
             !At(790, 540, [Spirit(854, 805, 540, hp: 0)], area: 2), "Both switches and a dead spirit are silent");
+
+        guide = new();
+        Dot At2(uint id, nint address, float x, string path) => new(id, address, new Vector2(x, 0), new Vector3 { X = x }, Poe2Live.EntityCategory.Monster,
+            path, 100, 100, false, 0, Poe2Live.Rarity.Normal, false);
+        var spirit = "Metadata/Monsters/LeagueAzmeri/GuidingLight/GuidingLightDaemonMaze_@79";
+        Dot[] Scene(float moved) => [At2(1, 1, 300 + moved, spirit), At2(2, 2, 40, spirit), At2(3, 0, 5, spirit),
+            At2(4, 4, 200, "Metadata/" + SpiritGuide.PortalMetadata), At2(5, 5, 10, "Metadata/Monsters/Test")];
+        guide.Update(1, 0, on, false, default, Scene(0));
+        var marks = guide.Marks(Scene(0)).ConvertAll(m => m.Mark);
+        Check(marks.Count == 3 && !marks.Any(m => m.Active) && SpiritGuide.Next(marks, default) is { Portal: true, Label: "Boss portal" },
+            "Only loaded spirits and the portal are marked, and the portal beats waiting spirits");
+        Check(SpiritGuide.Next(marks.FindAll(m => !m.Portal), default) is { World.X: 40 }, "Otherwise the nearest waiting spirit is next");
+        marks = guide.Marks(Scene(20)).ConvertAll(m => m.Mark);
+        Check(SpiritGuide.Next(marks, default) is { Active: true, World.X: 320 } && SpiritGuide.Next([], default) is null, "The leading spirit comes first");
+        float[] camera = [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 10];   // w = y + 10
+        var ahead = SpiritGuide.Project(new Vector3 { X = 5 }, camera, 1000, 800, out var front);
+        Check(front && ahead == new Vector2(750, 400), "A point in front projects normally");
+        var behind = SpiritGuide.Project(new Vector3 { X = 5, Y = -20 }, camera, 1000, 800, out front);
+        Check(!front && behind.X > 500 && behind.Y > 400, "A point behind the camera keeps its direction");
         Check(MapCues.Spoken(new(GuidancePromptKind.Spirit, SpiritGuide.Text, 0)) == "Follow the blue spirit", "Spoken spirit");
     }
 

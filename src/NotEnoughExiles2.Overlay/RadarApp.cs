@@ -237,6 +237,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
     // Ritual wisps: found at world rate, live position re-read every frame so the circle does not lag.
     private readonly record struct WispSpec(nint Render, NotEnoughExiles2.Core.Game.Vector3 World);
+    private readonly List<SpiritMark> _spiritFrame = new();   // render-thread scratch
     private readonly List<NotEnoughExiles2.Core.Game.Vector3> _wispFrame = new();   // render-thread scratch
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
@@ -257,7 +258,7 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
         GuidancePrompt? Guidance = null,
-        IReadOnlyList<WispSpec>? Wisps = null)
+        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -1588,14 +1589,9 @@ public sealed class RadarApp : IDisposable
             _cameraMatrix = _liveRender.CameraMatrix(inGameState);
 
             _wispFrame.Clear();
-            foreach (var spec in snap.Wisps ?? [])
-            {
-                // A freed component reads as garbage. Keep the last world position if the wisp seems to jump.
-                const float maxJump = 50f * Poe2.WorldToGridRatio;
-                var live = _liveRender.TryLiveBarAt(spec.Render, 0, out var w, out _, out _) &&
-                    NumVec2.Distance(new(w.X, w.Y), new(spec.World.X, spec.World.Y)) <= maxJump;
-                _wispFrame.Add(live ? w : spec.World);
-            }
+            foreach (var spec in snap.Wisps ?? []) _wispFrame.Add(LiveWorld(spec.Render, spec.World));
+            _spiritFrame.Clear();
+            foreach (var (render, mark) in snap.Spirits ?? []) _spiritFrame.Add(mark with { World = LiveWorld(render, mark.World) });
 
             // HP bars, priced item labels, loot-tag chips, vitals are auxiliary render data:
             // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
@@ -1845,6 +1841,8 @@ public sealed class RadarApp : IDisposable
             Guidance: worldFresh && realActive && !ar.Open ? danger ?? snap.Guidance : null,
             BuffBar: worldFresh && panels == GamePanelKind.None && _settings.Character is { Enabled: true, BuffBar: true } &&
                 _buffs is { } buffs && buffs.AreaHash == _areaHash && Environment.TickCount64 - buffs.AtMs < 1500 ? buffs.Chips : null,
+            Spirits: worldFresh && panels == GamePanelKind.None ? _spiritFrame : null,
+            NextSpirit: playerWorld is { } from ? SpiritGuide.Next(_spiritFrame, from) : null,
             RitualRange: worldFresh && panels == GamePanelKind.None && playerWorld is { } feet
                 ? RitualRangeFrame.Create(_wispFrame, feet, _settings.Guidance.RitualRangeMetres) : null,
             MapOverlay: mapOverlay,
@@ -2059,13 +2057,23 @@ public sealed class RadarApp : IDisposable
             ? wisps.ConvertAll(e => new WispSpec(_live.TryBarComponents(e.Address, out var render, out _) ? render : 0, e.World))
             : null;
 
+        // Drawn right on the spirit, because the map markers are invisible while the Tab map is closed.
+        var spiritSpecs = guidanceSettings is { Enabled: true, SpiritGuide: true } && areaCode == Poe2Atlas.CruxCode
+            ? _spiritGuide.Marks(_entities).ConvertAll(s => (_live.TryBarComponents(s.Address, out var render, out _) ? render : 0, s.Mark))
+            : null;
+
         UpdateBuffs(areaHash, areaCode, localPlayer, vitals);
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _navTargets, _selectedSnapshot,
-            campaignMarkers, guidancePrompt, wispSpecs);
+            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs);
     }
+
+    /// <summary>This frame's position from a Render component. A freed component reads as garbage, so a jump keeps the last one.</summary>
+    private NotEnoughExiles2.Core.Game.Vector3 LiveWorld(nint render, NotEnoughExiles2.Core.Game.Vector3 last) =>
+        _liveRender.TryLiveBarAt(render, 0, out var w, out _, out _) &&
+        NumVec2.Distance(new(w.X, w.Y), new(last.X, last.Y)) <= 50f * Poe2.WorldToGridRatio ? w : last;
 
     /// <summary>Render-thread life warning. It ignores panels and focus because the character is still in danger.</summary>
     private GuidancePrompt? UpdateLowLife(uint areaHash, string areaCode, Poe2Live.Vitals? vitals)

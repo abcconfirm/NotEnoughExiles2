@@ -649,4 +649,5 @@ Recorded live in one run (area code `RitualLeagueBoss`). A `Metadata/Monsters/Le
 waits motionless at each maze node. When the player comes close it flies ahead, waits if the player falls behind
 and disappears at the end of its leg. `SpiritGuide` therefore announces a spirit once it has moved 3 grid units.
 The boss portal is `Metadata/MiscellaneousObjects/PortalToggleableReverseVoodooKing`, loaded within about 175 grid units.
-The prompt itself was only tested against the recorded positions. Whether the portal's open state is readable is unknown.
+The prompt was confirmed in game the same day. A dot is also drawn on each loaded spirit and the portal, with one
+edge arrow, because the map markers are invisible while the Tab map is closed. Whether the portal's open state is readable is unknown.
