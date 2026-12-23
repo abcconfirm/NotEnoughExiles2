@@ -512,6 +512,7 @@ Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Valu
 PriceBookRegression.Run();
 RollPricerTests.Run();
 MapGrindTests.Run(Check);
+StashTotalTests.Run(Check);
 
 RitualAdvisorTests.Run();
 GuidedPlayTests.Run();

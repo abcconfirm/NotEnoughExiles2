@@ -7,7 +7,8 @@ namespace NotEnoughExiles2.Overlay.Items;
 public sealed record SlotValueLabel(float X, float Y, float W, float H, string Text, bool Highlight);
 public sealed record StashValueRow(string Name, int Stack, double Exalted, string Value, bool LowConfidence);
 public sealed record StashValuePanel(UiItemPanelKind Panel, double Exalted, string Total, int Priced, int Items,
-    bool Complete, int LowConfidence, IReadOnlyList<StashValueRow> Top, float AnchorX, float AnchorY);
+    bool Complete, int LowConfidence, IReadOnlyList<StashValueRow> Top, float AnchorX, float AnchorY,
+    string? SeenTotal = null);
 public sealed record StashValueSnapshot(IReadOnlyList<SlotValueLabel> Labels, IReadOnlyList<StashValuePanel> Panels)
 {
     public static readonly StashValueSnapshot Empty = new([], []);
