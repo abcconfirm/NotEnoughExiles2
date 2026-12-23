@@ -46,7 +46,7 @@ public sealed class OverlayRenderer : IDisposable
     /// <summary>The color a guidance path draws in, by selection-order color slot.</summary>
     internal static Color4 PathColor(int slot) => PathPalette[((slot % PathPalette.Length) + PathPalette.Length) % PathPalette.Length];
 
-    /// <summary>Only the collapse controls of panels drawn this frame can capture clicks.</summary>
+    /// <summary>Only controls drawn this frame can capture clicks.</summary>
     public IReadOnlyList<(Vortice.RawRectF Rect, string Action)> PanelHitRects => _panelHitRects;
     private readonly List<(Vortice.RawRectF Rect, string Action)> _panelHitRects = new();
 
@@ -104,7 +104,9 @@ public sealed class OverlayRenderer : IDisposable
         _ready = true;
     }
 
-    public void Render(RenderContext ctx)
+    public void Render(RenderContext ctx) => Render(ctx, null);
+
+    internal void Render(RenderContext ctx, UpdateStatus? update)
     {
         _panelHitRects.Clear();
         if (!_window.IsValid) return;
@@ -159,6 +161,8 @@ public sealed class OverlayRenderer : IDisposable
                 DrawBattlefield(rt, ctx);
                 DrawBuffBar(rt, ctx);
                 DrawGuidancePrompt(rt, ctx);            // short-lived next-step prompt (upper center, non-interactive)
+                if (update is { UpdateAvailable: true, Dismissed: false })
+                    DrawUpdatePrompt(rt, ctx.WindowWidth, update);
             }
         }
         finally { rt.EndDraw(); }
@@ -1623,6 +1627,36 @@ public sealed class OverlayRenderer : IDisposable
         rt.DrawRectangle(box, _bStyle, 1.8f);
         rt.DrawText(guidance.Text, _tfPrompt!,
             new Rect(left + margin, top, boxW - margin * 2f, boxH), _bText!, DrawTextOptions.Clip);
+    }
+
+    // Keep the entire row above guidance (y >= 44) and the buff bar.
+    private void DrawUpdatePrompt(ID2D1RenderTarget rt, float width, UpdateStatus update)
+    {
+        string text = update.Installing ? "Downloading..." : update.Failed ? "Update failed. Try again."
+            : $"Update {update.Latest} available";
+        float buttons = update.Installing ? 0f : update.CanInstall ? 176f : 68f;
+        float w = MathF.Ceiling(text.Length * 8.5f) + 24f + buttons;
+        if (width < w) return;
+        float x = MathF.Round((width - w) / 2f);
+        var box = new Vortice.RawRectF(x, 5f, x + w, 39f);
+        _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.96f);
+        rt.FillRectangle(box, _bStyle);
+        _bStyle.Color = new Color4(1f, 0.82f, 0.29f, 1f);
+        rt.DrawRectangle(box, _bStyle, 1.5f);
+        rt.DrawText(text, _tfPrompt!, new Rect(x, 5f, w - buttons, 34f), _bText!, DrawTextOptions.Clip);
+        if (update.Installing) return;
+
+        void Button(float left, float size, string label, string action, Color4 color)
+        {
+            var rect = new Vortice.RawRectF(left, 9f, left + size, 35f);
+            _bStyle.Color = color;
+            rt.FillRectangle(rect, _bStyle);
+            rt.DrawText(label, _tfPrompt!, new Rect(left, 9f, size, 26f), _bText!, DrawTextOptions.Clip);
+            _panelHitRects.Insert(0, (rect, action));
+        }
+        if (update.CanInstall)
+            Button(x + w - 176f, 102f, "Update now", "update-now", new Color4(0.06f, 0.38f, 0.36f, 1f));
+        Button(x + w - 68f, 62f, "Later", "update-later", new Color4(0.19f, 0.21f, 0.26f, 1f));
     }
 
     /// <summary>Watched buffs as centered text chips below the prompt slot.</summary>

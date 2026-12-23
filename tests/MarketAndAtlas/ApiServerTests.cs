@@ -32,8 +32,10 @@ internal static class ApiServerTests
             RouteOrder = ["e:5"]
         };
         var selected = new List<(string Id, int Slot)> { ("e:5", 0) };
+        var installs = new List<string>();
         using var nav = new ApiServer(() => snapshot, new RadarSettings(), () => selected,
-            id => selected.Add((id, selected.Count)), selected.Clear, null!, null!, null!, () => [], () => []);
+            id => selected.Add((id, selected.Count)), selected.Clear, null!, null!, null!, () => [], () => [],
+            installUpdate: version => { installs.Add(version); return true; });
         nav.Start();
         var navUrl = nav.Address + "api/nav";
         var data = http.GetFromJsonAsync<JsonElement>(navUrl).GetAwaiter().GetResult();
@@ -46,9 +48,9 @@ internal static class ApiServerTests
         check(clear.IsSuccessStatusCode && selected.Count == 0, "Dashboard clears the current route");
         using var toggle = http.PostAsJsonAsync(navUrl, new { toggle = "e:5" }).GetAwaiter().GetResult();
         check(toggle.IsSuccessStatusCode && selected is [("e:5", 0)], "Existing navigation commands remain compatible");
-        HttpStatusCode Post(string origin, string type)
+        HttpStatusCode Post(string origin, string type, string url = null)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, navUrl)
+            using var request = new HttpRequestMessage(HttpMethod.Post, url ?? navUrl)
             { Content = new StringContent("""{"clear":true}""", null, type) };
             request.Headers.Add("Origin", origin);
             using var response = http.Send(request);
@@ -58,6 +60,15 @@ internal static class ApiServerTests
         check(Post("https://example.com", "application/json") == HttpStatusCode.Forbidden &&
             Post(own, "text/plain") == HttpStatusCode.Forbidden && selected.Count == 1, "Other websites cannot change settings");
         check(Post(own, "application/json") == HttpStatusCode.OK && selected.Count == 0, "The dashboard's own origin can write");
+        var update = nav.Address + "api/update?version=v2.0.0";
+        using var getUpdate = http.GetAsync(update).GetAwaiter().GetResult();
+        check(getUpdate.StatusCode == HttpStatusCode.MethodNotAllowed &&
+            Post("https://example.com", "application/json", update) == HttpStatusCode.Forbidden &&
+            Post(own, "text/plain", update) == HttpStatusCode.Forbidden && installs.Count == 0,
+            "Update requires a trusted JSON POST");
+        check(Post(own, "application/json", update) == HttpStatusCode.Accepted && installs is ["v2.0.0"] &&
+            Post(own, "application/json", first.Address + "api/update?version=v2.0.0") == HttpStatusCode.Forbidden,
+            "Only the matching dashboard can request the displayed version");
 
         var log = new ConsoleLog();
         log.Output.Write("par");

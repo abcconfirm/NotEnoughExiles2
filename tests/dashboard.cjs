@@ -69,6 +69,8 @@ async function check(browser) {
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
     if (offline && path === '/state') return route.abort();
+    if (path === '/api/update' && route.request().method() === 'POST')
+      Object.assign(responses['/api/version'], { installing: true, canInstall: false });
     if (path === '/api/nav' && route.request().method() === 'POST') {
       const nav = responses[path], command = route.request().postDataJSON();
       nav.selected = command.clear ? [] : [...nav.selected, { id: command.toggle, slot: nav.selected.length }];
@@ -341,6 +343,23 @@ async function check(browser) {
   const markerSave = page.waitForRequest(r => r.url().endsWith('/api/display-rules') && r.method() === 'POST');
   await page.click('[data-n="Diamond"]');
   assert.equal((await markerSave).postDataJSON().rules[0].shape, 'Diamond');
+  assert(!await page.isVisible('#updateBanner'));
+  const version = responses['/api/version'] = {
+    current: '1.0.0', latest: 'v2.0.0', updateAvailable: true, canInstall: false, url: 'https://example.test/releases'
+  };
+  await page.waitForSelector('#updateBanner');
+  assert.match(await page.textContent('#updateMsg'), /Update v2\.0\.0 available/);
+  assert.equal(await page.getAttribute('#updateDownload', 'href'), version.url);
+  assert(!await page.isVisible('#updateNow'));
+  version.canInstall = true;
+  const request = page.waitForRequest(r => r.url().endsWith('/api/update?version=v2.0.0') && r.method() === 'POST');
+  await page.click('#updateNow');
+  assert.equal((await request).headers()['content-type'], 'application/json');
+  await page.getByText('Downloading...', { exact: true }).waitFor();
+  assert(!await page.isVisible('#updateNow'));
+  Object.assign(version, { installing: false, failed: true, canInstall: true });
+  await page.waitForSelector('#updateNow:enabled');
+  assert.match(await page.textContent('#updateMsg'), /Update failed/);
   assert.deepEqual(errors, []);
 }
 

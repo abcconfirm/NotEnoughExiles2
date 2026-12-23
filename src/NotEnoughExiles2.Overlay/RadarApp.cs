@@ -212,7 +212,8 @@ public sealed class RadarApp : IDisposable
     // Live atlas zoom (= canvas/node scale @ +0x130; 0.85 max-out … larger zoomed in). relPos is read
     // live (pan baked in) and the projection scales by this zoom, so rings track pan AND zoom.
     private volatile float _atlasZoom = 0.85f;
-    private volatile UpdateChecker.Result? _update;   // GitHub version check (best-effort, set async at startup)
+    private readonly UpdateChecker _updates;
+    private UpdateStatus? _visibleUpdate;
     // Atlas projection is derived live from the game window height (UIscale = winH/1600 × live zoom) in
     // AtlasProjection — resolution-correct, no calibration. (The 1080p reference: scale = (1080/1600)×0.85
     // ≈ 0.574 at max zoom-out, offset 0.)
@@ -362,7 +363,7 @@ public sealed class RadarApp : IDisposable
         _shutdown = true;
     }
 
-    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot)
+    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, string[] args)
     {
         _process = process;
         _reader = reader;
@@ -727,10 +728,12 @@ public sealed class RadarApp : IDisposable
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
         _rollPricer = new Pricing.RollPricer(() => _priceBook.League, CurrencyToExalted);
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
+        _updates = new UpdateChecker(args, () => RequestShutdown("update installed"));
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
+                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson,
+                             installUpdate: _updates.RequestInstall);
         try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"Settings window API on {_api.Address}"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         _gui = new Gui.DashboardWindow(_settings, _api.Address,
@@ -740,20 +743,8 @@ public sealed class RadarApp : IDisposable
                           + "F9=quit  F12=settings window");
         Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to the Console page for filters) and set route START->END (3rd press resets)");
-        // Best-effort version check against GitHub (non-blocking; never fails startup).
-        _ = Task.Run(async () =>
-        {
-            var u = await UpdateChecker.CheckAsync();
-            _update = u;
-            if (u.UpdateAvailable)
-                Console.WriteLine($"\n*** UPDATE AVAILABLE: {u.Latest} — you have v{u.Current}. Download: {u.Url} ***\n");
-            else
-                Console.WriteLine($"{RuntimeIdentity.Name} v{u.Current}" + (u.Latest != null ? " (up to date)." : " (update check unavailable)."));
-        });
     }
 
-    /// <summary>API (/api/version): this build's version + the latest known on GitHub + a download URL.
-    /// Lets the dashboard show an "update available" banner. Null-ish until the async check completes.</summary>
     /// <summary>PriceBook status for the dashboard ground-item panel.</summary>
     private object PricesJson() => new
     {
@@ -844,13 +835,11 @@ public sealed class RadarApp : IDisposable
 
     private object VersionJson()
     {
-        var u = _update;
+        var u = _updates.Status;
         return new
         {
-            current = u?.Current ?? UpdateChecker.Current,
-            latest = u?.Latest,
-            updateAvailable = u?.UpdateAvailable ?? false,
-            url = u?.Url ?? UpdateChecker.ReleasesPage,
+            current = UpdateChecker.Current, url = UpdateChecker.ReleasesPage,
+            u.Latest, u.UpdateAvailable, u.CanInstall, u.Installing, u.Failed,
         };
     }
 
@@ -1854,7 +1843,8 @@ public sealed class RadarApp : IDisposable
         // transition so the last visible frame is cleared rather than left frozen on screen.
         if (ctx.Active || _overlayHadContent)
         {
-            _renderer.Render(ctx);
+            _visibleUpdate = realActive ? _updates.Status : null;
+            _renderer.Render(ctx, _visibleUpdate);
             _overlayHadContent = ctx.Active;
         }
 
@@ -2188,10 +2178,15 @@ public sealed class RadarApp : IDisposable
 
     private void OnOverlayClick(int clientX, int clientY)
     {
+        if (_gameHwnd == 0 || GetForegroundWindow() != _gameHwnd) return;
         var action = HitTestWidget((clientX, clientY));
         if (action is null) return;
 
-        if (action == "mono-collapse")
+        if (action == "update-now" && _visibleUpdate?.Latest is { } version)
+            _updates.RequestInstall(version);
+        else if (action == "update-later" && _visibleUpdate?.Latest is { } later)
+            _updates.Dismiss(later);
+        else if (action == "mono-collapse")
         {
             _settings.Monoliths.PanelCollapsed = !_settings.Monoliths.PanelCollapsed;
             _settings.Save();   // persist so the panel stays as the user left it across restarts
@@ -4039,6 +4034,7 @@ public sealed class RadarApp : IDisposable
     public void Dispose()
     {
         _shutdown = true;
+        _updates.Dispose();
         _gui.Dispose();
         ClearExpeditionSearch();
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit

@@ -58,6 +58,10 @@ Release builds check GitHub on startup, verify the signature and checksum, insta
 restart. The old executable is kept as `.previous`. If the update fails or you are offline, the
 installed version starts normally.
 
+While running, the overlay checks every 30 minutes. In release builds, choose **Update now** in the
+overlay or settings to install and restart. **Later** hides the overlay prompt for that version until
+restart. Local builds only notify you. The download link remains available in settings.
+
 **On v0.21.3 or earlier?** Replace the executable manually once, keeping its filename, folder and settings.
 
 ## Hotkeys

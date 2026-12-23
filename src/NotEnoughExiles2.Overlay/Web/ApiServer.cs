@@ -70,6 +70,7 @@ public sealed class ApiServer : IDisposable
     private readonly Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? _atlasHighlight;
     // Version/update info provider ({current, latest, updateAvailable, url}) for the dashboard banner.
     private readonly Func<object>? _version;
+    private readonly Func<string, bool>? _installUpdate;
     // Classic Expedition planner state & action controller (all settings/controls live in the web dashboard).
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
@@ -102,13 +103,15 @@ public sealed class ApiServer : IDisposable
         Func<object>? stashProvider = null,
         Func<object>? grindProvider = null,
         Action? grindReset = null,
-        Func<object>? waystoneProvider = null)
+        Func<object>? waystoneProvider = null,
+        Func<string, bool>? installUpdate = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
+        _installUpdate = installUpdate;
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
         _stashValue = stashProvider;
@@ -501,6 +504,12 @@ public sealed class ApiServer : IDisposable
             case "/api/version":
                 // This build's version + latest known on GitHub + download URL (for the update banner).
                 Write(ctx, 200, JsonSerializer.Serialize(_version?.Invoke() ?? new { current = "?", latest = (string?)null, updateAvailable = false, url = "" }, Json));
+                break;
+
+            case "/api/update":
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, "{}"); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, "{}"); break; }
+                Write(ctx, q["version"] is { } version && _installUpdate?.Invoke(version) == true ? 202 : 409, "{}");
                 break;
 
             case "/api/atlas":

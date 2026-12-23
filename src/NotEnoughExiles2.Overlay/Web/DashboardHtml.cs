@@ -250,10 +250,11 @@ internal static class DashboardHtml
 </style>
 </head>
 <body>
-<a id="updateBanner" href="#" target="_blank" rel="noopener" hidden
-   style="display:none;align-items:center;gap:10px;padding:9px 16px;margin:0;background:#e0b341;color:#1a1400;font-weight:600;text-decoration:none">
-  <span>&#x2B06; Update available</span><span id="updateMsg" style="font-weight:400"></span><span style="margin-left:auto;text-decoration:underline">Download &rarr;</span>
-</a>
+<div id="updateBanner" hidden style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 16px;background:#e0b341;color:#1a1400;font-weight:600">
+  <span id="updateMsg" role="status"></span>
+  <button id="updateNow" hidden style="color:var(--ink)">Update now</button>
+  <a id="updateDownload" target="_blank" rel="noopener" style="margin-left:auto;color:inherit">Download &rarr;</a>
+</div>
 <div class="shell">
   <nav aria-label="Features">
     <div class="brand">
@@ -2476,17 +2477,35 @@ function renderState(){
   renderExchangeLive();
 }
 
-// Update banner: show a download link if a newer version exists on GitHub (best-effort).
+// Poll local state only. The overlay schedules GitHub checks.
+let updateBusy=false;
 async function checkVersion(){
+  if(updateBusy) return;
+  updateBusy=true;
   try{
     const v=await getJSON('/api/version');
-    if(v && v.updateAvailable){
-      const b=$('#updateBanner'); if(!b) return;
-      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
-      b.href=v.url||'#'; b.hidden=false; b.style.display='flex';
-    }
-  }catch(e){}
+    $('#updateBanner').hidden=!v.updateAvailable;
+    if(!v.updateAvailable) return;
+    const message=v.installing?'Downloading...':v.failed?'Update failed. Try again.':
+      'Update '+v.latest+' available (you have v'+v.current+')';
+    const msg=$('#updateMsg');
+    if(msg.textContent!==message) msg.textContent=message;
+    $('#updateDownload').href=v.url;
+    const button=$('#updateNow');
+    button.hidden=!v.canInstall;
+    button.dataset.version=v.latest;
+  }catch(e){}finally{updateBusy=false;}
 }
+$('#updateNow').onclick=async function(){
+  this.disabled=true;
+  try{
+    const r=await fetch('/api/update?version='+encodeURIComponent(this.dataset.version),
+      {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!r.ok) throw 0;
+    await checkVersion();
+  }catch(e){ $('#updateMsg').textContent='Update failed. Try again.'; }
+  finally{ this.disabled=false; }
+};
 
 /* ── expedition planner tab ── */
 let expData=null, expSettings=null, expWired=false;
@@ -2653,7 +2672,7 @@ initNavigation();
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance(); wireCharacter();
 loadIcons().then(loadFilters);
 tick(); setInterval(()=>{ if(!document.hidden) tick(); }, 1000); // idle while the window is hidden
-checkVersion();
+checkVersion(); setInterval(()=>{ if(!document.hidden) checkVersion(); }, 3000);
 </script>
 </body>
 </html>
