@@ -37,7 +37,7 @@ namespace NotEnoughExiles2.Overlay.Web;
 ///   POST /api/watched             — add/update/remove a highlight rule; loopback-Host-gated
 ///   GET  /api/zone                — static zone reference: friendly name, act/level, flags, leveling notes
 ///   GET  /api/grind               — compact map/session grind tracker snapshot (experimental, opt-in)
-///   POST /api/grind               — {action:"reset"} starts a new grind session; loopback-Host-gated
+///   POST /api/grind               — trusted reset or clearHistory action
 ///   GET  /api/landmark-patterns   — user tile-path patterns surfaced as landmarks (pattern/label/enabled)
 ///   POST /api/landmark-patterns   — add/update/remove a landmark pattern; loopback-Host-gated
 ///   GET  /api/waystone            — hovered waystone/tablet card + visible stash/vendor profile matches
@@ -64,18 +64,21 @@ public sealed class ApiServer : IDisposable
     // Atlas map-data provider (catalog + current-region map set). Read-only, computed on demand (it
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
     private readonly Func<object>? _atlas;
+    public AtlasSearch MapSearch { get; } = new();
     // Atlas node selection (element addresses) to highlight in-game; draw-only, loopback-gated.
     private readonly Action<IReadOnlyList<long>>? _atlasSelect;
     // Atlas highlight rules (tag + colour + track/arrow) — only matching nodes draw in-game; loopback-gated.
     private readonly Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? _atlasHighlight;
     // Version/update info provider ({current, latest, updateAvailable, url}) for the dashboard banner.
     private readonly Func<object>? _version;
+    private readonly Func<string, bool>? _installUpdate;
     // Classic Expedition planner state & action controller (all settings/controls live in the web dashboard).
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
     private readonly Func<object>? _stashValue;
     private readonly Func<object>? _grind;
     private readonly Action? _grindReset;
+    private readonly Func<bool>? _clearGrindHistory;
     private readonly Func<object>? _waystone;
     private volatile bool _running;
 
@@ -102,18 +105,22 @@ public sealed class ApiServer : IDisposable
         Func<object>? stashProvider = null,
         Func<object>? grindProvider = null,
         Action? grindReset = null,
-        Func<object>? waystoneProvider = null)
+        Func<object>? waystoneProvider = null,
+        Func<bool>? clearGrindHistory = null,
+        Func<string, bool>? installUpdate = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
+        _installUpdate = installUpdate;
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
         _stashValue = stashProvider;
         _grind = grindProvider;
         _grindReset = grindReset;
+        _clearGrindHistory = clearGrindHistory;
         _waystone = waystoneProvider;
         _settings = settings;
         _navGet = navGet;
@@ -455,22 +462,29 @@ public sealed class ApiServer : IDisposable
                         Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden" }, Json));
                         break;
                     }
-                    var reset = false;
+                    string? command = null;
                     try
                     {
                         using var doc = JsonDocument.Parse(ReadBody(ctx));
-                        if (doc.RootElement.TryGetProperty("action", out var action) &&
-                            action.ValueKind == JsonValueKind.String &&
-                            string.Equals(action.GetString(), "reset", StringComparison.OrdinalIgnoreCase))
-                            reset = true;
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                            doc.RootElement.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String)
+                            command = action.GetString();
                     }
                     catch (JsonException) { }
-                    if (!reset)
+                    if (string.Equals(command, "reset", StringComparison.OrdinalIgnoreCase)) _grindReset?.Invoke();
+                    else if (command == "clearHistory")
                     {
-                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "action reset required" }, Json));
+                        if (_clearGrindHistory?.Invoke() != true)
+                        {
+                            Write(ctx, 500, JsonSerializer.Serialize(new { error = "Cannot clear history file" }, Json));
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        Write(ctx, 400, JsonSerializer.Serialize(new { error = "Unknown grind action" }, Json));
                         break;
                     }
-                    _grindReset?.Invoke();
                     Write(ctx, 200, JsonSerializer.Serialize(new { ok = true }, Json));
                 }
                 else
@@ -505,6 +519,44 @@ public sealed class ApiServer : IDisposable
                 // This build's version + latest known on GitHub + download URL (for the update banner).
                 Write(ctx, 200, JsonSerializer.Serialize(_version?.Invoke() ?? new { current = "?", latest = (string?)null, updateAvailable = false, url = "" }, Json));
                 break;
+
+            case "/api/update":
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, "{}"); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, "{}"); break; }
+                Write(ctx, q["version"] is { } version && _installUpdate?.Invoke(version) == true ? 202 : 409, "{}");
+                break;
+
+            case "/api/atlas-search":
+            {
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, "{}"); break; }
+                if (!IsTrustedWrite(ctx.Request)) { Write(ctx, 403, "{}"); break; }
+                if (ctx.Request.ContentLength64 > 1024) { Write(ctx, 400, "{}"); break; }
+                // Chunked JSON has no declared length. Bound the read itself too.
+                var body = new byte[1025];
+                var length = ctx.Request.InputStream.ReadAtLeast(body, body.Length, throwOnEndOfStream: false);
+                if (length == body.Length) { Write(ctx, 400, "{}"); break; }
+                AtlasSearch.Request? input;
+                try { input = JsonSerializer.Deserialize<AtlasSearch.Request>(body.AsSpan(0, length), Json); }
+                catch (JsonException) { input = null; }
+                if (input is not { Valid: true }) { Write(ctx, 400, "{}"); break; }
+                MapSearch.Set(input);
+                Write(ctx, 200, "{}");
+                break;
+            }
+
+            case "/api/atlas" when q["search"] == "1":
+            {
+                // Poll the published matches without re-reading or serializing the entire Atlas.
+                var search = MapSearch.Current;
+                if (search.Pending) { Write(ctx, 200, """{"pending":true}"""); break; }
+                if (int.TryParse(q["after"], out var revision) && revision == search.Revision) { Write(ctx, 200, "{}"); break; }
+                Write(ctx, 200, JsonSerializer.Serialize(new
+                {
+                    search.Revision, search.Input.Query, search.Ready, open = search.Signature.HasValue,
+                    gridX = search.Target?.X, gridY = search.Target?.Y, search.Rows
+                }, Json));
+                break;
+            }
 
             case "/api/atlas":
                 // Inspection view of the atlas map-data we can read (catalog + current-region map set).

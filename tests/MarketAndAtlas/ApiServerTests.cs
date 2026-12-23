@@ -32,8 +32,10 @@ internal static class ApiServerTests
             RouteOrder = ["e:5"]
         };
         var selected = new List<(string Id, int Slot)> { ("e:5", 0) };
+        var installs = new List<string>();
         using var nav = new ApiServer(() => snapshot, new RadarSettings(), () => selected,
-            id => selected.Add((id, selected.Count)), selected.Clear, null!, null!, null!, () => [], () => []);
+            id => selected.Add((id, selected.Count)), selected.Clear, null!, null!, null!, () => [], () => [],
+            installUpdate: version => { installs.Add(version); return true; });
         nav.Start();
         var navUrl = nav.Address + "api/nav";
         var data = http.GetFromJsonAsync<JsonElement>(navUrl).GetAwaiter().GetResult();
@@ -46,9 +48,9 @@ internal static class ApiServerTests
         check(clear.IsSuccessStatusCode && selected.Count == 0, "Dashboard clears the current route");
         using var toggle = http.PostAsJsonAsync(navUrl, new { toggle = "e:5" }).GetAwaiter().GetResult();
         check(toggle.IsSuccessStatusCode && selected is [("e:5", 0)], "Existing navigation commands remain compatible");
-        HttpStatusCode Post(string origin, string type)
+        HttpStatusCode Post(string origin, string type, string url = null)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, navUrl)
+            using var request = new HttpRequestMessage(HttpMethod.Post, url ?? navUrl)
             { Content = new StringContent("""{"clear":true}""", null, type) };
             request.Headers.Add("Origin", origin);
             using var response = http.Send(request);
@@ -58,6 +60,36 @@ internal static class ApiServerTests
         check(Post("https://example.com", "application/json") == HttpStatusCode.Forbidden &&
             Post(own, "text/plain") == HttpStatusCode.Forbidden && selected.Count == 1, "Other websites cannot change settings");
         check(Post(own, "application/json") == HttpStatusCode.OK && selected.Count == 0, "The dashboard's own origin can write");
+        var update = nav.Address + "api/update?version=v2.0.0";
+        using var getUpdate = http.GetAsync(update).GetAwaiter().GetResult();
+        check(getUpdate.StatusCode == HttpStatusCode.MethodNotAllowed &&
+            Post("https://example.com", "application/json", update) == HttpStatusCode.Forbidden &&
+            Post(own, "text/plain", update) == HttpStatusCode.Forbidden && installs.Count == 0,
+            "Update requires a trusted JSON POST");
+        check(Post(own, "application/json", update) == HttpStatusCode.Accepted && installs is ["v2.0.0"] &&
+            Post(own, "application/json", first.Address + "api/update?version=v2.0.0") == HttpStatusCode.Forbidden,
+            "Only the matching dashboard can request the displayed version");
+
+        var searchUrl = nav.Address + "api/atlas-search";
+        HttpStatusCode Search(object input) => http.PostAsJsonAsync(searchUrl, input).GetAwaiter().GetResult().StatusCode;
+        check(Search(new { query = "sun", gridX = -2, gridY = 3 }) == HttpStatusCode.OK &&
+            nav.MapSearch.Current.Target == (-2, 3), "Search accepts a signed grid pair");
+        using var foreign = new HttpRequestMessage(HttpMethod.Post, searchUrl) { Content = JsonContent.Create(new { query = "" }) };
+        foreign.Headers.Add("Origin", "https://example.com");
+        check(http.Send(foreign).StatusCode == HttpStatusCode.Forbidden &&
+            http.GetAsync(searchUrl).Result.StatusCode == HttpStatusCode.MethodNotAllowed, "Search requires trusted POST");
+        check(Search(new { }) == HttpStatusCode.BadRequest &&
+            Search(new { query = new string('a', 97) }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", extra = new string('a', 1100) }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = 0 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "", gridX = 0, gridY = 0 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = int.MinValue, gridY = 1 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = 1, gridY = 0.1 }) == HttpStatusCode.BadRequest,
+            "Missing, oversized or inconsistent search input rejected");
+        var search = http.GetFromJsonAsync<JsonElement>(nav.Address + "api/atlas?search=1").Result;
+        check(search.GetProperty("query").GetString() == "sun" && search.GetProperty("gridX").GetInt32() == -2 &&
+            Search(new { query = "" }) == HttpStatusCode.OK && nav.MapSearch.Current.Target == null,
+            "Rejected edits preserve the target and a trusted clear removes it");
 
         var log = new ConsoleLog();
         log.Output.Write("par");

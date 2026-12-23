@@ -46,7 +46,7 @@ public sealed class OverlayRenderer : IDisposable
     /// <summary>The color a guidance path draws in, by selection-order color slot.</summary>
     internal static Color4 PathColor(int slot) => PathPalette[((slot % PathPalette.Length) + PathPalette.Length) % PathPalette.Length];
 
-    /// <summary>Only the collapse controls of panels drawn this frame can capture clicks.</summary>
+    /// <summary>Only controls drawn this frame can capture clicks.</summary>
     public IReadOnlyList<(Vortice.RawRectF Rect, string Action)> PanelHitRects => _panelHitRects;
     private readonly List<(Vortice.RawRectF Rect, string Action)> _panelHitRects = new();
 
@@ -104,7 +104,9 @@ public sealed class OverlayRenderer : IDisposable
         _ready = true;
     }
 
-    public void Render(RenderContext ctx)
+    public void Render(RenderContext ctx) => Render(ctx, null);
+
+    internal void Render(RenderContext ctx, UpdateStatus? update)
     {
         _panelHitRects.Clear();
         if (!_window.IsValid) return;
@@ -126,6 +128,7 @@ public sealed class OverlayRenderer : IDisposable
             }
             else if (ctx.Active && ctx.InGame)
             {
+                DrawSpirits(rt, ctx);                      // blue spirits and boss portal in the Crux maze
                 DrawRitualRange(rt, ctx);                  // range circles around active Ritual wisps
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
@@ -159,6 +162,8 @@ public sealed class OverlayRenderer : IDisposable
                 DrawBattlefield(rt, ctx);
                 DrawBuffBar(rt, ctx);
                 DrawGuidancePrompt(rt, ctx);            // short-lived next-step prompt (upper center, non-interactive)
+                if (update is { UpdateAvailable: true, Dismissed: false })
+                    DrawUpdatePrompt(rt, ctx.WindowWidth, update);
             }
         }
         finally { rt.EndDraw(); }
@@ -371,6 +376,8 @@ public sealed class OverlayRenderer : IDisposable
                 // than it's worth here); the chip sits just right of the ring.
                 float lx = sx + 24f, ly = sy - 9f;
                 float lw = label.Length * 7.0f + 8f;
+                if (lx + lw > W) lx = Math.Max(4f, sx - lw - 24f);
+                ly = Math.Clamp(ly, 2f, Math.Max(2f, H - 20f));
                 rt.FillRectangle(new Vortice.RawRectF(lx - 4f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
                 rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
             }
@@ -487,10 +494,40 @@ public sealed class OverlayRenderer : IDisposable
             // it stays readable over the map art and doesn't clip off the edge like the bare text did.
             float lw = label.Length * 7.0f + 8f;
             float lx = ex - ux * 30f - lw * 0.5f, ly = ey - uy * 22f - 9f;
-            lx = Math.Clamp(lx, 2f, W - lw - 2f);
-            ly = Math.Clamp(ly, 2f, H - 20f);
+            lx = Math.Clamp(lx, 2f, Math.Max(2f, W - lw - 2f));
+            ly = Math.Clamp(ly, 2f, Math.Max(2f, H - 20f));
             rt.FillRectangle(new Vortice.RawRectF(lx - 3f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
             rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
+        }
+    }
+
+    /// <summary>A dot on every blue spirit and the boss portal, plus one edge arrow when the next one is off screen.</summary>
+    private void DrawSpirits(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.CameraMatrix is not { } m || ctx.Spirits is not { Count: > 0 } spirits) return;
+        float W = ctx.WindowWidth, H = ctx.WindowHeight;
+        const float edge = 40f;
+        foreach (var mark in spirits)
+        {
+            var p = SpiritGuide.Project(mark.World, m, W, H, out var front);
+            var color = mark.Active || mark.Portal ? new Color4(0.2f, 0.75f, 1f, 1f) : new Color4(0.3f, 0.72f, 1f, 0.65f);
+            if (!front || !(p.X >= edge && p.X <= W - edge && p.Y >= edge && p.Y <= H - edge))
+            {
+                if (mark == ctx.NextSpirit) DrawAtlasArrow(rt, p.X, p.Y, W / 2f, H / 2f, W, H, color, mark.Label);
+                continue;
+            }
+            var r = mark.Active || mark.Portal ? 11f : 7f;
+            _bStyle!.Color = new Color4(0f, 0f, 0f, 0.7f);
+            rt.FillEllipse(new Ellipse(p, r + 3f, r + 3f), _bStyle);
+            _bStyle.Color = color;
+            rt.FillEllipse(new Ellipse(p, r, r), _bStyle);
+            rt.DrawEllipse(new Ellipse(p, r + 9f, r + 9f), _bStyle, 3f);
+            if (!mark.Active && !mark.Portal) continue;
+            var width = mark.Label.Length * 7f + 10f;
+            var left = p.X - width / 2f;
+            var top = p.Y - r - 32f;
+            rt.FillRectangle(new Vortice.RawRectF(left, top, left + width, top + 18f), _bPanel!);
+            rt.DrawText(mark.Label, _tf!, new Rect(left + 5f, top + 1f, width, 17f), _bText!, DrawTextOptions.Clip);
         }
     }
 
@@ -1573,30 +1610,23 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
-    /// <summary>Non-interactive map grind summary, anchored at the bottom left.</summary>
     private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        if (ctx.GrindHud is not { HasActiveMap: true } hud) return;
-        const float pad = 6f, lineH = 15f, margin = 8f, width = 280f;
-        const float height = pad * 2f + lineH * 3f;
-        var y = ctx.WindowHeight - height - margin;
-        const float x = margin;
-        if (y < margin || x + width + margin > ctx.WindowWidth) return;
-        var panel = new Vortice.RawRectF(x, y, x + width, y + height);
-        rt.FillRectangle(panel, _bPanel!);
-        var left = x + pad;
-        const float textWidth = width - pad * 2f;
-        var cy = y + pad;
-        rt.DrawText($"{hud.TimeText}  {hud.Title}", _tf!, new Rect(left, cy, textWidth, lineH),
-            _bText!, DrawTextOptions.Clip);
-        cy += lineH;
-        _bStyle!.Color = hud.ValueColor != 0 ? ColorFromU(hud.ValueColor) : ColItemText;
-        rt.DrawText($"{MapGrindTracker.GroundLootSeenLabel} {hud.ValueSeenText}", _tf!,
-            new Rect(left, cy, textWidth, lineH), _bStyle, DrawTextOptions.Clip);
-        cy += lineH;
-        _bStyle.Color = hud.RateColor != 0 ? ColorFromU(hud.RateColor) : ColItemText;
-        rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, textWidth, lineH),
-            _bStyle, DrawTextOptions.Clip);
+        if (ctx.GrindHud is not { HasActiveMap: true, Lines.Length: > 0 } hud) return;
+        const float pad = 6f, lineH = 15f, margin = 8f;
+        int chars = 0;
+        foreach (var line in hud.Lines) chars = Math.Max(chars, line.Length);
+        float width = chars * 6.8f + pad * 2f, height = pad * 2f + lineH * hud.Lines.Length;
+        var y = ctx.WindowHeight - height - (hud.Centered ? ctx.WindowHeight * 0.045f : margin);
+        var x = hud.Centered ? (ctx.WindowWidth - width) / 2f : margin;
+        if (y < margin || x < margin || x + width + margin > ctx.WindowWidth) return;
+        rt.FillRectangle(new Vortice.RawRectF(x, y, x + width, y + height), _bPanel!);
+        y += pad;
+        foreach (var line in hud.Lines)
+        {
+            rt.DrawText(line, _tf!, new Rect(x + pad, y, width - pad * 2f, lineH), _bText!, DrawTextOptions.Clip);
+            y += lineH;
+        }
     }
 
     /// <summary>
@@ -1626,6 +1656,36 @@ public sealed class OverlayRenderer : IDisposable
         rt.DrawRectangle(box, _bStyle, 1.8f);
         rt.DrawText(guidance.Text, _tfPrompt!,
             new Rect(left + margin, top, boxW - margin * 2f, boxH), _bText!, DrawTextOptions.Clip);
+    }
+
+    // Keep the entire row above guidance (y >= 44) and the buff bar.
+    private void DrawUpdatePrompt(ID2D1RenderTarget rt, float width, UpdateStatus update)
+    {
+        string text = update.Installing ? "Downloading..." : update.Failed ? "Update failed. Try again."
+            : $"Update {update.Latest} available";
+        float buttons = update.Installing ? 0f : update.CanInstall ? 176f : 68f;
+        float w = MathF.Ceiling(text.Length * 8.5f) + 24f + buttons;
+        if (width < w) return;
+        float x = MathF.Round((width - w) / 2f);
+        var box = new Vortice.RawRectF(x, 5f, x + w, 39f);
+        _bStyle!.Color = new Color4(0.035f, 0.04f, 0.055f, 0.96f);
+        rt.FillRectangle(box, _bStyle);
+        _bStyle.Color = new Color4(1f, 0.82f, 0.29f, 1f);
+        rt.DrawRectangle(box, _bStyle, 1.5f);
+        rt.DrawText(text, _tfPrompt!, new Rect(x, 5f, w - buttons, 34f), _bText!, DrawTextOptions.Clip);
+        if (update.Installing) return;
+
+        void Button(float left, float size, string label, string action, Color4 color)
+        {
+            var rect = new Vortice.RawRectF(left, 9f, left + size, 35f);
+            _bStyle.Color = color;
+            rt.FillRectangle(rect, _bStyle);
+            rt.DrawText(label, _tfPrompt!, new Rect(left, 9f, size, 26f), _bText!, DrawTextOptions.Clip);
+            _panelHitRects.Insert(0, (rect, action));
+        }
+        if (update.CanInstall)
+            Button(x + w - 176f, 102f, "Update now", "update-now", new Color4(0.06f, 0.38f, 0.36f, 1f));
+        Button(x + w - 68f, 62f, "Later", "update-later", new Color4(0.19f, 0.21f, 0.26f, 1f));
     }
 
     /// <summary>Watched buffs as centered text chips below the prompt slot.</summary>

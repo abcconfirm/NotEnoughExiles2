@@ -10,7 +10,7 @@ no live game validation was performed for this feature. It reuses existing reade
   codes/names and 10 town codes (`Town` flag plus `*_town`, `CurrentTown`, `G_login`) classify as
   town/hideout. Only real `Map*` codes create map rows; towns/hideouts accumulate separately, and
   campaign, logbook and town-named event zones (`G*`, `ExpeditionLogBook_*`, `Delirium_*`) are neither.
-- Time and priced ground loot seen are in-memory per area hash, using the existing
+- Session time and priced ground loot seen are tracked per area hash, using the existing
   `AreaInstance.InstanceSequence`-based `areaHash` (a revisit can change it without changing the
   layout, per the December 17 area-identity note). There is no verified map-completion signal:
   leaving a map marks it left, never completed. Each unique map hash creates one row; returning
@@ -34,8 +34,8 @@ no live game validation was performed for this feature. It reuses existing reade
   hides when disabled, outside an active map, under the Atlas, or behind any recognized game/reward
   panel. The dashboard shows settings, HUD toggle, maps visited, per-map active/left/resumed
   history and top session drops.
-- `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
-  under the tracker lock. The Session aside toggle persists `grind.enabled` and the HUD toggle
+- `GET /api/grind` returns session and history summaries and rows. `POST /api/grind` with
+  `{"action":"reset"}` resets under the tracker lock. The Session aside toggle persists `grind.enabled` and the HUD toggle
   `grind.showHud` through `/api/settings`.
 - Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and
   cover duplicate entity ids, unpriced/invalid items, late price availability, exact quote-call
@@ -45,6 +45,22 @@ no live game validation was performed for this feature. It reuses existing reade
   disabled-gap pausing, HUD summary formatting/visibility/panel hiding, priced-ground-loot-seen
   labels, zero-vs-unknown formatting and concurrent snapshots/summaries/resets. Builds via
   `dotnet build NotEnoughExiles2.slnx -c Release` and `dotnet run --project tests/MarketAndAtlas -c Release`.
+
+### Farm counter — NOT validated live
+
+The world reader samples MainInventory (ID 1) about once per second in maps. Compare with
+Research `--inventory --inv 1` on a future authorized live check, including a full grid, mixed
+equipment, a unique and currency stacks. Confirm that the first complete sample on each visit sets
+the baseline, split stacks and brief cursor moves leave it unchanged, and dropping then retrieving
+an item cancels out. Changes need two matching reads, so a last-second pickup can be missed.
+Check town stashing and portal returns. Only an unchanged area hash resumes a session row.
+A changed client sequence or a restart starts a new row because a stable server key is unverified.
+
+Compare observed kills by rarity and boss phase with nearby enemies. Check both HUD positions,
+currency conversions and panel hiding at different resolutions. Check world tick time with a full bag.
+Verify that leaving, resetting and exiting retain the newest 500 summaries in `config/map_history.json`.
+Session rates include town time. History rates use map time and past sessions keep their saved prices.
+The Session drawer calls the trusted `clearHistory` POST action after a second click.
 
 Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
 ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices
@@ -649,4 +665,124 @@ Recorded live in one run (area code `RitualLeagueBoss`). A `Metadata/Monsters/Le
 waits motionless at each maze node. When the player comes close it flies ahead, waits if the player falls behind
 and disappears at the end of its leg. `SpiritGuide` therefore announces a spirit once it has moved 3 grid units.
 The boss portal is `Metadata/MiscellaneousObjects/PortalToggleableReverseVoodooKing`, loaded within about 175 grid units.
+The prompt was confirmed in game the same day. A dot is also drawn on each loaded spirit and the portal, with one
+edge arrow, because the map markers are invisible while the Tab map is closed. Whether the portal's open state is readable is unknown.
+
 The prompt itself was only tested against the recorded positions. Whether the portal's open state is readable is unknown.
+
+### Player hideout rewards, classes, skill slots and Rite routes (2026-12-23)
+
+One live character, one session. Repeated reads below are consistency checks on that same sample.
+The new Research switches each take one snapshot. Offsets are hexadecimal. Public layout hints
+refer to GameHelper2 revision `b671bbaa`. No overlay changes.
+
+#### Player hideout rewards — plausible, zero live nodes sampled
+
+The Endgame canvas was closed. A populated WorldAreas catalog alone says nothing about loaded
+hideouts. [Widget layout](https://github.com/Gordin/GameHelper2/blob/b671bbaaf115ebdcd00e1ddb153bb4ad86d08eee/GameOffsets/Objects/UiElement/AtlasNodeOffsets.cs)
+and [reader](https://github.com/Gordin/GameHelper2/blob/b671bbaaf115ebdcd00e1ddb153bb4ad86d08eee/GameHelper/RemoteObjects/States/InGameStateObjects/ImportantUiElements.cs)
+suggest a direct reward reference on the widget, independent of hover.
+
+- Use `Poe2Atlas.IsAtlasOpen` and `ReadNodes` (GameUi at state +308, usual child path 23/0/6).
+  Require the exact code `PlayerAtlasHideout` through node +320 → WorldAreas row +00 → UTF-16.
+  Keep `PlayerAtlasHideoutInert` and `MapHideout*_Claimable` separate.
+- Node +3F8 (inline block +3D8, field +20) → EndgamePlayerHideoutRewards row.
+  Signed 16-bit key at row +08 and **unaligned** pointer at +1E → localized UTF-16 reward label.
+  Skip the owner field. Unknown whether this identifies a specific rolled item beyond the label.
+  No evidence the +338 content row, +388 stat pairs, old indirect model or tooltip are required.
+- Check node self, grid, area code and stable reward pointer across the read. Require a readable key
+  and a nonempty terminated label under 96 code units. Fail closed on missing data, changed layout
+  or a key/label contradiction. Refresh on region streaming and reopen. A local visibility flag
+  or access state (+357 low nibble) does not establish fog status.
+- For hop count use `RoutesFromSources` from the current marker (+35C) over validated +348 grids
+  and +5F8 connection vector (20 decimal bytes per edge, endpoints +04/+0C). Subtract one from
+  inclusive path length. With no marker or no path leave distance unknown. A route from accessible
+  nodes measures frontier distance instead. `FindPath` optimizes geometric length.
+- **Before building**, open Endgame with player hideouts in view. Run `--atlas-rewards` without hover,
+  then `--atlas-rewards --expect-reward "exact localized reward"` against two different tooltips.
+  Check the matching grid, pan away/back and compare known fogged and revealed grids before/after
+  reveal. The probe prints no owners or arbitrary label text. Availability in fog, beyond streamed
+  regions and on other hideout types remains unknown.
+
+#### Player class — recommend exact metadata matching
+
+Area +750 awake tree → entity +08 → details +08 std::wstring. Require a Player component and
+compare the entire path after `Metadata/Characters/` ordinally. [RePoE characters](https://repoe-fork.github.io/poe2/characters.json)
+lists these rows. A table entry alone does not establish playability.
+
+| Directory | Leaf ending in Four | Leaf ending in Fourb |
+| --- | --- | --- |
+| Str | StrFour → Marauder | StrFourb → Warrior |
+| Int | IntFour → Witch | IntFourb → Sorceress |
+| Dex | DexFour → Ranger | DexFourb → Huntress |
+| StrDex | StrDexFour → Duelist | StrDexFourb → Mercenary |
+| DexInt | DexIntFour → Shadow | DexIntFourb → Monk |
+| StrInt | StrIntFour → Templar | StrIntFourb → Druid |
+
+**Live** on one local entity, `Int/IntFour` agreed with Player +1A8 → row +10 → UTF-16
+`Witch` and the level-up effect at row +18 → effect +00 → `WitchLevelUp`. Zero remote entities
+sampled. Treat +1A8 as a cross-check candidate only. No verified ascendancy field. Reject unknown
+paths and stale entity IDs, never infer ascendancy from base class. Run `--player-classes` in a
+populated town or party with known classes, including two ascendancies of one base class and both
+classes sharing a directory. Compare aggregate path and component results. No names are needed.
+
+#### Skill damage — slot geometry and two bindings confirmed structurally, DPS unknown
+
+- [Actor layout](https://github.com/Gordin/GameHelper2/blob/b671bbaaf115ebdcd00e1ddb153bb4ad86d08eee/GameOffsets/Objects/Components/Actor.cs)
+  checked live. Local entity via area +5D0 vector [0] → Actor +B28 vector, stride +10, entry +00
+  → skill. Full uint ID at skill +40, +48 → effect row +00 → UTF-16 internal name.
+  Two snapshots each yielded 59/59 valid names and 59 distinct IDs. This includes skills outside
+  the bar. No verified damage stat, scale or damage type.
+- Live GameUi children 103/10/11 had 14 children. Slots 0–7 each had 17 children and an int at
+  +430 equal to the slot index. `TryUiElementRect` yielded eight 64×64 rectangles in a 3+5 layout
+  at the 2560×1600 reference size. Five keyboard labels resolved at slot children 16/0/0/1
+  +358 (std::wstring). Slot +2D8 matched an Actor skill pointer and +2E8 its full +40 ID in
+  slots 2 and 5 on both reads. Six pairs were zero. Low 16 bits alone had collisions.
+  No numeric damage label was seen in the sampled slot subtrees. Whether the skills panel was
+  open was not independently established. The probe uses the HUD alone.
+- Use `--skill-slots` on keyboard HUD with known bindings. Check self, visible parent chain,
+  index, finite in-client rectangles at actual client size and both pointer and ID per slot.
+  Drop ambiguous, null or stale bindings. Child indices can drift. Pixel alignment and other
+  HUD modes are unverified. Repeat after manually swapping two bindings, switching weapon sets
+  and opening/closing Skills. Compare two known tooltip values before and after a damage buff,
+  distinguishing average hit from DPS. **Defer damage display** until a value tracks those changes.
+
+#### Head of the King — item identity confirmed, route layout plausible
+
+[Item](https://poe2db.tw/us/Head_of_the_King) and [Rite of the Nameless](https://poe2db.tw/us/Rite_of_the_Nameless)
+describe a Ritual chain with altars and a boss per map. Completing the altars yields an effigy
+piece. Foretold Bounty identifies a reward, while Foretold Proliferation affects other maps after
+completion. A city-heavy route is a strategy. No fixed map-name or pre-existing Ritual-tag
+requirement was found.
+
+**Live** inventory 1 contained two distinct `Metadata/Items/Currency/Ritual/RitualPinnacleKey`
+entities. Both had Base, Stack, Usable and RenderItem only. Component enumeration and
+`InspectItem` agreed that neither exposed Mods. Area +5C8 → ServerData +48 vector [0] →
++320 inventory vector (stride +18, inventory pointer +08) → +170 cell vector → cell +00 → item.
+The +A0/+B8/+D0 affix readers cannot recover these combinations. The separate quest variant
+`Metadata/Items/QuestItems/Gallows/Endgame/RitualPinnacleKeyQuest` was not sampled.
+
+[Public planner](https://github.com/Gordin/GameHelper2/blob/b671bbaaf115ebdcd00e1ddb153bb4ad86d08eee/Plugins/Atlas2/RitualFeatures.cs)
+and [node reader](https://github.com/Gordin/GameHelper2/blob/b671bbaaf115ebdcd00e1ddb153bb4ad86d08eee/GameHelper/RemoteObjects/States/InGameStateObjects/AtlasMapNode.cs)
+give the following **unverified** 1.0 candidates. Zero active Rite samples.
+
+- On the node canvas check line mode +687, line ID +690, pending grids +698 and committed
+  grids +6B0 (vectors of signed int pairs). Start with pending choices. After a pick extend only
+  the last committed grid, checking the offered next choices. Node +420 → label child, test
+  +358 for current modifier text. Use ordinary graph routes to reach a start.
+- For lookahead use the separate +5E0/+5E8 begin/end table. Each +44-byte record holds a grid
+  then up to five (x,y,extra) triples from +08, stride +0C, skipping (0,0). Remove already chosen
+  grids, sort by X then Y and retain zero-based ranks before excluding completed, unique, tower
+  and hideout nodes. Keep only simple paths extendible to the full required length.
+- Check the remaining-picks header against five base maps plus additional maps (stat 6685).
+  Second-mod chance uses 6686. Candidate stat chain from canvas +310 → +1B0 → +3CA8 →
+  holder +418/+420 begin/end, stride +28, int ID +00 and value +08. Require consistent bounds,
+  unique grids, known endpoints and stable mode/line. Never assume a fixed six.
+- Future rewards depend on line ID, committed count, candidate rank, eligible weighted mod rows
+  and possible second modifier. Existing `RitualRiteContains*` and `RitualRiteOtherMaps*` stat
+  names lack the roll weights and ordering. The normal Atlas graph alone cannot predict rewards.
+  **Defer predictions** until the version-specific pool and prediction results are independently
+  checked. Open Endgame, activate a Head and leave map selection visible. Run `--atlas-rewards`
+  before and after each manual pick. Compare pending/committed counts and child text presence
+  with the highlighted maps, header and actual modifiers across multiple branches and Heads.
+  The probe checks these vectors and presence only, without selecting or consuming anything.

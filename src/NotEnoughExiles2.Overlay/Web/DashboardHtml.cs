@@ -112,6 +112,10 @@ internal static class DashboardHtml
   p.hint-row:not(:empty){padding:7px 0}
   .hit{outline:1px solid var(--accent);outline-offset:3px;background:var(--selected)}
   .controls,.top,.ctl,.chips,.trow-ctl,.hpshared,.mcats,.drconds,.modedit,.modgroups,.pickhead,.pickkinds,.logTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  #atlasMatches{max-height:230px;overflow:auto}
+  #atlasMatches button{display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;gap:8px;margin-bottom:3px;overflow-wrap:anywhere}
+  #atlasMatches [aria-pressed=true]{color:#74d7ff;border-color:#74d7ff}
+  #atlasMatches b{font-weight:500;white-space:nowrap}
   .chips{margin:6px 0 12px}
   .controls label,.hpshared label,.drflag,.iconpick,.catchip{display:inline-flex;align-items:center;gap:6px;max-width:100%}
   .controls label{flex-wrap:wrap}
@@ -139,7 +143,11 @@ internal static class DashboardHtml
   .zt,.gn{font-weight:600}
   .tally{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;text-align:center}
   .tally .n{font:20px var(--mono)}.tally .l{color:var(--ink-dim);font-size:12px}
-  .grindlist{max-height:260px;overflow:auto}
+  .grindlist{max-height:260px;overflow:auto;overflow-wrap:anywhere}
+  #grindCard .kv{overflow-wrap:anywhere}
+  #grindCard summary{cursor:pointer;margin:12px 0}
+  #grindFields{display:grid;grid-template-columns:1fr 1fr;font-size:13px}
+  #grindCurrencies{width:100%;margin-top:5px}
   #ceLive .kv{border-bottom:1px solid var(--line-soft);padding:8px 0}
   #ceLive .kv span+span,.amono,.lmarea{font:13px var(--mono)}
   #ceLive .hint-row{padding-top:10px;font-weight:600}
@@ -250,10 +258,11 @@ internal static class DashboardHtml
 </style>
 </head>
 <body>
-<a id="updateBanner" href="#" target="_blank" rel="noopener" hidden
-   style="display:none;align-items:center;gap:10px;padding:9px 16px;margin:0;background:#e0b341;color:#1a1400;font-weight:600;text-decoration:none">
-  <span>&#x2B06; Update available</span><span id="updateMsg" style="font-weight:400"></span><span style="margin-left:auto;text-decoration:underline">Download &rarr;</span>
-</a>
+<div id="updateBanner" hidden style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 16px;background:#e0b341;color:#1a1400;font-weight:600">
+  <span id="updateMsg" role="status"></span>
+  <button id="updateNow" hidden style="color:var(--ink)">Update now</button>
+  <a id="updateDownload" target="_blank" rel="noopener" style="margin-left:auto;color:inherit">Download &rarr;</a>
+</div>
 <div class="shell">
   <nav aria-label="Features">
     <div class="brand">
@@ -318,13 +327,32 @@ internal static class DashboardHtml
           <button class="chip" id="grindReset" type="button">New session</button>
         </div>
         <div class="grindctl">
-          <span class="grindnote" style="margin-top:0">Show in-game HUD<small>Bottom left, hidden over panels and the Atlas.</small></span>
+          <span class="grindnote" style="margin-top:0">Show in-game HUD<small>Hidden over panels and the Atlas.</small></span>
           <label class="sw" title="Show in-game map grind HUD"><input type="checkbox" id="grindHudToggle" aria-label="Show in-game map grind HUD"><span class="track"></span><span class="knob"></span></label>
         </div>
+        <details>
+          <summary>HUD fields and position</summary>
+          <div class="controls" id="grindFields"></div>
+          <label class="grindctl">Position<select id="grindPosition"><option value="BottomLeft">Bottom left</option><option value="AboveExperience">Above experience bar</option></select></label>
+          <label class="grindctl">Value unit<select id="grindUnit"><option>Auto</option><option>Divine</option><option>Exalted</option><option>Chaos</option></select></label>
+          <label class="grindnote">Up to three currencies, comma-separated
+            <input id="grindCurrencies" maxlength="196" placeholder="Divine Orb, Exalted Orb">
+          </label>
+        </details>
+        <div class="grindnote">Collected estimates net bag changes confirmed twice in maps. Spending and dropping items reduce the total. Town and hideout changes are excluded. Kills are observed within read range.</div>
         <div id="grindSummary" class="grindsum"></div>
+        <label class="grindctl">Map lists<select id="grindOrder"><option value="recent">Recent first</option><option value="value">Best collected first</option></select></label>
         <div id="grindMaps" class="znotes grindlist" hidden></div>
         <div id="grindTop" class="znotes grindlist" hidden></div>
-        <div class="grindnote">Tracks priced drops seen on the ground in maps. Returning to a map resumes its timer. Excludes campaign zones, towns and hideouts.</div>
+        <div class="sect">Map history</div>
+        <small>Last 500 maps left or saved on exit. Earlier sessions retain their saved prices.</small>
+        <div id="grindHistoryStats"></div>
+        <div id="grindHistory" class="znotes grindlist" hidden></div>
+        <div class="grindctl">
+          <button type="button" id="grindClear">Clear history</button>
+          <button type="button" id="grindCancel" hidden>Cancel</button>
+        </div>
+        <small role="status" id="grindError" class="error"></small>
       </div>
 
   </dialog>
@@ -554,7 +582,14 @@ internal static class DashboardHtml
 
       <section class="view" data-view="atlas" hidden>
           <div class="group" data-part="Targets">
-            <h3 class="top">Map targets
+            <h3><label for="atlasFind">Find a map</label></h3>
+            <div class="controls">
+              <input type="search" id="atlasFind" maxlength="96" placeholder="Map name or content" autocomplete="off">
+              <button id="atlasFindClear">Clear</button>
+            </div>
+            <p class="hint-row" id="atlasFindStatus" role="status"></p>
+            <div id="atlasMatches"></div>
+            <h3 class="top" style="margin-top:16px">Map targets
               <span class="tag" id="atlasStatus">&mdash;</span>
               <span style="flex:1"></span>
               <button class="chip" id="atlasRefresh" title="Re-read the open Atlas">&#8635; Refresh</button>
@@ -759,7 +794,7 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-gd="ritualRange" aria-label="Ritual range circle and warning"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Ritual range radius (m)</div>
               <input class="numin" type="number" step="0.5" min="1" max="10" data-gd="ritualRangeMetres" aria-label="Ritual range radius"></div>
-            <div class="row"><div class="rl">Blue spirit<small>Alert when a spirit in the Crux of Nothingness maze starts leading you to the boss portal.</small></div>
+            <div class="row"><div class="rl">Blue spirit<small>Alert when a spirit in the Crux of Nothingness maze starts leading you to the boss portal. Marks the spirits and the portal on screen, with an arrow to the next one.</small></div>
               <label class="sw"><input type="checkbox" data-gd="spiritGuide" aria-label="Blue spirit prompt"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Valuable drops<small>Alert once per ground drop in a map.</small></div>
               <label class="sw"><input type="checkbox" data-gd="valuableDrops" aria-label="Valuable drop prompt"><span class="track"></span><span class="knob"></span></label></div>
@@ -918,7 +953,7 @@ internal static class DashboardHtml
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-let state=null, zone=null, grind=null, grindCfg=null;
+let state=null, zone=null, grind=null, grindCfg={};
 let activeTab='settings';
 let atlasData=null, atlasHl=null, atlasNav=null, atlasArrow=null, atlasHlSelOnly=false, atlasGroup='all';
 
@@ -999,6 +1034,7 @@ function initNavigation(){
   const session=$('#session');
   $('#stats').onclick=()=>{
     session.showModal();
+    pollGrind();
     $('#stats').setAttribute('aria-expanded','true');
   };
   $('#closeSession').onclick=()=>session.close();
@@ -1142,7 +1178,7 @@ function selectPage(id,title){
   if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
-  if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
+  if(id==='atlas'){ pollAtlasSearch(); if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
   if(id==='console'){
     if(logFollow) logLines.scrollTop=logLines.scrollHeight;
@@ -1199,11 +1235,12 @@ function setConn(live){
 
 async function tick(){
   if(activeTab==='console') pollConsole();
+  if(activeTab==='atlas') pollAtlasSearch();
   try{
     state = await getJSON('/state');
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
-    try{ grind = await getJSON('/api/grind'); renderGrind(); }catch(e){}
+    if($('#session').open) pollGrind();
     renderState();
     if(activeTab==='value'){ pollPrices(); pollWaystone(); }   // keep league/status + hovered waystone card live
     if(!settingsLoaded) loadSettings();
@@ -2259,6 +2296,59 @@ $('#lmImport')?.addEventListener('click',()=>{
 });
 
 /* ── atlas tab (read-only inspection of the map-data we can read) ── */
+const findMap=$('#atlasFind'), mapStatus=$('#atlasFindStatus'), mapMatches=$('#atlasMatches');
+let mapRevision=-1, mapEdit=0, mapPending=false, mapTimer, mapWrites=Promise.resolve();
+async function pollAtlasSearch(){
+  if(mapPending) return;
+  const edit=mapEdit, after=mapRevision;
+  try{
+    const d=await getJSON('/api/atlas?search=1&after='+after);
+    if(edit!==mapEdit||after!==mapRevision) return;
+    if(d.pending){ clearTimeout(mapTimer); mapTimer=setTimeout(pollAtlasSearch,160); return; }
+    if(d.revision===undefined) return;
+    mapRevision=d.revision;
+    if(findMap.value!==d.query) findMap.value=d.query;
+    const rows=d.rows||[];
+    mapStatus.textContent=!d.open?'Open the Atlas in-game to read maps.':!d.ready?'Reading map names…':
+      !d.query?'The nearest match gets a light blue route. Click a result to pin it.':
+      rows.length?rows.length+(rows.length===1?' match':' matches')+' · Click to pin a map.':'No unfinished maps match.';
+    mapMatches.innerHTML=rows.map(m=>{
+      const active=m.gridX===d.gridX&&m.gridY===d.gridY;
+      const details=[...m.tags,m.city].filter(Boolean).join(' · ');
+      const distance=m.hops==null?'Unreachable':m.hops+(m.hops===1?' map':' maps');
+      return '<button aria-pressed="'+active+'" data-x="'+m.gridX+'" data-y="'+m.gridY+'"><span>'+esc(m.name)
+        +'<small>'+esc(details)+'</small></span><b>'+distance+'</b></button>';
+    }).join('');
+  }catch(e){
+    if(edit===mapEdit){ mapRevision=-1; mapStatus.textContent='Could not read the Atlas. Retrying…'; }
+  }
+}
+function setAtlasSearch(button){
+  const edit=++mapEdit, input={query:findMap.value};
+  if(button){ input.gridX=+button.dataset.x; input.gridY=+button.dataset.y; }
+  else { mapMatches.replaceChildren(); mapMatches.scrollTop=0; }
+  clearTimeout(mapTimer);
+  mapPending=true;
+  mapStatus.textContent=input.query?'Searching…':'';
+  // Serialize writes so a slow request cannot reinstate an earlier query after Clear.
+  mapTimer=setTimeout(()=>{
+    mapWrites=mapWrites.then(async()=>{
+      if(edit!==mapEdit) return;
+      try{
+        const r=await fetch('/api/atlas-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+        if(!r.ok) throw 0;
+        if(edit===mapEdit){ mapPending=false; mapTimer=setTimeout(pollAtlasSearch,220); }
+      }catch(e){
+        if(edit===mapEdit){ mapPending=false; mapStatus.textContent='Search failed. Try again.'; }
+      }
+    });
+  },button||!input.query?0:120);
+}
+findMap.oninput=()=>setAtlasSearch();
+$('#atlasFindClear').onclick=()=>{ findMap.value=''; setAtlasSearch(); findMap.focus(); };
+findMap.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); $('#atlasFindClear').click(); } };
+mapMatches.onclick=e=>{ const button=e.target.closest('button'); if(button) setAtlasSearch(button); };
+
 let atlasOptsWired=false, atlasGroupsData=[];
 async function wireAtlasOpts(){
   let s; try{ s=await getJSON('/api/settings'); }catch(e){ return; }
@@ -2450,7 +2540,21 @@ function fmtDur(ms){
   const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
   return h ? h+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0') : m+':'+String(sec).padStart(2,'0');
 }
+let grindRequest=0;
+async function pollGrind(){
+  const request=++grindRequest;
+  try{
+    const next=await getJSON('/api/grind');
+    if(request===grindRequest){ grind=next; renderGrind(); }
+  }catch{}
+}
 function renderGrindCfg(){
+  const fields={time:'Map time',collected:'Collected',session:'Session',rate:'Session / h',ground:'Ground seen',kills:'Kills',normal:'Normal',magic:'Magic',rare:'Rare',unique:'Unique'};
+  const selected=grindCfg.fields||['time','collected','rate','kills','ground'];
+  $('#grindFields').innerHTML=Object.entries(fields).map(([key,title])=>'<label><input type="checkbox" value="'+key+'"'+(selected.includes(key)?' checked':'')+'>'+title+'</label>').join('');
+  $('#grindPosition').value=grindCfg.position||'BottomLeft';
+  $('#grindUnit').value=grindCfg.unit||'Auto';
+  $('#grindCurrencies').value=(grindCfg.currencies||[]).join(', ');
   const t=$('#grindToggle'); if(t && grindCfg) t.checked=!!grindCfg.enabled;
   const h=$('#grindHudToggle'); if(h && grindCfg) h.checked=grindCfg.showHud!==false;
 }
@@ -2465,43 +2569,91 @@ function renderGrind(){
   const kv=(l,v)=>'<div class="kv"><span>'+esc(l)+'</span><span>'+v+'</span></div>';
   const val=(ex,color)=>'<span style="color:'+esc(color||'var(--ink)')+'">'+esc(ex||'')+'</span>';
   const mapLabel=m=>m?esc(m.name)+' <span style="opacity:.65">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+val(m.value,m.color)+'</span>':'—';
-  let s='';
+  const ex=n=>Number(n).toLocaleString(undefined,{maximumFractionDigits:4})+'ex';
+  const farm=f=>f?.sampled?ex(f.collectedEx)+(f.unpriced?' · '+Number(f.unpriced)+' unpriced':''):'Bag unavailable';
+  const stats=(a,period)=>a ? kv('Collected',farm({...a,sampled:a.sampledMaps>0}))
+    +kv('Maps with bag data',Number(a.sampledMaps)+' / '+Number(a.maps))
+    +kv('Collected / map',a.sampledMaps?ex(a.perMap):'—')
+    +kv('Collected / h · '+period,a.sampledMaps?ex(a.perHour):'—')
+    +kv('Kills',String(Number(a.kills)))
+    +kv('Best collected',a.bestName?esc(a.bestName)+' · '+ex(a.bestEx):'—') : '';
+  const kills=k=>k?Number(k.total)+' kills · N '+Number(k.normal)+' / M '+Number(k.magic)+' / R '+Number(k.rare)+' / U '+Number(k.unique):'';
+  let s=stats(g.session,'overall');
   s+=kv('Maps visited', esc(String(g.visitedMaps||0)));
   if(g.active) s+=kv('Current map', esc(g.active.name)+' <span style="color:'+esc(g.active.color||'var(--accent)')+'">'+esc(fmtDur(g.active.durationMs))+'</span>');
+  if(g.active && !g.active.bagReady) s+=kv('Backpack','Waiting for a complete read');
   s+=kv('Map time', esc(fmtDur(g.mapMs)));
   s+=kv('Town / hideout', esc(fmtDur(g.townHideoutMs)));
   s+=kv('Overall', esc(fmtDur(g.overallMs)));
   s+=kv(g.totalLabel||'Priced ground loot seen', val(g.totalLoot||'—', g.totalLootColor));
-  s+=kv('Ex/h map', esc(g.exPerHourMapText||'—'));
-  s+=kv('Ex/h overall', esc(g.exPerHourOverallText||'—'));
-  s+=kv('Last map', mapLabel(g.lastMap));
-  s+=kv('Best map', mapLabel(g.bestMap));
+  s+=kv('Ground / h · maps', esc(g.exPerHourMapText||'—'));
+  s+=kv('Ground / h · overall', esc(g.exPerHourOverallText||'—'));
+  s+=kv('Last ground seen', mapLabel(g.lastMap));
+  s+=kv('Best ground seen', mapLabel(g.bestMap));
   sum.innerHTML=s;
 
-  const rows=(g.maps||[]).slice().reverse();
+  const history=$('#grindHistory');
+  const rank=$('#grindOrder').value==='value';
+  const order=rows=>rank ? rows.sort((a,b)=>Number(b.farm.sampled)-Number(a.farm.sampled)||b.farm.collectedEx-a.farm.collectedEx) : rows;
+  const saved=rank+JSON.stringify(g.history||[]);
+  if(history.lastSaved!==saved){
+    history.lastSaved=saved;
+    history.hidden=!g.history?.length;
+    history.innerHTML=order([...(g.history||[])]).map(m=>'<div class="grindrow"><div class="gn">'+esc(m.name)+'</div><div class="gm">'+esc(new Date(m.startedUtc).toLocaleString())+' · '+fmtDur(m.durationMs)+'</div>'
+      +'Collected '+farm(m.farm)+'<div class="gm">Ground seen '+ex(m.groundEx)+'<br>'+kills(m.farm?.kills)+'</div></div>').join('');
+  }
+  $('#grindHistoryStats').innerHTML=stats(g.historyStats,'map time');
+  $('#grindError').textContent=g.historySaveFailed?'History file unavailable. Changes may not persist.':'';
+  $('#grindClear').disabled=history.hidden;
+  const rows=order((g.maps||[]).slice().reverse());
   mapsEl.hidden=rows.length===0;
   mapsEl.innerHTML=rows.map(m=>{
     const drops=(m.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
     const state=m.active?(m.resumed?'active · resumed':'active'):(m.resumed?'resumed':'left');
     const stateTag=m.active?' · <span style="color:var(--accent)">'+esc(state)+'</span>':' · '+esc(state);
-    return '<div class="grindrow"><div class="gn"><span>'+esc(m.name)+'</span>'+val(m.value,m.color)+'</div>'
+    return '<div class="grindrow"><div class="gn"><span>'+esc(m.name)+'</span><span>Ground '+val(m.value,m.color)+'</span></div>'
+      +'Collected '+farm(m.farm)+'<div class="gm">'+kills(m.farm?.kills)+'</div>'
       +'<div class="gm">'+esc(m.code)+' · lvl '+esc(String(m.level))+' · '+esc(fmtDur(m.durationMs))+' · '+esc(String(m.items||0))+' priced items'+stateTag+'</div>'+drops+'</div>';
   }).join('');
 
   const top=(g.topDrops||[]).map(d=>'<div class="gd"><span>'+esc(d.name)+(d.stack>1?' ×'+esc(String(d.stack)):'')+'</span>'+val(d.value,d.color)+'</div>').join('');
   topEl.hidden=!top;
-  topEl.innerHTML=top ? '<div class="gm" style="color:var(--ink-dim);margin-bottom:3px">Top session drops</div>'+top : '';
+  topEl.innerHTML=top ? '<div class="gm" style="color:var(--ink-dim);margin-bottom:3px">Top ground sightings</div>'+top : '';
 }
 function wireGrind(){
+  $('#grindOrder').onchange=renderGrind;
   const t=$('#grindToggle');
   if(t) t.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.enabled=t.checked; saveSetting('grind',grindCfg); });
   const h=$('#grindHudToggle');
   if(h) h.addEventListener('change',()=>{ grindCfg=grindCfg||{}; grindCfg.showHud=h.checked; saveSetting('grind',grindCfg); });
-  const r=$('#grindReset');
-  if(r) r.addEventListener('click',async()=>{
-    try{ await fetch('/api/grind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset'})}); }catch(e){}
-    try{ grind=await getJSON('/api/grind'); renderGrind(); }catch(e){}
-  });
+  $('#grindFields').onchange=()=>{
+    grindCfg.fields=Array.from($$('#grindFields input:checked'),el=>el.value);
+    saveSetting('grind',grindCfg);
+  };
+  $('#grindPosition').onchange=e=>{ grindCfg.position=e.target.value; saveSetting('grind',grindCfg); };
+  $('#grindUnit').onchange=e=>{ grindCfg.unit=e.target.value; saveSetting('grind',grindCfg); };
+  $('#grindCurrencies').onchange=e=>{
+    grindCfg.currencies=e.target.value.split(',').map(n=>n.trim()).filter(n=>n && n.length<=64).slice(0,3);
+    e.target.value=grindCfg.currencies.join(', ');
+    saveSetting('grind',grindCfg);
+  };
+  const clear=$('#grindClear'), cancel=$('#grindCancel');
+  function arm(on){ clear.textContent=on?'Delete saved maps?':'Clear history'; cancel.hidden=!on; }
+  async function send(action){
+    try{
+      const response=await fetch('/api/grind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});
+      if(!response.ok) throw Error();
+      await pollGrind();
+    }catch{ $('#grindError').textContent='Could not update map history.'; }
+  }
+  $('#grindReset').onclick=()=>send('reset');
+  clear.onclick=()=>{
+    if(cancel.hidden){ arm(true); return; }
+    arm(false);
+    send('clearHistory');
+  };
+  cancel.onclick=()=>arm(false);
+  $('#session').addEventListener('close',()=>arm(false));
 }
 
 /* ── Session drawer ── */
@@ -2548,17 +2700,35 @@ function renderState(){
   renderExchangeLive();
 }
 
-// Update banner: show a download link if a newer version exists on GitHub (best-effort).
+// Poll local state only. The overlay schedules GitHub checks.
+let updateBusy=false;
 async function checkVersion(){
+  if(updateBusy) return;
+  updateBusy=true;
   try{
     const v=await getJSON('/api/version');
-    if(v && v.updateAvailable){
-      const b=$('#updateBanner'); if(!b) return;
-      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
-      b.href=v.url||'#'; b.hidden=false; b.style.display='flex';
-    }
-  }catch(e){}
+    $('#updateBanner').hidden=!v.updateAvailable;
+    if(!v.updateAvailable) return;
+    const message=v.installing?'Downloading...':v.failed?'Update failed. Try again.':
+      'Update '+v.latest+' available (you have v'+v.current+')';
+    const msg=$('#updateMsg');
+    if(msg.textContent!==message) msg.textContent=message;
+    $('#updateDownload').href=v.url;
+    const button=$('#updateNow');
+    button.hidden=!v.canInstall;
+    button.dataset.version=v.latest;
+  }catch(e){}finally{updateBusy=false;}
 }
+$('#updateNow').onclick=async function(){
+  this.disabled=true;
+  try{
+    const r=await fetch('/api/update?version='+encodeURIComponent(this.dataset.version),
+      {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!r.ok) throw 0;
+    await checkVersion();
+  }catch(e){ $('#updateMsg').textContent='Update failed. Try again.'; }
+  finally{ this.disabled=false; }
+};
 
 /* ── expedition planner tab ── */
 let expData=null, expSettings=null, expWired=false;
@@ -2725,7 +2895,7 @@ initNavigation();
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireRitualAdvisor(); wireExpedition(); wireGrind(); wireWaystone(); wireGuidance(); wireCharacter();
 loadIcons().then(loadFilters);
 tick(); setInterval(()=>{ if(!document.hidden) tick(); }, 1000); // idle while the window is hidden
-checkVersion();
+checkVersion(); setInterval(()=>{ if(!document.hidden) checkVersion(); }, 3000);
 </script>
 </body>
 </html>

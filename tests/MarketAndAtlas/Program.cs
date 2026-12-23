@@ -9,6 +9,14 @@ using Entry = NotEnoughExiles2.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 if (args is ["--update-child"]) { UpdateChecker.Start([]); return; }
+if (args is ["--update-parent", var signal]) { UpdateTests.Restart(signal); return; }
+if (args is ["--update-child", var name])
+{
+    UpdateChecker.Start([]);
+    using var resumed = EventWaitHandle.OpenExisting(name);
+    resumed.Set();
+    return;
+}
 if (args is ["--verify-update"]) { UpdateTests.VerifyRelease(); return; }
 UpdateTests.Run();
 MarketAndAtlas.ExchangeArbitrageTests.Run();
@@ -515,6 +523,7 @@ WindowRulesTests.Run(Check);
 ApiServerTests.Run(Check);
 DataFolderTests.Run(Check);
 AtlasPerspectiveTests.Run(Check);
+AtlasSearchTests.Run(Check);
 
 WaystoneTabletFixtures.Run(Check);
 Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, guided play, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");

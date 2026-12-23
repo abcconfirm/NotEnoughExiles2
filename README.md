@@ -17,6 +17,8 @@ writes memory or sends input.
   **Crux** marks every unfinished Crux of Nothingness, even in the fog. **Crux ready** marks the ones you
   have reached, where An Audience with the King can be used. A bold line shows the shortest way to every
   other Crux, and its arrow counts the maps to run.
+  **Find a map** routes in light blue to the nearest unfinished map matching all name or content words.
+  Click a result to pin it. Completion, Clear or Escape in the field ends the search.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
 - **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.
@@ -43,8 +45,9 @@ tab leaves the overlay running.
 Start in **Radar settings**. Use **Ctrl+F** to find a page or setting, then press **Enter**.
 Under **Navigation**, select individual targets in the current area or clear routes.
 Automatic routes live under **Campaign** and **Ritual**. **Session** shows vitals, area information
-and the map grind tracker. **Display rules** controls global priority, including rules edited
-on individual mechanic pages.
+and the map grind tracker. Enable **Map grind** to compare ground sightings with net backpack gains,
+track observed kills, customize the HUD and review the last 500 maps. **Display rules** controls
+global priority, including rules edited on individual mechanic pages.
 
 Open **Console** in settings to view or copy the latest 1,000 lines of session output.
 **Clear** only clears the view. Press **F9** or use the tray menu to exit.
@@ -57,6 +60,10 @@ certificate and reads game memory.
 Release builds check GitHub on startup, verify the signature and checksum, install the new version and
 restart. The old executable is kept as `.previous`. If the update fails or you are offline, the
 installed version starts normally.
+
+While running, the overlay checks every 30 minutes. In release builds, choose **Update now** in the
+overlay or settings to install and restart. **Later** hides the overlay prompt for that version until
+restart. Local builds only notify you. The download link remains available in settings.
 
 **On v0.21.3 or earlier?** Replace the executable manually once, keeping its filename, folder and settings.
 

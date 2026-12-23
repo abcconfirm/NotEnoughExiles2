@@ -63,7 +63,9 @@ public sealed class RadarApp : IDisposable
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
-    private readonly MapGrindTracker _grind = new();
+    private readonly MapGrindTracker _grind = new(Path.Combine(RadarSettings.ConfigDirectory, "map_history.json"));
+    private long _nextBagRead, _nextGrindHud;
+    private uint _bagArea;
     private volatile GrindHudSnapshot? _grindHud;
     private int _landmarkGen;
     private int _displayRulesGen;
@@ -212,7 +214,8 @@ public sealed class RadarApp : IDisposable
     // Live atlas zoom (= canvas/node scale @ +0x130; 0.85 max-out … larger zoomed in). relPos is read
     // live (pan baked in) and the projection scales by this zoom, so rings track pan AND zoom.
     private volatile float _atlasZoom = 0.85f;
-    private volatile UpdateChecker.Result? _update;   // GitHub version check (best-effort, set async at startup)
+    private readonly UpdateChecker _updates;
+    private UpdateStatus? _visibleUpdate;
     // Atlas projection is derived live from the game window height (UIscale = winH/1600 × live zoom) in
     // AtlasProjection — resolution-correct, no calibration. (The 1080p reference: scale = (1080/1600)×0.85
     // ≈ 0.574 at max zoom-out, offset 0.)
@@ -237,6 +240,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
     // Ritual wisps: found at world rate, live position re-read every frame so the circle does not lag.
     private readonly record struct WispSpec(nint Render, NotEnoughExiles2.Core.Game.Vector3 World);
+    private readonly List<SpiritMark> _spiritFrame = new();   // render-thread scratch
     private readonly List<NotEnoughExiles2.Core.Game.Vector3> _wispFrame = new();   // render-thread scratch
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
@@ -257,7 +261,7 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
         GuidancePrompt? Guidance = null,
-        IReadOnlyList<WispSpec>? Wisps = null)
+        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -362,7 +366,7 @@ public sealed class RadarApp : IDisposable
         _shutdown = true;
     }
 
-    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot)
+    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, string[] args)
     {
         _process = process;
         _reader = reader;
@@ -727,10 +731,12 @@ public sealed class RadarApp : IDisposable
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
         _rollPricer = new Pricing.RollPricer(() => _priceBook.League, CurrencyToExalted);
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
+        _updates = new UpdateChecker(args, () => RequestShutdown("update installed"));
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson);
+                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson, _grind.ClearHistory,
+                             installUpdate: _updates.RequestInstall);
         try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"Settings window API on {_api.Address}"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         _gui = new Gui.DashboardWindow(_settings, _api.Address,
@@ -740,20 +746,8 @@ public sealed class RadarApp : IDisposable
                           + "F9=quit  F12=settings window");
         Console.WriteLine("         F6/F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to the Console page for filters) and set route START->END (3rd press resets)");
-        // Best-effort version check against GitHub (non-blocking; never fails startup).
-        _ = Task.Run(async () =>
-        {
-            var u = await UpdateChecker.CheckAsync();
-            _update = u;
-            if (u.UpdateAvailable)
-                Console.WriteLine($"\n*** UPDATE AVAILABLE: {u.Latest} — you have v{u.Current}. Download: {u.Url} ***\n");
-            else
-                Console.WriteLine($"{RuntimeIdentity.Name} v{u.Current}" + (u.Latest != null ? " (up to date)." : " (update check unavailable)."));
-        });
     }
 
-    /// <summary>API (/api/version): this build's version + the latest known on GitHub + a download URL.
-    /// Lets the dashboard show an "update available" banner. Null-ish until the async check completes.</summary>
     /// <summary>PriceBook status for the dashboard ground-item panel.</summary>
     private object PricesJson() => new
     {
@@ -793,6 +787,7 @@ public sealed class RadarApp : IDisposable
             hash = m.Hash, name = m.Name, code = m.Code, level = m.Level,
             durationMs = m.DurationMs, items = m.ItemCount, ex = Math.Round(m.ValueExalted, 2),
             value = Format(m.ValueExalted, false), color = Color(m.ValueExalted, false),
+            farm = m.Farm, bagReady = m.BagReady,
             active = m.Active, resumed = m.Resumed, visits = m.Visits,
             state = MapGrindTracker.DescribeState(m.Active, m.Resumed),
             topDrops = m.TopDrops.Select(Drop).ToArray(),
@@ -801,6 +796,7 @@ public sealed class RadarApp : IDisposable
         {
             enabled = _settings.Grind.Enabled,
             hudEnabled = _settings.Grind.ShowHud,
+            snap.Session, snap.HistoryStats, snap.History, snap.HistorySaveFailed,
             overallMs = snap.OverallMs,
             mapMs = snap.MapMs,
             townHideoutMs = snap.TownHideoutMs,
@@ -844,13 +840,11 @@ public sealed class RadarApp : IDisposable
 
     private object VersionJson()
     {
-        var u = _update;
+        var u = _updates.Status;
         return new
         {
-            current = u?.Current ?? UpdateChecker.Current,
-            latest = u?.Latest,
-            updateAvailable = u?.UpdateAvailable ?? false,
-            url = u?.Url ?? UpdateChecker.ReleasesPage,
+            current = UpdateChecker.Current, url = UpdateChecker.ReleasesPage,
+            u.Latest, u.UpdateAvailable, u.CanInstall, u.Installing, u.Failed,
         };
     }
 
@@ -956,6 +950,7 @@ public sealed class RadarApp : IDisposable
     {
         if (!ReferenceEquals(_world, WorldSnapshot.Empty)) _world = WorldSnapshot.Empty;
         _guidedPlay.Reset();
+        _api.MapSearch.Close();
         if (!ReferenceEquals(_atlasRender, AtlasRender.Closed))
         {
             _atlasRender = AtlasRender.Closed;
@@ -973,6 +968,7 @@ public sealed class RadarApp : IDisposable
         ResetExpedition();
         _abyssMarkers.Reset();
         _grind.Pause(Environment.TickCount64);
+        _bagArea = 0;
         _grindHud = null;
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
         if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
@@ -1588,14 +1584,9 @@ public sealed class RadarApp : IDisposable
             _cameraMatrix = _liveRender.CameraMatrix(inGameState);
 
             _wispFrame.Clear();
-            foreach (var spec in snap.Wisps ?? [])
-            {
-                // A freed component reads as garbage. Keep the last world position if the wisp seems to jump.
-                const float maxJump = 50f * Poe2.WorldToGridRatio;
-                var live = _liveRender.TryLiveBarAt(spec.Render, 0, out var w, out _, out _) &&
-                    NumVec2.Distance(new(w.X, w.Y), new(spec.World.X, spec.World.Y)) <= maxJump;
-                _wispFrame.Add(live ? w : spec.World);
-            }
+            foreach (var spec in snap.Wisps ?? []) _wispFrame.Add(LiveWorld(spec.Render, spec.World));
+            _spiritFrame.Clear();
+            foreach (var (render, mark) in snap.Spirits ?? []) _spiritFrame.Add(mark with { World = LiveWorld(render, mark.World) });
 
             // HP bars, priced item labels, loot-tag chips, vitals are auxiliary render data:
             // refresh at ~30 Hz instead of every 60 Hz frame (halves these scattered live reads).
@@ -1744,9 +1735,10 @@ public sealed class RadarApp : IDisposable
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
+        var hud = _grindHud;
         var grindHud = MapGrindTracker.HudVisible(_settings.Grind.Enabled, _settings.Grind.ShowHud,
-            inGame, ar.Open, panels, _grindHud?.HasActiveMap == true)
-            ? _grindHud : null;
+            worldFresh, ar.Open, panels, hud is { HasActiveMap: true } && hud.AreaHash == _areaHash)
+            ? hud : null;
         var ctx = new RenderContext(
             InGame: inGame,
             Active: drawActive,
@@ -1802,7 +1794,7 @@ public sealed class RadarApp : IDisposable
             AtlasRoute: (ar.Open && _settings.AtlasShowRoute) ? atlasRoute : null,
             // Auto-route from the current node to tracked tiles + the "you are here" marker (improvement 1).
             AtlasCurrent: (ar.Open && _settings.AtlasShowRoute) ? atlasCurrent : null,
-            AtlasAutoRoutes: (ar.Open && _settings.AtlasShowRoute && _settings.AtlasAutoRoute) ? atlasAutoRoutes : null,
+            AtlasAutoRoutes: atlasAutoRoutes,
             AtlasBiomeBorder: _settings.AtlasShowBiomeBorder,
             AtlasContentIcons: _settings.AtlasShowContentIcons,
             AtlasContentIconSize: _settings.AtlasContentIconSize,
@@ -1845,6 +1837,8 @@ public sealed class RadarApp : IDisposable
             Guidance: worldFresh && realActive && !ar.Open ? danger ?? snap.Guidance : null,
             BuffBar: worldFresh && panels == GamePanelKind.None && _settings.Character is { Enabled: true, BuffBar: true } &&
                 _buffs is { } buffs && buffs.AreaHash == _areaHash && Environment.TickCount64 - buffs.AtMs < 1500 ? buffs.Chips : null,
+            Spirits: worldFresh && panels == GamePanelKind.None ? _spiritFrame : null,
+            NextSpirit: playerWorld is { } from ? SpiritGuide.Next(_spiritFrame, from) : null,
             RitualRange: worldFresh && panels == GamePanelKind.None && playerWorld is { } feet
                 ? RitualRangeFrame.Create(_wispFrame, feet, _settings.Guidance.RitualRangeMetres) : null,
             MapOverlay: mapOverlay,
@@ -1854,7 +1848,8 @@ public sealed class RadarApp : IDisposable
         // transition so the last visible frame is cleared rather than left frozen on screen.
         if (ctx.Active || _overlayHadContent)
         {
-            _renderer.Render(ctx);
+            _visibleUpdate = realActive ? _updates.Status : null;
+            _renderer.Render(ctx, _visibleUpdate);
             _overlayHadContent = ctx.Active;
         }
 
@@ -1876,6 +1871,9 @@ public sealed class RadarApp : IDisposable
         {
             _terrain = null;
             _lastAreaInstance = areaInstance;
+            _api.MapSearch.Close();
+            _atlasRender = AtlasRender.Closed;
+            _builtAtlasOnce = false;
             _retiredSupplyEstimates.Clear();
             _supplyApproaches.Clear();
         }
@@ -1892,6 +1890,7 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
+        UpdateGrind(areaInstance, areaHash, areaCode, areaLevel);
         // Taken out of the entity list before it reaches the map, routes and HP bars.
         var wisps = _entities.FindAll(e => RitualRange.IsWisp(e.Metadata) && e.IsAlive);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
@@ -1992,7 +1991,6 @@ public sealed class RadarApp : IDisposable
             _nextMonolithRead = 0;
         }
         var itemLabels = BuildItemLabels();
-        UpdateGrind(areaHash, areaCode, areaLevel);
 
         // Manual Atlas route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
         // panel's visible bit before any whole-tree scan), so this is safe each world tick. Publishes
@@ -2059,13 +2057,23 @@ public sealed class RadarApp : IDisposable
             ? wisps.ConvertAll(e => new WispSpec(_live.TryBarComponents(e.Address, out var render, out _) ? render : 0, e.World))
             : null;
 
+        // Drawn right on the spirit, because the map markers are invisible while the Tab map is closed.
+        var spiritSpecs = guidanceSettings is { Enabled: true, SpiritGuide: true } && areaCode == Poe2Atlas.CruxCode
+            ? _spiritGuide.Marks(_entities).ConvertAll(s => (_live.TryBarComponents(s.Address, out var render, out _) ? render : 0, s.Mark))
+            : null;
+
         UpdateBuffs(areaHash, areaCode, localPlayer, vitals);
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _navTargets, _selectedSnapshot,
-            campaignMarkers, guidancePrompt, wispSpecs);
+            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs);
     }
+
+    /// <summary>This frame's position from a Render component. A freed component reads as garbage, so a jump keeps the last one.</summary>
+    private NotEnoughExiles2.Core.Game.Vector3 LiveWorld(nint render, NotEnoughExiles2.Core.Game.Vector3 last) =>
+        _liveRender.TryLiveBarAt(render, 0, out var w, out _, out _) &&
+        NumVec2.Distance(new(w.X, w.Y), new(last.X, last.Y)) <= 50f * Poe2.WorldToGridRatio ? w : last;
 
     /// <summary>Render-thread life warning. It ignores panels and focus because the character is still in danger.</summary>
     private GuidancePrompt? UpdateLowLife(uint areaHash, string areaCode, Poe2Live.Vitals? vitals)
@@ -2188,10 +2196,15 @@ public sealed class RadarApp : IDisposable
 
     private void OnOverlayClick(int clientX, int clientY)
     {
+        if (_gameHwnd == 0 || GetForegroundWindow() != _gameHwnd) return;
         var action = HitTestWidget((clientX, clientY));
         if (action is null) return;
 
-        if (action == "mono-collapse")
+        if (action == "update-now" && _visibleUpdate?.Latest is { } version)
+            _updates.RequestInstall(version);
+        else if (action == "update-later" && _visibleUpdate?.Latest is { } later)
+            _updates.Dismiss(later);
+        else if (action == "mono-collapse")
         {
             _settings.Monoliths.PanelCollapsed = !_settings.Monoliths.PanelCollapsed;
             _settings.Save();   // persist so the panel stays as the user left it across restarts
@@ -2683,36 +2696,39 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>World tick: feed the map/session grind tracker the same ground item identities and
     /// price resolution used by the ground-loot overlay. Off by default; pause keeps idle gaps out.</summary>
-    private void UpdateGrind(uint areaHash, string areaCode, int areaLevel)
+    private void UpdateGrind(nint area, uint areaHash, string areaCode, int areaLevel)
     {
-        var enabled = _settings.Grind.Enabled;
+        var settings = _settings.Grind;
+        var enabled = settings.Enabled && areaHash != 0 && areaCode.Length > 0;
         var now = Environment.TickCount64;
         List<GroundItemObservation>? observations = null;
-        if (enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map)
+        var inMap = enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
+        var bagRead = inMap && (_bagArea != areaHash || now >= _nextBagRead);
+        var bag = bagRead ? _live.ReadBackpack(area) : null;
+        if (bagRead) _nextBagRead = now + 1000;
+        if (_bagArea != areaHash) _nextGrindHud = 0;
+        _bagArea = inMap ? areaHash : 0;
+        if (inMap)
         {
-            observations = new List<GroundItemObservation>();
             foreach (var e in _entities)
             {
                 if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
-                observations.Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
+                (observations ??= new()).Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
                     e.Rarity, _live.GroundItemStack(e.Address)));
             }
         }
         _grind.Update(areaHash, areaCode, null, areaLevel, observations, now, enabled,
-            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity, _priceBook.Revision);
+            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity, _priceBook.Revision,
+            _entities, bag, bagRead);
 
-        if (!enabled || !_settings.Grind.ShowHud)
+        if (!inMap || !settings.ShowHud)
         {
             _grindHud = null;
             return;
         }
-        // Cheap immutable summary for the render thread (no Snapshot sorting on any render frame).
-        var live = _grind.LiveSummary(now);
-        _grindHud = MapGrindTracker.BuildHud(live, _priceBook) with
-        {
-            ValueColor = GrindValueColor(live.ActiveMapValueExalted, false),
-            RateColor = GrindValueColor(live.ExPerHourOverall, false),
-        };
+        if (now < _nextGrindHud && _grindHud != null) return;
+        _nextGrindHud = now + 250;
+        _grindHud = MapGrindTracker.BuildHud(_grind.LiveSummary(now, settings.Currencies), _priceBook, settings);
     }
 
     private Pricing.PriceResult? ResolveGrindPrice(GroundItemObservation item)
@@ -3701,8 +3717,12 @@ public sealed class RadarApp : IDisposable
             // miss and a racy visible-bit read, while still clearing promptly on a real close.
             var worldOpen = _atlas.IsWorldOpen(inGameState);
             var atlasOpen = worldOpen && _atlas.IsAtlasOpen(inGameState);
-            var grace = !worldOpen && (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
-            if (_atlasRender.Open && (atlasOpen || grace)) return;
+            var grace = (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
+            var previousSearch = _api.MapSearch.Current;
+            // Keep the normal Atlas grace behaviour, but expire search results if reads stop.
+            var keepView = atlasOpen && previousSearch.Input.Query.Length == 0;
+            if (_atlasRender.Open && !previousSearch.Pending && (keepView || grace && (atlasOpen || !worldOpen))) return;
+            _api.MapSearch.Close();
             _builtAtlasOnce = false; _lastAtlasSig = 0;      // force a rebuild on reopen
             _atlasRender = worldOpen ? AtlasRender.OpenWithoutNodes : AtlasRender.Closed;
             return;                                          // (manual START/END grids persist)
@@ -3737,6 +3757,7 @@ public sealed class RadarApp : IDisposable
         float pscale = (_window.Height > 0 ? _window.Height / 1600f : 0.675f) * (_atlasZoom > 0.01f ? _atlasZoom : 0.85f);
         double cxSum = 0, cySum = 0; int onCount = 0; float vw = _window.Width, vh = _window.Height; const float vm = 80f;
         var stateHash = new HashCode();
+        var hasFrontier = false;
         foreach (var n in nodes)
         {
             float sx = n.X * pscale, sy = n.Y * pscale;
@@ -3744,7 +3765,17 @@ public sealed class RadarApp : IDisposable
             stateHash.Add(n.Grid);
             stateHash.Add(n.State);
             stateHash.Add(n.Biome);
+            stateHash.Add(n.MapName);
+            stateHash.Add(n.Tags); // immutable cached array, replaced on resolution
+            hasFrontier |= n.Accessible;
         }
+        stateHash.Add(_atlas.GraphVersion);
+        stateHash.Add(_atlas.AllTagsResolved);
+        if (!hasFrontier) stateHash.Add(curGrid);
+        var search = _api.MapSearch.Update(nodes, curGrid, stateHash.ToHashCode(), _atlas.AllTagsResolved, _atlas.RoutesFromSources);
+        stateHash.Add(search.Revision);
+        stateHash.Add(_settings.AtlasShowRoute);
+        foreach (var n in nodes) stateHash.Add(n.Element);
         long viewSig = onCount == 0 ? 0
             : (long)Math.Round(cxSum / onCount) * 73856093L
             ^ (long)Math.Round(cySum / onCount) * 19349663L
@@ -3802,6 +3833,7 @@ public sealed class RadarApp : IDisposable
                         if (!string.IsNullOrWhiteSpace(m)) groupColor.TryAdd(m, grp.Color);
         }
         var marks = new List<AtlasMark>(128);
+        AtlasMark? searchMark = null;
         // Routing inputs gathered alongside the marks: grid→node ELEMENT (so the render thread re-reads each
         // route point's live relPos per frame), the tracked tiles to route to, and each tile's ring colour.
         var gridToPoint = new Dictionary<(int, int), AtlasPoint>(nodes.Count);
@@ -3825,7 +3857,8 @@ public sealed class RadarApp : IDisposable
             // #3 declutter: hide done maps (and optionally accessible-now ones). Manual route endpoints are
             // drawn separately (BuildAtlasRoute), so they survive. Completed maps are already nav-excluded.
             if (_settings.AtlasHideCompleted && n.Completed) continue;
-            if (_settings.AtlasHideAccessible && n.Accessible && !n.Completed) continue;
+            var hit = n.Grid == search.Target ? search.Active : null;
+            if (_settings.AtlasHideAccessible && n.Accessible && !n.Completed && hit == null) continue;
 
             // #5 on-node content icons: resolve this node's content tags to icon asset basenames. Drawn on
             // tracked nodes and, crucially, on FOGGED nodes the game hides icons on (surfacing what's hidden).
@@ -3837,6 +3870,11 @@ public sealed class RadarApp : IDisposable
                     if (AtlasMapData.Shared.ContentIcon(t) is { Length: > 0 } bn && (ic ??= new List<string>()).Contains(bn) == false)
                         ic!.Add(bn);
                 contentIcons = ic;
+            }
+            if (hit != null)
+            {
+                searchMark = hit.Mark(n, contentIcons);
+                continue; // replace any ordinary ring and route at this grid for this search only
             }
             // An untracked node still earns a mark when it's a FOGGED content node with a drawable icon (the
             // renderer draws icons only for !Visible nodes), so we reveal content on un-revealed maps. Otherwise
@@ -3860,32 +3898,28 @@ public sealed class RadarApp : IDisposable
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
-        // Sources = the player's CURRENT atlas node when known, else the accessible-now frontier (every
-        // map you can run right now). One multi-source BFS gives the fewest-hops route to each tracked tile.
+        if (searchMark is { } found) marks.Add(found); // draw above the ordinary rings and arrows
         AtlasPoint? currentPt = (curGrid is { } cg && gridToPoint.TryGetValue(cg, out var ce)) ? ce : null;
         var autoRoutes = new List<AtlasAutoSpec>();
-        if (_settings.AtlasAutoRoute && trackedGrids.Count > 0)
+        var showAuto = _settings.AtlasAutoRoute && _settings.AtlasShowRoute && trackedGrids.Count > 0;
+        if (showAuto || search.Path is { Count: > 1 })
         {
-            // Sources = the ACCESSIBLE-NOW frontier (every map you can run right now) — fixed regardless of
-            // the mouse. We deliberately do NOT seed from the current-node marker: on some patches that
-            // element tracks the HOVERED tile, which made every route re-origin from the cursor ("navs to
-            // whatever I mouse over"). Fall back to the marker only when no accessible node is known (rare).
-            var sources = new List<(int, int)>();
-            foreach (var n in nodes) if (n.Accessible) sources.Add(n.Grid);
-            if (sources.Count == 0 && curGrid is { } c0 && _atlas.GraphHas(c0)) sources.Add(c0);
+            var sources = Poe2Atlas.RouteSources(nodes, curGrid);
             if (sources.Count > 0)
             {
                 var crux = nodes.Where(n => n.Kind is Poe2Atlas.CruxKind or Poe2Atlas.CruxReadyKind).ToDictionary(n => n.Grid, n => n.Element);
-                foreach (var kv in Poe2Atlas.RoutesToDraw(_atlas.RoutesFromSources(sources, trackedGrids),
-                    crux.Keys.ToHashSet(), _settings.AtlasAutoRouteMaxHops, 30))   // keep the view readable
+                var routes = showAuto ? _atlas.RoutesFromSources(sources, trackedGrids) : [];
+                foreach (var kv in Poe2Atlas.RoutesToDraw(routes, crux.Keys.ToHashSet(), _settings.AtlasAutoRouteMaxHops, 30, search.Path))
                 {
-                    int hops = kv.Value.Count - 1;
+                    int hops = Poe2Atlas.Hops(kv.Value);
                     var pts = new List<AtlasPoint>(kv.Value.Count);
                     foreach (var gp in kv.Value) if (gridToPoint.TryGetValue(gp, out var ep)) pts.Add(ep);
-                    if (pts.Count < 2) continue;
+                    var isSearch = search.Active != null && kv.Key == search.Target;
+                    if (pts.Count < 2 || (isSearch && pts.Count != kv.Value.Count)) continue;
                     gridColor.TryGetValue(kv.Key, out var col);
                     var isCrux = crux.TryGetValue(kv.Key, out var element);
-                    autoRoutes.Add(new AtlasAutoSpec(pts, col, hops, isCrux));
+                    autoRoutes.Add(new AtlasAutoSpec(pts, isSearch ? AtlasSearch.Color : col, hops, isCrux || isSearch));
+                    if (isSearch) continue;
                     // The arrow shows the distance, so the closest Crux is easy to pick.
                     var mark = isCrux ? marks.FindIndex(m => m.Element == element && m.ArrowLabel != null) : -1;
                     if (mark >= 0) marks[mark] = marks[mark] with { ArrowLabel = $"{marks[mark].ArrowLabel} - {hops} {(hops == 1 ? "map" : "maps")}" };
@@ -4039,9 +4073,11 @@ public sealed class RadarApp : IDisposable
     public void Dispose()
     {
         _shutdown = true;
+        _updates.Dispose();
         _gui.Dispose();
         ClearExpeditionSearch();
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit
+        _grind.SaveHistory();
         _itemPanels.Dispose();
         _modCatalog.Flush(); // persist any mods seen since the last debounced write
         _replanner.Dispose();

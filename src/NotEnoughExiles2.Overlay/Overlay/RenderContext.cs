@@ -440,4 +440,6 @@ public sealed record RenderContext(
     GrindHudSnapshot? GrindHud = null,
     GuidancePrompt? Guidance = null,
     RitualRangeFrame? RitualRange = null,
+    IReadOnlyList<SpiritMark>? Spirits = null,
+    SpiritMark? NextSpirit = null,
     IReadOnlyList<BuffChip>? BuffBar = null);
