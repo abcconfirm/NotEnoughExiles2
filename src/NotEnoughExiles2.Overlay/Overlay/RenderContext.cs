@@ -250,6 +250,9 @@ public static class RitualOverlayLayout
 /// render frame so the chip tracks the tag as the player moves.</summary>
 public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight, uint Color = 0);
 
+/// <summary>Another player's large-map label: grid position plus rendered "Name · Level · Class" text.</summary>
+public readonly record struct PlayerMapLabel(NumVec2 Grid, string Text);
+
 /// <summary>The hover price bar for the item under the cursor (inventory/stash/vendor). <see cref="X"/>..<see
 /// cref="H"/> is the game tooltip's content box; the renderer draws a single-line styled bar aligned to its
 /// width, just below its bottom edge (snapping above the top when near the screen bottom). <see cref="Text"/>
@@ -442,4 +445,5 @@ public sealed record RenderContext(
     RitualRangeFrame? RitualRange = null,
     IReadOnlyList<SpiritMark>? Spirits = null,
     SpiritMark? NextSpirit = null,
-    IReadOnlyList<BuffChip>? BuffBar = null);
+    IReadOnlyList<BuffChip>? BuffBar = null,
+    IReadOnlyList<PlayerMapLabel>? OtherPlayers = null);

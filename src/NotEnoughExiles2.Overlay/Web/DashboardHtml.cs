@@ -679,6 +679,8 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="showTerrain"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Show player blip<small>Mark your position with a blue dot.</small></div>
               <label class="sw"><input type="checkbox" data-set="showPlayerBlip"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Show other players<small>Label other players on the large map with name, level and class.</small></div>
+              <label class="sw"><input type="checkbox" data-set="showOtherPlayers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide junk entities<small>Skip cosmetic effects and daemon markers.</small></div>
               <label class="sw"><input type="checkbox" data-set="hideJunk"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Navigation paths<small>Draw routes to selected landmarks.</small></div>

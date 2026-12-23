@@ -241,6 +241,76 @@ public sealed partial class Poe2Live
         return c != 0 && _reader.TryReadStruct<byte>(c + Poe2.PlayerComponent.Level, out var b) ? b : 0;
     }
 
+    public readonly record struct PlayerInfo(string Name, int Level, string Class);
+
+    private static readonly HashSet<string> KnownPlayerClasses = new(StringComparer.Ordinal)
+    {
+        "Witch", "Sorceress", "Huntress", "Ranger", "Monk", "Shadow",
+        "Warrior", "Marauder", "Druid", "Templar", "Mercenary", "Duelist",
+    };
+
+    /// <summary>Read name/level/class for another player (Player-component offsets validated on the local player only).</summary>
+    public PlayerInfo ReadPlayerInfo(nint entity, string metadata)
+    {
+        var c = ResolveComponent(entity, "Player");
+        var name = c == 0 ? "" : ReadStdWString(c + Poe2.PlayerComponent.Name);
+        if (!IsValidPlayerName(name)) name = "";
+        var level = c != 0 && _reader.TryReadStruct<byte>(c + Poe2.PlayerComponent.Level, out var b) ? b : 0;
+        var cls = c == 0 ? "" : ReadPlayerClass(c);
+        if (cls.Length == 0) cls = PlayerClassPair(metadata);
+        return new PlayerInfo(name, level, cls);
+    }
+
+    private string ReadPlayerClass(nint player)
+    {
+        var row = Ptr(player + Poe2.PlayerComponent.ClassRow);
+        return row == 0 ? "" : KnownPlayerClass(_reader.ReadStringUtf16(Ptr(row + 0x10), 32));
+    }
+
+    public static string KnownPlayerClass(string? name) =>
+        name is not null && KnownPlayerClasses.Contains(name) ? name : "";
+
+    public static bool IsValidPlayerName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 32) return false;
+        foreach (var ch in name)
+            if (char.IsControl(ch)) return false;
+        return true;
+    }
+
+    /// <summary>Class pair from Metadata/Characters/&lt;Dir&gt;/&lt;Dir&gt;Four[b]; both suffixes map to the pair.</summary>
+    public static string PlayerClassPair(string? metadata)
+    {
+        const string prefix = "Metadata/Characters/";
+        if (metadata is null || !metadata.StartsWith(prefix, StringComparison.Ordinal)) return "";
+        var rest = metadata[prefix.Length..];
+        var slash = rest.IndexOf('/');
+        if (slash <= 0) return "";
+        var dir = rest[..slash];
+        var file = rest[(slash + 1)..];
+        string pair = dir switch
+        {
+            "Str" => "Marauder/Warrior",
+            "Int" => "Witch/Sorceress",
+            "Dex" => "Ranger/Huntress",
+            "StrDex" => "Duelist/Mercenary",
+            "DexInt" => "Shadow/Monk",
+            "StrInt" => "Templar/Druid",
+            _ => "",
+        };
+        return pair.Length > 0 && (file.SequenceEqual(dir + "Four") || file.SequenceEqual(dir + "Fourb")) ? pair : "";
+    }
+
+    /// <summary>Map label "Name · Level · Class"; null when the level is invalid, class only when the name is invalid.</summary>
+    public static string? PlayerLabel(PlayerInfo info)
+    {
+        if (info.Level is < 1 or > 100) return null;
+        var cls = info.Class;
+        if (!IsValidPlayerName(info.Name))
+            return cls.Length > 0 ? cls : null;
+        return cls.Length > 0 ? $"{info.Name} · {info.Level} · {cls}" : $"{info.Name} · {info.Level}";
+    }
+
     /// <summary>Player grid position (from the Render component's world position ÷ grid ratio).</summary>
     public System.Numerics.Vector2? PlayerGrid(nint localPlayer) => EntityGrid(localPlayer);
 

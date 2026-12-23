@@ -77,6 +77,9 @@ public sealed class RadarSettings
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
 
+    // Label other players on the large map with name, level and class. Default off.
+    public bool ShowOtherPlayers { get; set; } = false;
+
     // ── Settings window: shown at start on a monitor without the game, at its last position. ──
     public bool GuiOpenAtStart { get; set; } = true;
     public GuiWindowSettings? GuiWindow { get; set; }

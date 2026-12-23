@@ -243,6 +243,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<SpiritMark> _spiritFrame = new();   // render-thread scratch
     private readonly List<NotEnoughExiles2.Core.Game.Vector3> _wispFrame = new();   // render-thread scratch
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
+    private readonly Dictionary<uint, (Poe2Live.PlayerInfo Info, long RetryAtMs)> _otherPlayerCache = new(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
     private int _charLevel;                                 // world only (published in the snapshot)
     private nint _lastAreaInstance;                         // world only: terrain-cache invalidation + atlas anchor
@@ -261,7 +262,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<string> SelectedSnapshot,
         CampaignMapMarkers? CampaignMarkers = null,
         GuidancePrompt? Guidance = null,
-        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null)
+        IReadOnlyList<WispSpec>? Wisps = null, IReadOnlyList<(nint Render, SpiritMark Mark)>? Spirits = null,
+        IReadOnlyList<PlayerMapLabel>? OtherPlayers = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -1842,7 +1844,8 @@ public sealed class RadarApp : IDisposable
             RitualRange: worldFresh && panels == GamePanelKind.None && playerWorld is { } feet
                 ? RitualRangeFrame.Create(_wispFrame, feet, _settings.Guidance.RitualRangeMetres) : null,
             MapOverlay: mapOverlay,
-            GrindHud: grindHud);
+            GrindHud: grindHud,
+            OtherPlayers: worldFresh && _settings.ShowOtherPlayers ? snap.OtherPlayers : null);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1871,6 +1874,7 @@ public sealed class RadarApp : IDisposable
         {
             _terrain = null;
             _lastAreaInstance = areaInstance;
+            _otherPlayerCache.Clear();
             _api.MapSearch.Close();
             _atlasRender = AtlasRender.Closed;
             _builtAtlasOnce = false;
@@ -2064,10 +2068,36 @@ public sealed class RadarApp : IDisposable
 
         UpdateBuffs(areaHash, areaCode, localPlayer, vitals);
 
+        var otherPlayers = _settings.ShowOtherPlayers ? BuildOtherPlayerLabels(localPlayer) : null;
+
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
             _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _navTargets, _selectedSnapshot,
-            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs);
+            campaignMarkers, guidancePrompt, wispSpecs, spiritSpecs, otherPlayers);
+    }
+
+    /// <summary>World-thread: cached labels for other living players; invalid names retry at most every 2 s.</summary>
+    private IReadOnlyList<PlayerMapLabel>? BuildOtherPlayerLabels(nint localPlayer)
+    {
+        List<PlayerMapLabel>? labels = null;
+        var now = Environment.TickCount64;
+        var seen = 0;
+        foreach (var e in _entities)
+        {
+            if (e.Category != Poe2Live.EntityCategory.Player || !e.IsAlive) continue;
+            if (localPlayer != 0 && e.Address == localPlayer) continue;
+            if (seen++ >= 100) break;
+            if (!_otherPlayerCache.TryGetValue(e.Id, out var cached) ||
+                (cached.Info.Name.Length == 0 && now >= cached.RetryAtMs))
+            {
+                var info = _live.ReadPlayerInfo(e.Address, e.Metadata);
+                cached = (info, info.Name.Length == 0 ? now + 2000 : 0);
+                _otherPlayerCache[e.Id] = cached;
+            }
+            if (Poe2Live.PlayerLabel(cached.Info) is { } text)
+                (labels ??= new List<PlayerMapLabel>(4)).Add(new PlayerMapLabel(e.Grid, text));
+        }
+        return labels;
     }
 
     /// <summary>This frame's position from a Render component. A freed component reads as garbage, so a jump keeps the last one.</summary>

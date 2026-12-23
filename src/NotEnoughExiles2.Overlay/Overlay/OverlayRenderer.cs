@@ -1567,6 +1567,16 @@ public sealed class OverlayRenderer : IDisposable
             }
         }
 
+        if (!mini && ctx.OtherPlayers is { Count: > 0 } players)
+        {
+            foreach (var other in players)
+            {
+                var p = Project(other.Grid, player, center, scale);
+                if (OutsideMinimap(p)) continue;
+                rt.DrawText(other.Text, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 460, p.Y + 9), _bText!, DrawTextOptions.Clip);
+            }
+        }
+
         // Draw-only guidance routes: one full smoothed A* polyline per selected landmark, each in its
         // own route color (precomputed by RadarApp). Drawn whenever a target is selected (selecting =
         // intent to navigate); not gated on ShowPath.
