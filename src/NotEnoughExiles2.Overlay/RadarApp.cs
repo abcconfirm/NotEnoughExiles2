@@ -203,8 +203,9 @@ public sealed class RadarApp : IDisposable
 
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
-    private bool _addDown, _clearDown, _clearBlocked, _atlasDown, _settingsDown, _quitDown, _expHotkeyDown;
-    private int _addVk, _clearVk, _atlasVk, _settingsVk, _quitVk, _expHotkeyVk;
+    private bool _addDown, _clearDown, _clearBlocked, _atlasDown, _settingsDown, _quitDown, _expHotkeyDown, _drawingDown, _pricesDown;
+    private int _addVk, _clearVk, _atlasVk, _settingsVk, _quitVk, _expHotkeyVk, _drawingVk, _pricesVk;
+    private bool _hideDrawing, _hidePrices; // toggled by hotkey, back to visible after a restart
     private bool _appliedHideFromCapture;
     // Manual route workflow (manual, no memory-marker dependency): 1st F6/F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
@@ -382,6 +383,8 @@ public sealed class RadarApp : IDisposable
         _atlasVk = HotkeySettings.VirtualKey(_settings.Hotkeys.AtlasPick);
         _settingsVk = HotkeySettings.VirtualKey(_settings.Hotkeys.SettingsWindow);
         _quitVk = HotkeySettings.VirtualKey(_settings.Hotkeys.Quit);
+        _drawingVk = HotkeySettings.VirtualKey(_settings.Hotkeys.ToggleDrawing);
+        _pricesVk = HotkeySettings.VirtualKey(_settings.Hotkeys.TogglePrices);
         _expHotkeyVk = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
         Console.WriteLine($"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
@@ -1766,7 +1769,7 @@ public sealed class RadarApp : IDisposable
             RouteOrder: worldFresh ? snap.SelectedSnapshot : null);
 
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
-        var drawActive = realActive || _settings.AlwaysShowOverlay;
+        var drawActive = !_hideDrawing && (realActive || _settings.AlwaysShowOverlay);
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
         var hud = _grindHud;
         var grindHud = MapGrindTracker.HudVisible(_settings.Grind.Enabled, _settings.Grind.ShowHud,
@@ -1805,7 +1808,7 @@ public sealed class RadarApp : IDisposable
             HpBars: _settings.HpBars,
             HpBarTargets: hpTargets,
             TerrainStyle: _settings.Terrain,
-            ItemLabels: itemLabels,
+            ItemLabels: _hidePrices ? null : itemLabels,
             Resolve: _resolveEntity,
             ResolveTile: _resolveTileDraw,
             AtlasOpen: ar.Open,
@@ -1834,16 +1837,16 @@ public sealed class RadarApp : IDisposable
             AtlasRouteArrowSpacing: _settings.AtlasRouteArrowSpacing,
             AtlasDrawAll: _settings.AtlasDrawAll,
             // Rune-crafting reward prices (screen-space; only when the panel is open).
-            RuneLabels: worldFresh && rr.Open ? rr.Labels : null,
+            RuneLabels: !_hidePrices && worldFresh && rr.Open ? rr.Labels : null,
             // Ritual tribute-shop reward prices (screen-space; gated by the price-chip toggle and freshness).
-            RitualRewards: ritualShowPrice && rit.Labels.Count > 0 ? rit.Labels : null,
+            RitualRewards: !_hidePrices && ritualShowPrice && rit.Labels.Count > 0 ? rit.Labels : null,
             // Advisor verdict labels + compact summary (independent of price chips; gone when off/stale/closed).
             RitualDecisions: ritualShowAdvice && rit.Decisions.Count > 0 ? rit.Decisions : null,
             RitualSummary: ritualShowAdvice ? rit.Summary : null,
             // Loot-tag value chips (screen-space; rects re-read live each frame, so no zone-load gate needed —
             // a stale element just fails the rect read and drops out).
-            LootTags: _lootTagFrame.Count > 0 ? _lootTagFrame : null,
-            HoverPrice: _hoverFrame,
+            LootTags: !_hidePrices && _lootTagFrame.Count > 0 ? _lootTagFrame : null,
+            HoverPrice: _hidePrices ? null : _hoverFrame,
             // Runeshape monoliths: value-coloured map markers + nearby reward panel (world-space).
             Monoliths: monoliths,
             ShowMonolithPanel: !rr.Open && _settings.Monoliths.ShowPanel,
@@ -1864,7 +1867,7 @@ public sealed class RadarApp : IDisposable
             Expedition: rr.Open ? null : expOverlay,
             ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height,
                 _settings.ItemHighlight, _settings.WaystoneAnalyzer) : null,
-            StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
+            StashValue: _itemPanels.VisibleValues(_liveRender, !_hidePrices && worldFresh && !ar.Open ? areaInstance : 0,
                 _window.Width, _window.Height, _settings.StashValue, _priceBook.Revision), StashValueConfig: _settings.StashValue,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
             Guidance: worldFresh && realActive && !ar.Open ? danger ?? snap.Guidance : null,
@@ -1890,7 +1893,7 @@ public sealed class RadarApp : IDisposable
         }
 
         // Hit-test only this frame's panel controls, even when "always show" is on.
-        UpdateClickThrough(realActive);
+        UpdateClickThrough(realActive && !_hideDrawing);
         _renderMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
     }
 
@@ -2856,6 +2859,11 @@ public sealed class RadarApp : IDisposable
         // Settings window toggles — only while PoE2 is the foreground window, once per press.
         if (EdgeHotkey(HotkeySettings.VirtualKey(hk.SettingsWindow), ref _settingsDown, ref _settingsVk) &&
             _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _gui.Toggle();
+
+        if (EdgeHotkey(HotkeySettings.VirtualKey(hk.ToggleDrawing), ref _drawingDown, ref _drawingVk) &&
+            _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _hideDrawing = !_hideDrawing;
+        if (EdgeHotkey(HotkeySettings.VirtualKey(hk.TogglePrices), ref _pricesDown, ref _pricesVk) &&
+            _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd) _hidePrices = !_hidePrices;
 
         var expKey = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
         if (EdgeHotkey(expKey, ref _expHotkeyDown, ref _expHotkeyVk) && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd &&

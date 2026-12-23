@@ -622,6 +622,8 @@ public sealed record HotkeySettings
     public string Quit { get; set; } = "F9";
     public string AtlasPick { get; set; } = "F10";
     public string SettingsWindow { get; set; } = "F12";
+    public string ToggleDrawing { get; set; } = "None";
+    public string TogglePrices { get; set; } = "None";
 
     /// <summary>Convert a hotkey name to its virtual key code; None/unknown is 0. Reuses the Expedition table for its keys.</summary>
     public static int VirtualKey(string? key)
@@ -660,10 +662,13 @@ public sealed record HotkeySettings
             Quit = CanonicalName(candidate.Quit) ?? "F9",
             AtlasPick = CanonicalName(candidate.AtlasPick) ?? "F10",
             SettingsWindow = CanonicalName(candidate.SettingsWindow) ?? "F12",
+            ToggleDrawing = CanonicalName(candidate.ToggleDrawing) ?? "None",
+            TogglePrices = CanonicalName(candidate.TogglePrices) ?? "None",
         };
         var expeditionVk = ExpeditionSettings.CalculateHotkeyVk(expeditionHotkey);
         var used = new HashSet<int>();
-        foreach (var name in new[] { valid.AddTarget, valid.ClearTargets, valid.Quit, valid.AtlasPick, valid.SettingsWindow })
+        foreach (var name in new[] { valid.AddTarget, valid.ClearTargets, valid.Quit, valid.AtlasPick, valid.SettingsWindow,
+                     valid.ToggleDrawing, valid.TogglePrices })
         {
             var vk = VirtualKey(name);
             if (vk == 0) continue;

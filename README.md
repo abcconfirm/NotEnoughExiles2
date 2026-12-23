@@ -81,6 +81,8 @@ restart. Local builds only notify you. The download link remains available in se
 | F10 | Same as F6 on the Atlas |
 | F12 | Show or hide the settings window (also in the tray icon menu) |
 
+Change keys in the settings window. Optional keys hide the whole overlay or only the prices.
+
 ## Build from source
 
 Requires the **.NET 10 SDK** on Windows x64.

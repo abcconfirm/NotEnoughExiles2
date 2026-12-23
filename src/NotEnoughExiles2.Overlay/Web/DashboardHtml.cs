@@ -742,6 +742,10 @@ internal static class DashboardHtml
               <select class="numin" style="width:100px" data-hk="quit"></select></div>
             <div class="row"><div class="rl">Settings window<small>None uses the tray menu instead.</small></div>
               <select class="numin" style="width:100px" data-hk="settingsWindow"></select></div>
+            <div class="row"><div class="rl">Hide or show the overlay<small>Press again to bring it back. It is always visible after a restart.</small></div>
+              <select class="numin" style="width:100px" data-hk="toggleDrawing"></select></div>
+            <div class="row"><div class="rl">Hide or show prices<small>Ground, hover, stash, Runeforge and Ritual prices.</small></div>
+              <select class="numin" style="width:100px" data-hk="togglePrices"></select></div>
           </div>
           <div class="group" data-part="Navigation" id="routePanel">
             <h3 class="top">Route targets <span class="tag" id="routeCount"></span></h3>

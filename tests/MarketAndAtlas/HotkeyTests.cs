@@ -22,6 +22,10 @@ internal static class HotkeyTests
               cleaned.AddTarget == "F6", "Unknown key name returns to its default");
         check(!HotkeySettings.TryValidate(new HotkeySettings { AddTarget = "F8", ClearTargets = " f8 " }, "F5", out _),
             "Two actions on the same key are rejected");
+        check(HotkeySettings.TryValidate(new HotkeySettings { ToggleDrawing = "home" }, "F5", out var toggles) &&
+              toggles is { ToggleDrawing: "Home", TogglePrices: "None" } &&
+              !HotkeySettings.TryValidate(new HotkeySettings { TogglePrices = "F6" }, "F5", out _),
+            "Toggle keys are off by default and may not reuse another key");
         check(!HotkeySettings.TryValidate(new HotkeySettings { AddTarget = "F1" }, "F1", out _),
             "A hotkey that equals the Expedition key is rejected");
         check(!HotkeySettings.TryValidate(new HotkeySettings { AddTarget = "Pause" }, "Pause", out _),
