@@ -760,7 +760,7 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-gd="ritualRange" aria-label="Ritual range circle and warning"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Ritual range radius (m)</div>
               <input class="numin" type="number" step="0.5" min="1" max="10" data-gd="ritualRangeMetres" aria-label="Ritual range radius"></div>
-            <div class="row"><div class="rl">Blue spirit<small>Alert when a spirit in the Crux of Nothingness maze starts leading you to the boss portal.</small></div>
+            <div class="row"><div class="rl">Blue spirit<small>Alert when a spirit in the Crux of Nothingness maze starts leading you to the boss portal. Marks the spirits and the portal on screen, with an arrow to the next one.</small></div>
               <label class="sw"><input type="checkbox" data-gd="spiritGuide" aria-label="Blue spirit prompt"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Valuable drops<small>Alert once per ground drop in a map.</small></div>
               <label class="sw"><input type="checkbox" data-gd="valuableDrops" aria-label="Valuable drop prompt"><span class="track"></span><span class="knob"></span></label></div>
