@@ -13,7 +13,7 @@ public sealed record IconDef(string Name, float VbX, float VbY, float VbW, float
 
 /// <summary>
 /// The radar icon library. Ships a set of built-in icons (the original six radar shapes reproduced
-/// exactly, plus extras), materialized to an <c>icons/</c> folder next to the executable on first run
+/// exactly, plus extras), materialized to an <c>icons/</c> folder in the data folder on first run
 /// — the same convention <see cref="Config.RadarSettings"/> uses for <c>config/</c>. Any <c>*.svg</c>
 /// file in that folder is loaded too; a file whose name matches a built-in overrides it, so users can
 /// restyle existing icons or add brand-new ones by dropping in standard single-or-multi-<c>&lt;path&gt;</c>
@@ -21,8 +21,8 @@ public sealed record IconDef(string Name, float VbX, float VbY, float VbW, float
 /// </summary>
 public static class IconLibrary
 {
-    /// <summary>Resource directory: an "icons" folder next to the executable (sibling of "config").</summary>
-    public static string Directory { get; } = Path.Combine(AppContext.BaseDirectory, "icons");
+    /// <summary>Resource directory: an "icons" folder in the data folder (sibling of "config").</summary>
+    public static string Directory { get; } = Path.Combine(Config.DataFolder.Root, "icons");
 
     private static readonly Lazy<(IReadOnlyList<IconDef> Ordered, IReadOnlyDictionary<string, IconDef> Map)> _lib =
         new(Load);

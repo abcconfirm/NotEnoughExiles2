@@ -723,7 +723,7 @@ public sealed class RadarApp : IDisposable
         try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"Settings window API on {_api.Address}"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         _gui = new Gui.DashboardWindow(_settings, _api.Address,
-            Path.Combine(ConfigDir, "webview"), () => _gameHwnd, () => RequestShutdown("settings window closed"));
+            DataFolder.WebView, () => _gameHwnd, () => RequestShutdown("settings window closed"));
         _window.OnOpenSettings = _gui.Open;
         Console.WriteLine("Hotkeys: F6=add nearest path target outside Atlas  F7=clear path targets  "
                           + "F9=quit  F12=settings window");

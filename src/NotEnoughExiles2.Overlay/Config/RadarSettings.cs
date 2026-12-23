@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace NotEnoughExiles2.Overlay.Config;
 
 /// <summary>
-/// User-tweakable overlay settings, persisted as JSON next to the executable
+/// User-tweakable overlay settings, persisted as JSON in the data folder
 /// (<c>config/radar_settings.json</c>). Defaults reproduce the original hardcoded behavior exactly,
 /// so a missing/partial file changes nothing. Calibration is saved live as hotkeys adjust it.
 /// </summary>
@@ -260,11 +260,11 @@ public sealed class RadarSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    /// <summary>Config file path: a "config" directory next to the executable.</summary>
+    /// <summary>Config file path: a "config" directory in <see cref="DataFolder"/>.</summary>
     internal static string ConfigDirectory { get; } =
         Environment.GetEnvironmentVariable("NEE2_CONFIG_DIR") is { Length: > 0 } path && Path.IsPathFullyQualified(path)
             ? path
-            : Path.Combine(AppContext.BaseDirectory, "config");
+            : Path.Combine(DataFolder.Root, "config");
     public static string FilePath { get; } = Path.Combine(ConfigDirectory, "radar_settings.json");
 
     /// <summary>

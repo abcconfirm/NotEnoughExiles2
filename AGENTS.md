@@ -174,7 +174,8 @@ the verified task branch push and hand their commit to the parent.
   config-driven via `RadarSettings.Styles` / `.HpBars` (defaults mirror the old hardcoded look) and
   editable live in the settings window. HP-bar rarity is signaled by scaling border weight.
   Icon *shapes* are named SVGs from `Overlay/IconLibrary.cs` — built-in set materialized to an
-  `icons/` folder next to the exe on first run (sibling of `config/`); any `*.svg` dropped there
+  `icons/` folder on first run (sibling of `config/`, see `Config/DataFolder.cs`: `Documents\NotEnoughExiles2`
+  in releases, next to the exe in local builds); any `*.svg` dropped there
   (single/multi `<path>`) overrides a built-in or adds a new icon. `Overlay/SvgPath.cs` parses each
   path `d` (M/L/H/V/C/S/Q/T/Z + A→cubic) into figures the renderer normalizes (viewBox→unit) and
   caches as an `ID2D1PathGeometry` per name.

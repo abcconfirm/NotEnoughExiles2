@@ -1,5 +1,6 @@
 using NotEnoughExiles2.Core;
 using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Config;
 using System.Runtime.InteropServices;
 
 Console.SetOut(ConsoleLog.Session.Output);
@@ -61,9 +62,10 @@ static int RecordFailure(object error)
     var message = "The overlay stopped unexpectedly.";
     try
     {
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"),
+        var crashLog = Path.Combine(DataFolder.Root, "crash.log");
+        File.WriteAllText(crashLog,
             $"{DateTime.Now:O}\n{error}\n");
-        message += " Check crash.log for details.";
+        message += $" Check {crashLog} for details.";
     }
     catch { /* best-effort diagnostics */ }
     Console.Error.WriteLine(error);
@@ -79,7 +81,7 @@ partial class Program
     {
         try
         {
-            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "session.log"),
+            File.AppendAllText(Path.Combine(DataFolder.Root, "session.log"),
                 $"{DateTimeOffset.Now:O} {Environment.ProcessId} {reason}\n");
         }
         catch (IOException) { }

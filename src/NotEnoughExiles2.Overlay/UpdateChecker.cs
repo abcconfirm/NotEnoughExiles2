@@ -51,6 +51,9 @@ internal static class UpdateChecker
                 return false;
             }
         }
+        // The last update has proven itself by now, so its backup need not clutter the user's folder.
+        try { File.Delete(Environment.ProcessPath + ".previous"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Console.WriteLine("Checking for updates...");
         return CheckReleaseAsync(args).GetAwaiter().GetResult();
     }
