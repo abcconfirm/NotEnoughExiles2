@@ -45,8 +45,9 @@ tab leaves the overlay running.
 Start in **Radar settings**. Use **Ctrl+F** to find a page or setting, then press **Enter**.
 Under **Navigation**, select individual targets in the current area or clear routes.
 Automatic routes live under **Campaign** and **Ritual**. **Session** shows vitals, area information
-and the map grind tracker. **Display rules** controls global priority, including rules edited
-on individual mechanic pages.
+and the map grind tracker. Enable **Map grind** to compare ground sightings with net backpack gains,
+track observed kills, customize the HUD and review the last 500 maps. **Display rules** controls
+global priority, including rules edited on individual mechanic pages.
 
 Open **Console** in settings to view or copy the latest 1,000 lines of session output.
 **Clear** only clears the view. Press **F9** or use the tray menu to exit.

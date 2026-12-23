@@ -14,7 +14,14 @@ async function check(browser) {
   const rules = ['Waypoint', 'Abyss Crack', 'Ritual', 'Breach'].map(name => ({
     name, enabled: true, categories: ['Object'], match: [name], shape: 'Star', color: '#61d8bc', opacity: 1, size: 6
   }));
+  const farm = { sampled: true, collectedEx: 15, unpriced: 2, kills: { total: 6, normal: 3, magic: 2, rare: 1, unique: 0 } };
+  const map = { name: 'Ravine', code: 'MapRavine', level: 65, durationMs: 60000, value: '40ex', farm, bagReady: true };
+  const totals = { ...farm, kills: 6, maps: 1, sampledMaps: 1, perMap: 15, perHour: 900, bestName: map.name, bestEx: 15 };
   const responses = {
+    '/api/grind': { overallMs: 60000, mapMs: 60000, visitedMaps: 1, active: map, maps: [map], totalLoot: '40ex',
+      session: totals, historyStats: totals, history: [
+        { ...map, name: '<img src=x>', groundEx: 40, startedUtc: '2026-01-01T10:00:00Z' },
+        { ...map, farm: { ...farm, collectedEx: 35 }, groundEx: 50, startedUtc: '2026-01-01T09:00:00Z' }] },
     '/api/display-rules': { rules },
     '/api/nav': { areaHash: 42, selected: [{ id: 'e:1', slot: 0 }], order: ['e:1'], colors: ['#33e566'],
       targets: [{ id: 'e:1', name: 'Ritual altar', isEntity: true }, { id: 't:door', name: 'Boss entrance' },
@@ -65,7 +72,7 @@ async function check(browser) {
     { gridX: 4, gridY: 6, name: 'Sun Temple', tags: ['Breach'], hops: 3 },
     { gridX: 9, gridY: 9, name: 'Sun Temple', tags: ['Breach'], hops: null }
   ];
-  const posts = [];
+  const posts = [], grindActions = [];
   const log = Array.from({ length: 100 }, (_, i) => ({ sequence: i + 1, text: 'line ' + i }));
   const cursors = [];
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
@@ -90,6 +97,11 @@ async function check(browser) {
     if (path === '/api/atlas-search') {
       const input = route.request().postDataJSON();
       search = { revision: search.revision + 1, open: true, ready: true, gridX: -1, gridY: 2, ...input, rows: input.query ? maps : [] };
+    }
+    if (path === '/api/grind' && route.request().method() === 'POST') {
+      const action = route.request().postDataJSON().action;
+      grindActions.push(action);
+      if (action === 'clearHistory') responses[path].history = [];
     }
     if (path === '/api/console') {
       const after = Number(new URL(route.request().url()).searchParams.get('after'));
@@ -350,6 +362,41 @@ async function check(browser) {
   assert.equal(cursors.length, count);
   await page.click('#stats');
   assert.equal(await page.textContent('#hpNum'), '89%');
+  await page.waitForSelector('#grindHistory .gn');
+  assert.match(await page.innerText('#grindSummary'), /15ex · 2 unpriced/);
+  assert.match(await page.innerText('#grindMaps'), /Ground 40ex/);
+  assert.match(await page.innerText('#grindMaps'), /6 kills · N 3 .* R 1/);
+  assert.match(await page.innerText('#grindHistoryStats'), /900ex/);
+  assert.equal(await page.locator('#grindHistory img').count(), 0);
+  assert.equal(await page.locator('#grindHistory .gn').first().innerText(), '<img src=x>');
+  await page.selectOption('#grindOrder', 'value');
+  assert.equal(await page.locator('#grindHistory .gn').first().innerText(), 'Ravine');
+  await page.click('#grindCard summary');
+  assert.equal(await page.inputValue('#grindPosition'), 'BottomLeft');
+  const saveGrind = async change => {
+    const req = page.waitForRequest(r => r.url().endsWith('/api/settings') && r.method() === 'POST' && r.postDataJSON().grind);
+    await change();
+    return (await req).postDataJSON().grind;
+  };
+  assert.equal((await saveGrind(() => page.selectOption('#grindPosition', 'AboveExperience'))).position, 'AboveExperience');
+  assert.equal((await saveGrind(() => page.selectOption('#grindUnit', 'Chaos'))).unit, 'Chaos');
+  assert((await saveGrind(() => page.check('#grindFields [value="rare"]'))).fields.includes('rare'));
+  await page.fill('#grindCurrencies', 'Divine Orb, Chaos Orb, Exalted Orb, extra');
+  const config = await saveGrind(() => page.locator('#grindCurrencies').blur());
+  assert.deepEqual(config.currencies, ['Divine Orb', 'Chaos Orb', 'Exalted Orb']);
+  assert.equal(config.unit, 'Chaos');
+  assert(await page.locator('#session').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.click('#grindClear');
+  await page.click('#grindCancel');
+  assert.deepEqual(grindActions, []);
+  await page.click('#grindClear');
+  assert.deepEqual(grindActions, []);
+  await page.click('#grindClear');
+  await page.waitForSelector('#grindHistory', { state: 'hidden' });
+  assert.deepEqual(grindActions, ['clearHistory']);
+  await page.click('#grindReset');
+  await page.waitForRequest(r => r.url().endsWith('/api/grind') && r.method() === 'GET');
+  assert.deepEqual(grindActions, ['clearHistory', 'reset']);
   await page.keyboard.press('Escape');
   assert(!await page.isVisible('#session'));
   await page.keyboard.press('Control+f');

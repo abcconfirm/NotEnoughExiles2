@@ -1607,30 +1607,23 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
-    /// <summary>Non-interactive map grind summary, anchored at the bottom left.</summary>
     private void DrawGrindHud(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        if (ctx.GrindHud is not { HasActiveMap: true } hud) return;
-        const float pad = 6f, lineH = 15f, margin = 8f, width = 280f;
-        const float height = pad * 2f + lineH * 3f;
-        var y = ctx.WindowHeight - height - margin;
-        const float x = margin;
-        if (y < margin || x + width + margin > ctx.WindowWidth) return;
-        var panel = new Vortice.RawRectF(x, y, x + width, y + height);
-        rt.FillRectangle(panel, _bPanel!);
-        var left = x + pad;
-        const float textWidth = width - pad * 2f;
-        var cy = y + pad;
-        rt.DrawText($"{hud.TimeText}  {hud.Title}", _tf!, new Rect(left, cy, textWidth, lineH),
-            _bText!, DrawTextOptions.Clip);
-        cy += lineH;
-        _bStyle!.Color = hud.ValueColor != 0 ? ColorFromU(hud.ValueColor) : ColItemText;
-        rt.DrawText($"{MapGrindTracker.GroundLootSeenLabel} {hud.ValueSeenText}", _tf!,
-            new Rect(left, cy, textWidth, lineH), _bStyle, DrawTextOptions.Clip);
-        cy += lineH;
-        _bStyle.Color = hud.RateColor != 0 ? ColorFromU(hud.RateColor) : ColItemText;
-        rt.DrawText($"Session {hud.SessionRateText}", _tf!, new Rect(left, cy, textWidth, lineH),
-            _bStyle, DrawTextOptions.Clip);
+        if (ctx.GrindHud is not { HasActiveMap: true, Lines.Length: > 0 } hud) return;
+        const float pad = 6f, lineH = 15f, margin = 8f;
+        int chars = 0;
+        foreach (var line in hud.Lines) chars = Math.Max(chars, line.Length);
+        float width = chars * 6.8f + pad * 2f, height = pad * 2f + lineH * hud.Lines.Length;
+        var y = ctx.WindowHeight - height - (hud.Centered ? ctx.WindowHeight * 0.045f : margin);
+        var x = hud.Centered ? (ctx.WindowWidth - width) / 2f : margin;
+        if (y < margin || x < margin || x + width + margin > ctx.WindowWidth) return;
+        rt.FillRectangle(new Vortice.RawRectF(x, y, x + width, y + height), _bPanel!);
+        y += pad;
+        foreach (var line in hud.Lines)
+        {
+            rt.DrawText(line, _tf!, new Rect(x + pad, y, width - pad * 2f, lineH), _bText!, DrawTextOptions.Clip);
+            y += lineH;
+        }
     }
 
     /// <summary>

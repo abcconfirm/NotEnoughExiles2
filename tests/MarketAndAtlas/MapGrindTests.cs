@@ -1,14 +1,278 @@
 #nullable enable
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Net.Http.Json;
+using System.Text.Json;
 using NotEnoughExiles2.Core.Game;
+using NotEnoughExiles2.Overlay.Config;
+using NotEnoughExiles2.Overlay.Web;
 using NotEnoughExiles2.Overlay.Grind;
 using NotEnoughExiles2.Overlay.Pricing;
 
 internal static class MapGrindTests
 {
+    // Real MemoryReader against a pinned fixture in this test process only.
+    private static void CheckBackpack(Action<bool, string> check)
+    {
+        using var self = NotEnoughExiles2.Core.ProcessHandle.AttachToProcess(Environment.ProcessId);
+        var buffer = GC.AllocateArray<byte>(0x20000, pinned: true);
+        nint start = Marshal.UnsafeAddrOfPinnedArrayElement(buffer, 0), cursor = start;
+        nint Block() { cursor += 0x800; return cursor; }
+        static void Ptr(nint p, nint value) => Marshal.WriteIntPtr(p, value);
+        static void Vector(nint p, nint first, int bytes) =>
+            Marshal.StructureToPtr(new StdVector { First = first, Last = first + bytes, End = first + bytes }, p, false);
+        nint Text(string value)
+        {
+            var ptr = Block();
+            Marshal.Copy(value.ToCharArray(), 0, ptr, value.Length);
+            return ptr;
+        }
+        nint Details(nint entity, string metadata)
+        {
+            var details = Block();
+            Ptr(entity + Poe2.Entity.EntityDetailsPtr, details);
+            Ptr(details + Poe2.EntityDetails.Name, Text(metadata));
+            Marshal.WriteIntPtr(details + Poe2.EntityDetails.Name + 2 * IntPtr.Size, metadata.Length);
+            return details;
+        }
+
+        var live = new Poe2Live(new NotEnoughExiles2.Core.MemoryReader(self), start);
+        nint game = Block(), state = Block(), area = Block(), players = Block(), player = Block();
+        Ptr(start, game);
+        Ptr(game + Poe2.GameState.States, state);
+        Ptr(state + Poe2.InGameState.AreaInstanceData, area);
+        Vector(area + Poe2.AreaInstance.LocalPlayers, players, IntPtr.Size);
+        Ptr(players, player);
+        Details(player, "Metadata/Characters/");
+        nint server = Block(), data = Block(), record = Block(), inventories = Block(), bag = Block(), slots = Block();
+        Ptr(area + Poe2.AreaInstance.ServerDataPtr, server);
+        Vector(server + Poe2.ServerData.PlayerServerDataVec, data, IntPtr.Size);
+        Ptr(data, record);
+        Vector(record + Poe2.ServerData.PlayerInventoriesVec, inventories, 2 * Poe2.ServerData.InvArrayStride);
+        Marshal.WriteInt32(inventories + Poe2.ServerData.InvArrayId, 2);
+        var main = inventories + Poe2.ServerData.InvArrayStride;
+        Marshal.WriteInt32(main + Poe2.ServerData.InvArrayId, 1);
+        Ptr(main + Poe2.ServerData.InvArrayPtr, bag);
+        Marshal.WriteInt32(bag + Poe2.Inventory.TotalBoxesX, 2);
+        Marshal.WriteInt32(bag + Poe2.Inventory.TotalBoxesY, 1);
+        Vector(bag + Poe2.Inventory.ItemListVec, slots, 2 * IntPtr.Size);
+        check(live.ReadBackpack(area) is { Count: 0 }, "Empty main grid after another inventory is a valid sample");
+        nint slot = Block(), item = Block(), lookup = Block(), entries = Block(), list = Block();
+        Ptr(slots, slot);
+        Ptr(slots + IntPtr.Size, slot);
+        Ptr(slot + Poe2.InventoryItem.Item, item);
+        Ptr(Details(item, "Metadata/Items/") + Poe2.EntityDetails.ComponentLookUpPtr, lookup);
+        Vector(item + Poe2.Entity.ComponentList, list, 2 * IntPtr.Size);
+        Vector(lookup + Poe2.ComponentLookUp.NameAndIndexBucket, entries, 2 * Poe2.ComponentLookUp.EntryStride);
+        nint Component(int index, string key)
+        {
+            nint component = Block(), text = Block(), entry = entries + index * Poe2.ComponentLookUp.EntryStride;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(key);
+            Marshal.Copy(bytes, 0, text, bytes.Length);
+            Ptr(entry, text);
+            Marshal.WriteInt32(entry + IntPtr.Size, index);
+            Ptr(list + index * IntPtr.Size, component);
+            return component;
+        }
+        var row = Block();
+        Ptr(Component(0, "Base") + Poe2.BaseComponent.NameRow, row);
+        Ptr(row + Poe2.BaseComponent.RowDisplayName, Text("Divine Orb"));
+        var stack = Component(1, "Stack");
+        Marshal.WriteInt32(stack + Poe2.StackComponent.Count, 3);
+        check(live.ReadBackpack(area) is [{ BaseName: "Divine Orb", Stack: 3 }], "Multi-cell item counted once with base and stack");
+        Vector(lookup + Poe2.ComponentLookUp.NameAndIndexBucket, entries, Poe2.ComponentLookUp.EntryStride);
+        check(live.ReadBackpack(area) == null, "Truncated lookup cannot turn a missing Stack entry into a single item");
+        Vector(lookup + Poe2.ComponentLookUp.NameAndIndexBucket, entries, 2 * Poe2.ComponentLookUp.EntryStride);
+        Marshal.WriteInt32(stack + Poe2.StackComponent.Count, 0);
+        check(live.ReadBackpack(area) == null, "Broken stack fails the entire grid");
+        Marshal.WriteInt32(stack + Poe2.StackComponent.Count, 3);
+        Ptr(slots + IntPtr.Size, Block());
+        check(live.ReadBackpack(area) == null, "One unresolved occupied cell rejects all items");
+        Ptr(slots + IntPtr.Size, 0);
+        Ptr(state + Poe2.InGameState.AreaInstanceData, 0);
+        check(live.ReadBackpack(area) == null, "A detached area invalidates a complete read");
+        Ptr(state + Poe2.InGameState.AreaInstanceData, area);
+        Marshal.WriteInt32(bag + Poe2.Inventory.TotalBoxesX, 3);
+        check(live.ReadBackpack(area) == null, "Mismatched vector length fails closed");
+        GC.KeepAlive(buffer);
+    }
+
+    private static void CheckFarm(Action<bool, string> check)
+    {
+        static Poe2Live.ItemDetails Item(int count, int address = 1, string name = "Divine Orb", string? art = null) =>
+            new(address, art == null ? Poe2Live.Rarity.Normal : Poe2Live.Rarity.Unique, true, "", name, 0, [], art, count);
+        static Poe2Live.EntityDot Mob(uint id, int hp = 10, Poe2Live.Rarity rarity = Poe2Live.Rarity.Normal) =>
+            new(id, 0, default, default, Poe2Live.EntityCategory.Monster, "Synthetic", hp, 10, false, 0, rarity, false);
+
+        var directory = Directory.CreateTempSubdirectory("grind-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "history.json");
+            var tracker = new MapGrindTracker(path);
+            long now = 0, revision = 1;
+            PriceResult? Price(GroundItemObservation item) => item switch
+            {
+                { Rarity: Poe2Live.Rarity.Unique, Art: "A" } => new("Synthetic unique", 7, 10, "UniqueWeapons"),
+                { Name: "Divine Orb" } => new("Divine Orb", revision * 100, 10, "Currency"),
+                { Name: "Unknown" } when revision == 3 => new("Unknown", 2, 1, "Other"),
+                _ => null
+            };
+            void Tick(Poe2Live.ItemDetails[]? bag, uint hash = 1, string code = "MapRavine",
+                List<Poe2Live.EntityDot>? mobs = null, bool enabled = true) =>
+                tracker.Update(hash, code, null, 65, [], now += 1000, enabled, Price, _ => 999,
+                    priceRevision: revision, entities: mobs, bag: bag, bagRead: true);
+            GrindSnapshot Snap() => tracker.Snapshot(now);
+            FarmTotals Farm() => Snap().ActiveMap!.Farm;
+            check(!File.Exists(path) && Snap().History.Count == 0, "Missing history starts empty without a write");
+            Tick(null);
+            Tick([Item(0)]);
+            check(!Farm().Sampled && !Snap().ActiveMap!.BagReady, "Failed and invalid reads cannot start a baseline");
+            Tick([Item(5)]);
+            Tick([Item(2), Item(3, 2)]);
+            Tick([Item(5, 3)]);
+            Tick([]);
+            Tick([Item(5)]);
+            check(Farm() is { Sampled: true, CollectedEx: 0 }, "Mid-map baseline, split, merge, address change and brief cursor removal are neutral");
+            Tick([Item(7)]);
+            Tick(null);
+            Tick([Item(7)]);
+            check(Farm().CollectedEx == 0 && Snap().ActiveMap!.BagReady, "Failed sample breaks confirmation until reads recover");
+            Tick([Item(7), Item(3, 2, "Unknown")]);
+            check(Farm().CollectedEx == 200 && Farm().Unpriced == 0, "A stable gain confirms independently of other pickups and ground floors");
+            Tick([Item(7), Item(3, 2, "Unknown"), Item(1, 3, "Base", "A")]);
+            Tick([Item(7), Item(3, 2, "Unknown"), Item(1, 3, "Base", "A") with { Identified = false }]);
+            check(Farm() is { CollectedEx: 207, Unpriced: 3 }, "Unique art and base survive identification, unpriced units stay explicit");
+            Tick(null);
+            Tick([Item(4), Item(-1, 2)]);
+            Tick([Item(4), Item(-1, 2)]);
+            check(Farm().CollectedEx == 207 && !Snap().ActiveMap!.BagReady, "Repeated partial/invalid samples cannot count as losses");
+            Tick([Item(4)]);
+            Tick([Item(4)]);
+            check(Farm() is { CollectedEx: -100, Unpriced: 0 }, "Stable removals subtract even below the entry baseline");
+            Tick([Item(7), Item(3, 2, "Unknown")]);
+            Tick([Item(7), Item(3, 2, "Unknown")]);
+            check(Farm() is { CollectedEx: 200, Unpriced: 3 }, "Dropping and picking back up counts net once");
+            Tick([Item(100)]);
+            tracker.Pause(now);
+            Tick([Item(100)]);
+            Tick([Item(100)]);
+            Tick([], 0, "");
+            Tick([]);
+            Tick([]);
+            Tick([Item(90)], enabled: false);
+            Tick([Item(90)]);
+            Tick([Item(90)]);
+            check(Farm() is { CollectedEx: 200, Unpriced: 3 }, "Loading, missing area and disabled gaps discard pending changes and rebaseline");
+
+            var live = new List<Poe2Live.EntityDot>
+            {
+                Mob(1), Mob(2, rarity: Poe2Live.Rarity.Magic), Mob(3, rarity: Poe2Live.Rarity.Rare),
+                Mob(4, rarity: Poe2Live.Rarity.Unique), Mob(5, 0), Mob(6) with { Reaction = 1 },
+                Mob(7) with { Category = Poe2Live.EntityCategory.Npc }, Mob(8) with { Metadata = "SyntheticDaemon" },
+                Mob(9) with { Metadata = "Invisible" }, Mob(10) with { Metadata = "MonsterMods" },
+                Mob(11) with { HpMax = 0 }, Mob(12)
+            };
+            var dead = live.Select(e => e with { HpCur = 0, HpMax = e.Id == 12 ? 0 : 10 }).ToList();
+            Tick(null, mobs: live);
+            Tick(null, mobs: dead);
+            Tick(null, mobs: live);
+            Tick(null, mobs: dead);
+            check(Farm().Kills == new GrindKills(1, 1, 1, 1), "Only hostile observed deaths with valid life count once across phases, excluding corpses, junk, NPCs and friendly entities");
+            check(!File.Exists(path), "World ticks do not write history");
+            Tick([], 2, "G1_town");
+            var saved = new MapGrindTracker(path).Snapshot(0);
+            check(saved.History is [{ Hash: 1, Farm.CollectedEx: 200, Farm.Unpriced: 3, Farm.Kills.Total: 4 }] &&
+                !File.ReadAllText(path).Contains("Divine Orb"), "Leave persists summary only, with unpriced and rarity counts");
+            revision = 2;
+            Tick([Item(40)], 2, "G1_town");
+            check(Snap().HistoryStats.CollectedEx == 400 && Snap().Session.CollectedEx == 400, "Town price revision updates left map and saved summary in memory");
+            revision = 3;
+            Tick([], 3, "HideoutShoreline");
+            Tick([Item(1)], mobs: dead);
+            Tick([Item(2)]);
+            Tick([Item(2)]);
+            check(Farm() is { CollectedEx: 906, Unpriced: 0, Kills.Total: 4 } && Snap().ActiveMap!.Visits == 2,
+                "Town and hideout changes are excluded, previously unknown prices resolve, a fresh visit adds only its own gain");
+            var cfg = JsonSerializer.Deserialize<GrindSettings>("""{"enabled":true}""", JsonSerializerOptions.Web)!;
+            check(cfg.Enabled && cfg.ShowHud && cfg.Unit == "Auto" && cfg.Position == "BottomLeft" && cfg.Fields.Contains("time"),
+                "Old settings preserve HUD and default anchor");
+            cfg.Position = "AboveExperience";
+            cfg.Fields = ["collected", "session", "rate", "normal", "magic", "rare", "unique"];
+            cfg.Currencies = ["divine orb", "Divine Orb", "Chaos Orb", "Exalted Orb", "Fourth"];
+            var summary = tracker.LiveSummary(now, cfg.Currencies);
+            var cache = Path.Combine(directory.FullName, "prices.json");
+            File.WriteAllText(cache, """
+                {"Version":3,"League":"Synthetic","ExPerDivine":300,"ExPerChaos":0.5,"ByName":{"Divine Orb":{"Name":"Divine Orb","Exalted":300,"Quantity":10,"Category":"Currency"}}}
+                """);
+            var book = new PriceBook(cache, "Synthetic");
+            foreach (var (unit, text) in new[] { ("Auto", "3.02div"), ("Divine", "3.02div"), ("Exalted", "906ex"), ("Chaos", "1812c") })
+            {
+                cfg.Unit = unit;
+                var hud = MapGrindTracker.BuildHud(summary, book, cfg);
+                var fields = string.Join(" ", hud.Lines);
+                check(hud.Centered && fields.Contains("Bag " + text) && fields.Contains("Session " + text) && fields.Contains("/h") &&
+                    fields.Contains("divine orb 3") && summary.CurrencyCounts.Length == 3 && !fields.Contains("Fourth") &&
+                    !fields.Contains("Ground") && !fields.Contains("Ravine") && fields.Contains("N 1") && fields.Contains("U 1"),
+                    $"HUD {unit}, chosen fields, centered anchor and three case-insensitive map currency counts");
+            }
+            Tick([], 4, "MapOasis", [Mob(1)]);
+            Tick([Item(1)], 4, "MapOasis", [Mob(1, 0)]);
+            Tick([Item(1)], 4, "MapOasis");
+            tracker.SaveHistory();
+            var stats = Snap();
+            check(stats.Session is { Maps: 2, CollectedEx: 1206, PerMap: 603, Kills: 5, BestName: "Ravine" } &&
+                  stats.HistoryStats is { Maps: 2, CollectedEx: 1206, PerMap: 603, Kills: 5, BestEx: 906 } &&
+                  Math.Abs(stats.Session.PerHour - 1206 * 3_600_000d / stats.OverallMs) < .001 &&
+                  Math.Abs(stats.HistoryStats.PerHour - 1206 * 3_600_000d / stats.MapMs) < .001,
+                "Session includes town time, history uses map time, resumed row updates once, kills are map-local");
+            tracker = new MapGrindTracker(path);
+            Tick([]);
+            tracker.Reset();
+            check(new MapGrindTracker(path).Snapshot(0).History.Count(r => r.Hash == 1) == 2,
+                "Reset saves active map and repeated hash after restart keeps distinct starts");
+            check(tracker.ClearHistory() && new MapGrindTracker(path).Snapshot(0).History.Count == 0,
+                "Explicit clear persists separately from session reset");
+            var row = stats.History[0];
+            File.WriteAllText(path, JsonSerializer.Serialize(Enumerable.Range(1, 501).Select(i => row with { Hash = (uint)i })));
+            tracker = new MapGrindTracker(path);
+            Tick([], 999);
+            tracker.SaveHistory();
+            var bounded = new MapGrindTracker(path).Snapshot(0).History;
+            check(bounded.Count == 500 && bounded[0].Hash == 999 && bounded[^1].Hash == 499 &&
+                directory.GetFiles("*.tmp").Length == 0, "Newest 500 retained across load, insert and atomic replacement");
+            File.WriteAllText(path, "[{");
+            tracker = new MapGrindTracker(path);
+            check(Snap().History.Count == 0 && File.ReadAllText(directory.GetFiles("*.corrupt").Single().FullName) == "[{",
+                "Damaged file preserved and ignored");
+            Tick([]);
+            tracker.SaveHistory();
+            check(new MapGrindTracker(path).Snapshot(0).History.Count == 1, "Fresh history works after corruption");
+        }
+        finally { directory.Delete(true); }
+
+        var clears = 0;
+        using var api = new ApiServer(() => null!, new RadarSettings(), () => [], _ => { }, () => { },
+            null!, null!, null!, () => [], () => [], clearGrindHistory: () => { clears++; return true; });
+        api.Start();
+        using var client = new HttpClient();
+        var url = api.Address + "api/grind";
+        using var blocked = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(new { action = "clearHistory" }) };
+        blocked.Headers.Add("Origin", "https://example.com");
+        using var forbidden = client.Send(blocked);
+        using var invalid = client.PostAsJsonAsync(url, new { action = "other" }).GetAwaiter().GetResult();
+        check(forbidden.StatusCode == HttpStatusCode.Forbidden && invalid.StatusCode == HttpStatusCode.BadRequest && clears == 0,
+            "Untrusted and malformed actions cannot erase history");
+        using var ok = client.PostAsJsonAsync(url, new { action = "clearHistory" }).GetAwaiter().GetResult();
+        check(ok.IsSuccessStatusCode && clears == 1, "Trusted history clear invokes only its own action once");
+    }
+
     public static void Run(Action<bool, string> check)
     {
+        CheckBackpack(check);
+        CheckFarm(check);
         // Repo world-area classification: only Map* endgame codes are map rows; towns/hideouts/campaign excluded.
         check(MapGrindTracker.ClassifyArea("MapRavine") == GrindAreaKind.Map, "Map* is a real map");
+        check(MapGrindTracker.ClassifyArea("RitualLeagueBoss") == GrindAreaKind.Map, "A Crux run counts as a map");
         check(MapGrindTracker.ClassifyArea("MapOasis") == GrindAreaKind.Map, "Second map code is a real map");
         check(MapGrindTracker.ClassifyArea("MapHideoutShoreline_Claimable") == GrindAreaKind.TownHideout &&
               MapGrindTracker.ClassifyArea("HideoutShoreline") == GrindAreaKind.TownHideout &&
@@ -339,19 +603,15 @@ internal static class MapGrindTests
         var hudLive2 = hudTracker.LiveSummary(10_000);
         var absentCache = Path.Combine(Path.GetTempPath(), $"notenoughexiles2-grind-{Guid.NewGuid():N}.json");
         var book = new PriceBook(absentCache, "Synthetic");
-        var hud = MapGrindTracker.BuildHud(hudLive2, book);
-        check(hud is { HasActiveMap: true, Title: "Ravine", TimeText: "0:10", ValueSeenText: "100ex", SessionRateText: "36000ex/h" },
-            "HUD summary shows active map time, priced ground loot seen and session rate");
-        var hudText = $"{hud.Title} {hud.TimeText} {hud.ValueSeenText} {hud.SessionRateText} {MapGrindTracker.GroundLootSeenLabel}";
-        check(hudText.Contains("Priced ground loot seen", StringComparison.Ordinal) &&
-              !hudText.Contains("collected", StringComparison.OrdinalIgnoreCase) &&
-              !hudText.Contains("profit", StringComparison.OrdinalIgnoreCase),
-            "HUD/totals label priced ground loot seen, never collected or profit");
+        var hud = MapGrindTracker.BuildHud(hudLive2, book, defaultSettings);
+        var hudText = string.Join(" ", hud.Lines);
+        check(hud.HasActiveMap && !hud.Centered && hudText.Contains("0:10 Ravine") &&
+              hudText.Contains("Ground seen 100ex") && hudText.Contains("Waiting for bag"),
+            "Legacy HUD position, map time, ground seen and unavailable bag stay distinct");
         var zeroHudTracker = new MapGrindTracker();
         zeroHudTracker.Update(51, "MapRavine", null, 65, [], 0, true, Price, Floor, 2, 1);
-        var zeroHud = MapGrindTracker.BuildHud(zeroHudTracker.LiveSummary(10_000), book);
-        check(zeroHud is { ValueSeenText: "0ex", SessionRateText: "0ex/h" },
-            "True-zero HUD values show explicit 0ex / 0ex/h, distinct from unavailable/invalid values");
+        var zeroHud = MapGrindTracker.BuildHud(zeroHudTracker.LiveSummary(10_000), book, defaultSettings);
+        check(string.Join(" ", zeroHud.Lines).Contains("Ground seen 0ex"), "True-zero ground value is explicit");
         check(MapGrindTracker.FormatDuration(0) == "0:00" && MapGrindTracker.FormatDuration(65_000) == "1:05" &&
               MapGrindTracker.FormatDuration(3_661_000) == "1:01:01",
             "HUD duration format is compact m:ss / h:mm:ss");

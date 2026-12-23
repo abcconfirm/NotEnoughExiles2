@@ -10,7 +10,7 @@ no live game validation was performed for this feature. It reuses existing reade
   codes/names and 10 town codes (`Town` flag plus `*_town`, `CurrentTown`, `G_login`) classify as
   town/hideout. Only real `Map*` codes create map rows; towns/hideouts accumulate separately, and
   campaign, logbook and town-named event zones (`G*`, `ExpeditionLogBook_*`, `Delirium_*`) are neither.
-- Time and priced ground loot seen are in-memory per area hash, using the existing
+- Session time and priced ground loot seen are tracked per area hash, using the existing
   `AreaInstance.InstanceSequence`-based `areaHash` (a revisit can change it without changing the
   layout, per the December 17 area-identity note). There is no verified map-completion signal:
   leaving a map marks it left, never completed. Each unique map hash creates one row; returning
@@ -34,8 +34,8 @@ no live game validation was performed for this feature. It reuses existing reade
   hides when disabled, outside an active map, under the Atlas, or behind any recognized game/reward
   panel. The dashboard shows settings, HUD toggle, maps visited, per-map active/left/resumed
   history and top session drops.
-- `GET /api/grind` returns the compact snapshot; `POST /api/grind` with `{"action":"reset"}` resets
-  under the tracker lock. The Session aside toggle persists `grind.enabled` and the HUD toggle
+- `GET /api/grind` returns session and history summaries and rows. `POST /api/grind` with
+  `{"action":"reset"}` resets under the tracker lock. The Session aside toggle persists `grind.enabled` and the HUD toggle
   `grind.showHud` through `/api/settings`.
 - Offline fixtures live in `tests/MarketAndAtlas/MapGrindTests.cs` (wired from `Program.cs`) and
   cover duplicate entity ids, unpriced/invalid items, late price availability, exact quote-call
@@ -45,6 +45,22 @@ no live game validation was performed for this feature. It reuses existing reade
   disabled-gap pausing, HUD summary formatting/visibility/panel hiding, priced-ground-loot-seen
   labels, zero-vs-unknown formatting and concurrent snapshots/summaries/resets. Builds via
   `dotnet build NotEnoughExiles2.slnx -c Release` and `dotnet run --project tests/MarketAndAtlas -c Release`.
+
+### Farm counter — NOT validated live
+
+The world reader samples MainInventory (ID 1) about once per second in maps. Compare with
+Research `--inventory --inv 1` on a future authorized live check, including a full grid, mixed
+equipment, a unique and currency stacks. Confirm that the first complete sample on each visit sets
+the baseline, split stacks and brief cursor moves leave it unchanged, and dropping then retrieving
+an item cancels out. Changes need two matching reads, so a last-second pickup can be missed.
+Check town stashing and portal returns. Only an unchanged area hash resumes a session row.
+A changed client sequence or a restart starts a new row because a stable server key is unverified.
+
+Compare observed kills by rarity and boss phase with nearby enemies. Check both HUD positions,
+currency conversions and panel hiding at different resolutions. Check world tick time with a full bag.
+Verify that leaving, resetting and exiting retain the newest 500 summaries in `config/map_history.json`.
+Session rates include town time. History rates use map time and past sessions keep their saved prices.
+The Session drawer calls the trusted `clearHistory` POST action after a second click.
 
 Pending manual checks (no game access was used for this work): confirm in a real endgame map that the
 ground entity id is stable while a drop remains on the ground, that stack changes and late-loaded prices

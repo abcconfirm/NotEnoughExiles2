@@ -63,7 +63,9 @@ public sealed class RadarApp : IDisposable
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
-    private readonly MapGrindTracker _grind = new();
+    private readonly MapGrindTracker _grind = new(Path.Combine(RadarSettings.ConfigDirectory, "map_history.json"));
+    private long _nextBagRead, _nextGrindHud;
+    private uint _bagArea;
     private volatile GrindHudSnapshot? _grindHud;
     private int _landmarkGen;
     private int _displayRulesGen;
@@ -733,7 +735,7 @@ public sealed class RadarApp : IDisposable
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, ExpeditionJson, HandleExpeditionAction,
-                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson,
+                             () => _itemPanels.CurrentValues(_priceBook.Revision), GrindJson, ResetGrind, WaystoneJson, _grind.ClearHistory,
                              installUpdate: _updates.RequestInstall);
         try { _api.Start(); _guiAutoOpen = _settings.GuiOpenAtStart; Console.WriteLine($"Settings window API on {_api.Address}"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
@@ -785,6 +787,7 @@ public sealed class RadarApp : IDisposable
             hash = m.Hash, name = m.Name, code = m.Code, level = m.Level,
             durationMs = m.DurationMs, items = m.ItemCount, ex = Math.Round(m.ValueExalted, 2),
             value = Format(m.ValueExalted, false), color = Color(m.ValueExalted, false),
+            farm = m.Farm, bagReady = m.BagReady,
             active = m.Active, resumed = m.Resumed, visits = m.Visits,
             state = MapGrindTracker.DescribeState(m.Active, m.Resumed),
             topDrops = m.TopDrops.Select(Drop).ToArray(),
@@ -793,6 +796,7 @@ public sealed class RadarApp : IDisposable
         {
             enabled = _settings.Grind.Enabled,
             hudEnabled = _settings.Grind.ShowHud,
+            snap.Session, snap.HistoryStats, snap.History, snap.HistorySaveFailed,
             overallMs = snap.OverallMs,
             mapMs = snap.MapMs,
             townHideoutMs = snap.TownHideoutMs,
@@ -964,6 +968,7 @@ public sealed class RadarApp : IDisposable
         ResetExpedition();
         _abyssMarkers.Reset();
         _grind.Pause(Environment.TickCount64);
+        _bagArea = 0;
         _grindHud = null;
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
         if (!ReferenceEquals(_gamePanels, GamePanelRender.None)) _gamePanels = GamePanelRender.None;
@@ -1730,9 +1735,10 @@ public sealed class RadarApp : IDisposable
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
         var drawActive = realActive || _settings.AlwaysShowOverlay;
         var atlasProj = AtlasProjection(); // resolution-correct (auto from window height) or manual calib
+        var hud = _grindHud;
         var grindHud = MapGrindTracker.HudVisible(_settings.Grind.Enabled, _settings.Grind.ShowHud,
-            inGame, ar.Open, panels, _grindHud?.HasActiveMap == true)
-            ? _grindHud : null;
+            worldFresh, ar.Open, panels, hud is { HasActiveMap: true } && hud.AreaHash == _areaHash)
+            ? hud : null;
         var ctx = new RenderContext(
             InGame: inGame,
             Active: drawActive,
@@ -1884,6 +1890,7 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
+        UpdateGrind(areaInstance, areaHash, areaCode, areaLevel);
         // Taken out of the entity list before it reaches the map, routes and HP bars.
         var wisps = _entities.FindAll(e => RitualRange.IsWisp(e.Metadata) && e.IsAlive);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
@@ -1984,7 +1991,6 @@ public sealed class RadarApp : IDisposable
             _nextMonolithRead = 0;
         }
         var itemLabels = BuildItemLabels();
-        UpdateGrind(areaHash, areaCode, areaLevel);
 
         // Manual Atlas route — ReadNodes is cheap when the atlas is closed (it gates on the atlas
         // panel's visible bit before any whole-tree scan), so this is safe each world tick. Publishes
@@ -2690,36 +2696,39 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>World tick: feed the map/session grind tracker the same ground item identities and
     /// price resolution used by the ground-loot overlay. Off by default; pause keeps idle gaps out.</summary>
-    private void UpdateGrind(uint areaHash, string areaCode, int areaLevel)
+    private void UpdateGrind(nint area, uint areaHash, string areaCode, int areaLevel)
     {
-        var enabled = _settings.Grind.Enabled;
+        var settings = _settings.Grind;
+        var enabled = settings.Enabled && areaHash != 0 && areaCode.Length > 0;
         var now = Environment.TickCount64;
         List<GroundItemObservation>? observations = null;
-        if (enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map)
+        var inMap = enabled && MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
+        var bagRead = inMap && (_bagArea != areaHash || now >= _nextBagRead);
+        var bag = bagRead ? _live.ReadBackpack(area) : null;
+        if (bagRead) _nextBagRead = now + 1000;
+        if (_bagArea != areaHash) _nextGrindHud = 0;
+        _bagArea = inMap ? areaHash : 0;
+        if (inMap)
         {
-            observations = new List<GroundItemObservation>();
             foreach (var e in _entities)
             {
                 if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
-                observations.Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
+                (observations ??= new()).Add(new GroundItemObservation(e.Id, e.ItemName, e.ItemArt, e.ItemIdentified,
                     e.Rarity, _live.GroundItemStack(e.Address)));
             }
         }
         _grind.Update(areaHash, areaCode, null, areaLevel, observations, now, enabled,
-            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity, _priceBook.Revision);
+            ResolveGrindPrice, GroundFloor, _settings.GroundItems.MinQuantity, _priceBook.Revision,
+            _entities, bag, bagRead);
 
-        if (!enabled || !_settings.Grind.ShowHud)
+        if (!inMap || !settings.ShowHud)
         {
             _grindHud = null;
             return;
         }
-        // Cheap immutable summary for the render thread (no Snapshot sorting on any render frame).
-        var live = _grind.LiveSummary(now);
-        _grindHud = MapGrindTracker.BuildHud(live, _priceBook) with
-        {
-            ValueColor = GrindValueColor(live.ActiveMapValueExalted, false),
-            RateColor = GrindValueColor(live.ExPerHourOverall, false),
-        };
+        if (now < _nextGrindHud && _grindHud != null) return;
+        _nextGrindHud = now + 250;
+        _grindHud = MapGrindTracker.BuildHud(_grind.LiveSummary(now, settings.Currencies), _priceBook, settings);
     }
 
     private Pricing.PriceResult? ResolveGrindPrice(GroundItemObservation item)
@@ -4068,6 +4077,7 @@ public sealed class RadarApp : IDisposable
         _gui.Dispose();
         ClearExpeditionSearch();
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit
+        _grind.SaveHistory();
         _itemPanels.Dispose();
         _modCatalog.Flush(); // persist any mods seen since the last debounced write
         _replanner.Dispose();

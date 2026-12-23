@@ -1,5 +1,6 @@
 using NotEnoughExiles2.Core.Game;
 using NotEnoughExiles2.Overlay.Pricing;
+using NotEnoughExiles2.Overlay.Config;
 
 namespace NotEnoughExiles2.Overlay.Grind;
 
@@ -18,7 +19,7 @@ public sealed record GrindDropSummary(string Name, int Stack, double Exalted, bo
 /// </summary>
 public sealed record GrindMapRow(uint Hash, string Name, string Code, int Level, long DurationMs,
     int ItemCount, double ValueExalted, bool Active, bool Resumed, int Visits,
-    IReadOnlyList<GrindDropSummary> TopDrops)
+    IReadOnlyList<GrindDropSummary> TopDrops, FarmTotals Farm, bool BagReady)
 {
     public string State => MapGrindTracker.DescribeState(Active, Resumed);
 }
@@ -27,22 +28,22 @@ public sealed record GrindSnapshot(
     long OverallMs, long MapMs, long TownHideoutMs, long OtherMs, int VisitedMaps,
     GrindMapRow? ActiveMap, IReadOnlyList<GrindMapRow> Maps, double TotalLootExalted,
     double ExPerHourMap, double ExPerHourOverall,
-    GrindMapRow? LastMap, GrindMapRow? BestMap, IReadOnlyList<GrindDropSummary> TopDrops);
+    GrindMapRow? LastMap, GrindMapRow? BestMap, IReadOnlyList<GrindDropSummary> TopDrops,
+    GrindStats Session, GrindStats HistoryStats, IReadOnlyList<GrindHistoryRow> History, bool HistorySaveFailed);
 
 /// <summary>Cheap lock-protected live totals for the in-game HUD (no sorting or top-drop walks).</summary>
 public readonly record struct GrindLiveSummary(
     bool HasActiveMap, string MapName, string MapCode, long ActiveMapDurationMs,
     double ActiveMapValueExalted, double SessionValueExalted,
-    long MapMs, long OverallMs, double ExPerHourMap, double ExPerHourOverall);
+    long MapMs, long OverallMs, double ExPerHourMap, double ExPerHourOverall,
+    FarmTotals Farm, bool BagReady, bool SessionSampled, double SessionCollected, double CollectedPerHour,
+    string[] CurrencyCounts, uint AreaHash);
 
 /// <summary>Immutable preformatted HUD snapshot published by the world thread for the render thread.</summary>
-public sealed record GrindHudSnapshot(bool HasActiveMap, string Title, string TimeText,
-    string ValueSeenText, string SessionRateText, uint ValueColor = 0, uint RateColor = 0);
+public sealed record GrindHudSnapshot(bool HasActiveMap, string[] Lines, bool Centered, uint AreaHash);
 
 /// <summary>
-/// In-memory map/session grind stats. Time is accumulated per area hash; only endgame Map* codes
-/// are map rows, while towns/hideouts are excluded from map rows and counted separately. Loot is
-/// priced ground loot seen (distinct priced entities by id), never collected items, sales or profit.
+/// Session stats with bounded history. Ground sightings and stable backpack changes are separate.
 /// Leaving a map marks it left rather than completed; returning resumes the same row. All public
 /// members are thread-safe for the API/dashboard readers and reset.
 /// </summary>
@@ -73,6 +74,9 @@ public sealed class MapGrindTracker
     private sealed class MapRun
     {
         public uint Hash;
+        public DateTime StartedUtc;
+        public readonly FarmCounter Farm = new();
+        public GrindHistoryRow Summary() => new(Hash, StartedUtc, Name, DurationMs, PricedTotalEx, Farm.Totals);
         public string Code = "";
         public string Name = "";
         public int Level;
@@ -82,6 +86,10 @@ public sealed class MapGrindTracker
         public double PricedTotalEx;
         public readonly Dictionary<uint, DropEntry> Drops = new();
     }
+
+    private readonly GrindHistory _history;
+
+    public MapGrindTracker(string? historyPath = null) => _history = new(historyPath);
 
     private readonly object _gate = new();
     private readonly Dictionary<uint, MapRun> _maps = new();
@@ -119,7 +127,8 @@ public sealed class MapGrindTracker
             code.Equals("CurrentTown", StringComparison.OrdinalIgnoreCase) ||
             code.EndsWith("_town", StringComparison.OrdinalIgnoreCase) || Has(name, "Town"))
             return GrindAreaKind.TownHideout;
-        if (code.StartsWith("Map", StringComparison.OrdinalIgnoreCase))
+        // The Crux of Nothingness is run like a map but has no Map* code.
+        if (code.StartsWith("Map", StringComparison.OrdinalIgnoreCase) || code == Poe2Atlas.CruxCode)
             return GrindAreaKind.Map;
         return GrindAreaKind.Other;
     }
@@ -165,13 +174,15 @@ public sealed class MapGrindTracker
     public void Update(uint areaHash, string areaCode, string? areaName, int areaLevel,
         IReadOnlyList<GroundItemObservation>? items, long nowMs, bool enabled,
         Func<GroundItemObservation, PriceResult?> price, Func<string, double> floor, int minQuantity = 0,
-        long priceRevision = 0)
+        long priceRevision = 0, List<Poe2Live.EntityDot>? entities = null,
+        IReadOnlyList<Poe2Live.ItemDetails>? bag = null, bool bagRead = false)
     {
         lock (_gate)
         {
-            if (!enabled)
+            if (!enabled || areaHash == 0 || string.IsNullOrWhiteSpace(areaCode))
             {
                 if (_hasTick && !_paused) AddElapsedLocked(Math.Max(0, nowMs - _lastMs));
+                EndVisitLocked();
                 _paused = true;
                 _hasTick = true;
                 _lastMs = nowMs;
@@ -192,7 +203,7 @@ public sealed class MapGrindTracker
             }
 
             var kind = ClassifyArea(areaCode, areaName);
-            if (!_hasActive || areaHash != _activeHash)
+            if (!_hasActive || areaHash != _activeHash || kind != _activeKind)
             {
                 if (_hasActive && _activeKind == GrindAreaKind.Map) MarkLeftLocked(_activeHash);
                 _activeHash = areaHash;
@@ -206,7 +217,8 @@ public sealed class MapGrindTracker
                         var name = !string.IsNullOrWhiteSpace(areaName) ? areaName! :
                             zone is { Name.Length: > 0 } z ? z.Name : areaCode;
                         var level = areaLevel > 0 ? areaLevel : zone?.Level ?? 0;
-                        run = new MapRun { Hash = areaHash, Code = areaCode, Name = name, Level = level, Visits = 1 };
+                        run = new MapRun { Hash = areaHash, Code = areaCode, Name = name, Level = level,
+                            StartedUtc = _history.NewStart(areaHash), Visits = 1 };
                         _maps[areaHash] = run;
                         _mapOrder.Add(areaHash);
                     }
@@ -241,6 +253,9 @@ public sealed class MapGrindTracker
                 if (contextChanged) RepriceAllLocked(price);
                 return;
             }
+
+            if (entities != null) map.Farm.Observe(entities);
+            if (bagRead || bag != null) map.Farm.Sample(bag, price);
 
             List<DropEntry>? needReprice = null;
             if (items is { Count: > 0 })
@@ -310,9 +325,30 @@ public sealed class MapGrindTracker
     {
         lock (_gate)
         {
+            EndVisitLocked();
             _paused = true;
             _hasTick = true;
             _lastMs = nowMs;
+        }
+    }
+
+    private void EndVisitLocked()
+    {
+        if (_activeKind == GrindAreaKind.Map && _maps.TryGetValue(_activeHash, out var map)) map.Farm.EndVisit();
+    }
+
+    public bool ClearHistory()
+    {
+        lock (_gate) return _history.Clear();
+    }
+
+    public void SaveHistory()
+    {
+        lock (_gate)
+        {
+            if (_activeKind == GrindAreaKind.Map && _maps.TryGetValue(_activeHash, out var map))
+                _history.Record(map.Summary());
+            _history.Save();
         }
     }
 
@@ -321,6 +357,7 @@ public sealed class MapGrindTracker
     {
         lock (_gate)
         {
+            SaveHistory();
             _maps.Clear();
             _mapOrder.Clear();
             _leftOrder.Clear();
@@ -386,6 +423,7 @@ public sealed class MapGrindTracker
                     best = row;
 
             var top = AggregateTop(rows.SelectMany(r => _maps[r.Hash].Drops.Values), SessionTopDrops);
+            var history = _history.Snapshot();
             return new GrindSnapshot(
                 OverallMs: overall,
                 MapMs: mapMs,
@@ -399,24 +437,31 @@ public sealed class MapGrindTracker
                 ExPerHourOverall: PerHour(totalLoot, overall),
                 LastMap: last,
                 BestMap: best,
-                TopDrops: top);
+                TopDrops: top,
+                Session: GrindStats.From(_maps.Values.Select(r => r.Summary()).ToArray(), overall),
+                HistoryStats: GrindStats.From(history), History: history, HistorySaveFailed: _history.SaveFailed);
         }
     }
 
     /// <summary>
     /// Cheap live summary for the HUD: no row sorting, no top-drop aggregation, no per-frame Snapshot.
     /// </summary>
-    public GrindLiveSummary LiveSummary(long nowMs)
+    public GrindLiveSummary LiveSummary(long nowMs, string[]? currencies = null)
     {
         lock (_gate)
         {
             var liveDelta = LiveDeltaLocked(nowMs);
             var mapMs = 0L;
             var total = 0.0;
+            var collected = 0.0;
+            var sampled = false;
             foreach (var run in _maps.Values)
             {
                 mapMs += run.DurationMs;
                 total += run.PricedTotalEx;
+                var farm = run.Farm.Totals;
+                sampled |= farm.Sampled;
+                collected += farm.CollectedEx;
             }
             if (_hasActive && _activeKind == GrindAreaKind.Map) mapMs += liveDelta;
             var overall = _overallMs + liveDelta;
@@ -433,17 +478,68 @@ public sealed class MapGrindTracker
                 MapMs: mapMs,
                 OverallMs: overall,
                 ExPerHourMap: PerHour(total, mapMs),
-                ExPerHourOverall: PerHour(total, overall));
+                ExPerHourOverall: PerHour(total, overall),
+                Farm: active?.Farm.Totals ?? default,
+                BagReady: active?.Farm.BagReady == true,
+                AreaHash: _activeHash, SessionSampled: sampled,
+                SessionCollected: collected, CollectedPerHour: PerHour(collected, overall),
+                CurrencyCounts: active == null || currencies == null ? [] : currencies
+                    .Where(n => !string.IsNullOrWhiteSpace(n) && n.Length <= 64).Select(n => n.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(3)
+                    .Select(n => $"{n} {active.Farm.Currency(n)}").ToArray());
         }
     }
 
     /// <summary>Preformat the immutable HUD snapshot from cheap live totals (world rate, not per frame).</summary>
-    public static GrindHudSnapshot BuildHud(GrindLiveSummary live, PriceBook prices) => new(
-        HasActiveMap: live.HasActiveMap,
-        Title: live.MapName,
-        TimeText: FormatDuration(live.ActiveMapDurationMs),
-        ValueSeenText: FormatLootValue(prices, live.ActiveMapValueExalted),
-        SessionRateText: FormatExPerHour(prices, live.ExPerHourOverall));
+    public static GrindHudSnapshot BuildHud(GrindLiveSummary live, PriceBook prices, GrindSettings settings)
+    {
+        bool Show(string key) => settings.Fields?.Contains(key) == true;
+        string Value(double ex)
+        {
+            if (settings.Unit is not ("Divine" or "Exalted" or "Chaos"))
+                return (ex < 0 ? "-" : "") + FormatLootValue(prices, Math.Abs(ex));
+            var (rate, suffix) = settings.Unit switch
+            {
+                "Divine" => (prices.ExPerDivine, "div"),
+                "Chaos" => (prices.ExPerChaos, "c"),
+                _ => (1d, "ex"),
+            };
+            if (settings.Unit != "Exalted" && (!prices.IsLoaded || rate <= 0)) return "—";
+            return (ex / rate).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + suffix;
+        }
+        var lines = new List<string>();
+        var line = "";
+        void Add(string field)
+        {
+            if (line.Length > 0 && line.Length + field.Length + 3 > 56)
+            {
+                lines.Add(line);
+                line = "";
+            }
+            line = line.Length == 0 ? field : $"{line} · {field}";
+        }
+        if (Show("time")) Add($"{FormatDuration(live.ActiveMapDurationMs)} {live.MapName}");
+        if (Show("collected"))
+        {
+            var bag = live.Farm.Sampled ? Value(live.Farm.CollectedEx) : "—";
+            if (live.Farm.Unpriced > 0) bag += $" + {live.Farm.Unpriced} unpriced";
+            Add("Bag " + bag);
+        }
+        if (Show("session")) Add("Session " + (live.SessionSampled ? Value(live.SessionCollected) : "—"));
+        if (Show("rate")) Add("Session " + (live.SessionSampled ? Value(live.CollectedPerHour) : "—") + "/h");
+        if (Show("ground")) Add("Ground seen " + Value(live.ActiveMapValueExalted));
+        var kills = live.Farm.Kills;
+        if (Show("kills")) Add($"Kills {kills.Total}");
+        if (Show("normal")) Add($"N {kills.Normal}");
+        if (Show("magic")) Add($"M {kills.Magic}");
+        if (Show("rare")) Add($"R {kills.Rare}");
+        if (Show("unique")) Add($"U {kills.Unique}");
+        if (live.BagReady)
+            foreach (var currency in live.CurrencyCounts) Add(currency);
+        else if (Show("collected") || live.CurrencyCounts.Length > 0) Add("Waiting for bag");
+        if (line.Length > 0) lines.Add(line);
+        return new(live.HasActiveMap, lines.ToArray(), settings.Position == "AboveExperience", live.AreaHash);
+    }
 
     /// <summary>
     /// HUD visibility policy: optional, only in game with an active tracked map, and hidden when
@@ -460,6 +556,9 @@ public sealed class MapGrindTracker
     {
         _leftOrder.Remove(hash);
         _leftOrder.Add(hash);
+        EndVisitLocked();
+        _history.Record(_maps[hash].Summary());
+        _history.Save();
     }
 
     private void AddElapsedLocked(long delta)
@@ -499,8 +598,12 @@ public sealed class MapGrindTracker
     private void RepriceAllLocked(Func<GroundItemObservation, PriceResult?> price)
     {
         foreach (var run in _maps.Values)
-            foreach (var entry in run.Drops.Values)
-                RepriceEntryLocked(run, entry, price);
+        {
+            foreach (var entry in run.Drops.Values) RepriceEntryLocked(run, entry, price);
+            run.Farm.Reprice(price);
+            if (_activeKind != GrindAreaKind.Map || run.Hash != _activeHash)
+                _history.Record(run.Summary(), refreshOnly: true);
+        }
     }
 
     private void RepriceEntryLocked(MapRun run, DropEntry entry, Func<GroundItemObservation, PriceResult?> price)
@@ -563,7 +666,7 @@ public sealed class MapGrindTracker
     {
         return new GrindMapRow(run.Hash, run.Name, run.Code, run.Level, Math.Max(0, durationMs),
             run.PricedCount, run.PricedTotalEx, active, run.Visits > 1, run.Visits,
-            AggregateTop(run.Drops.Values, MapTopDrops));
+            AggregateTop(run.Drops.Values, MapTopDrops), run.Farm.Totals, run.Farm.BagReady);
     }
 
     private static IReadOnlyList<GrindDropSummary> AggregateTop(IEnumerable<DropEntry> drops, int max)
