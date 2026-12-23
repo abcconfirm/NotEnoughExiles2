@@ -158,6 +158,7 @@ public static class Poe2
     {
         public const int Name  = 0x1B0; // ✓ StdWString
         public const int Level = 0x204; // ✓ byte (low byte of a u32 slot)
+        public const int ClassRow = 0x1A8; // candidate, local player only, not verified for remote players
     }
 
     /// <summary>Camera controller offsets for Steam 1.0. The duplicate matrix was observed at login.</summary>

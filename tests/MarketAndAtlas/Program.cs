@@ -517,6 +517,7 @@ RitualAdvisorTests.Run();
 GuidedPlayTests.Run();
 MapCuesTests.Run();
 MonsterRingsTests.Run(Check);
+PlayerLabelTests.Run();
 CharacterTests.Run();
 PanelMapRegression.Run();
 BossRoomRoutingChecks.Run();
