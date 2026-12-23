@@ -110,8 +110,8 @@ internal sealed class UpdateChecker : IDisposable
                     // Pin the process before signaling, so its PID cannot be reused under us.
                     _ = previous?.SafeHandle;
                     ready.Set();
-                    // Wait for final settings writes, WebView2 shutdown and even a pinned API port.
-                    previous?.WaitForExit();
+                    // Wait for final settings writes, WebView2 shutdown and even a pinned API port. A hung parent must not block us forever.
+                    previous?.WaitForExit(30000);
                 }
 #if AUTO_UPDATE
                 _startup = new(true, restartedAt: Environment.TickCount64);
