@@ -376,6 +376,8 @@ public sealed class OverlayRenderer : IDisposable
                 // than it's worth here); the chip sits just right of the ring.
                 float lx = sx + 24f, ly = sy - 9f;
                 float lw = label.Length * 7.0f + 8f;
+                if (lx + lw > W) lx = Math.Max(4f, sx - lw - 24f);
+                ly = Math.Clamp(ly, 2f, Math.Max(2f, H - 20f));
                 rt.FillRectangle(new Vortice.RawRectF(lx - 4f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
                 rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
             }
@@ -492,8 +494,8 @@ public sealed class OverlayRenderer : IDisposable
             // it stays readable over the map art and doesn't clip off the edge like the bare text did.
             float lw = label.Length * 7.0f + 8f;
             float lx = ex - ux * 30f - lw * 0.5f, ly = ey - uy * 22f - 9f;
-            lx = Math.Clamp(lx, 2f, W - lw - 2f);
-            ly = Math.Clamp(ly, 2f, H - 20f);
+            lx = Math.Clamp(lx, 2f, Math.Max(2f, W - lw - 2f));
+            ly = Math.Clamp(ly, 2f, Math.Max(2f, H - 20f));
             rt.FillRectangle(new Vortice.RawRectF(lx - 3f, ly - 1f, lx + lw, ly + 17f), _bPanel!);
             rt.DrawText(label, _tf!, new Rect(lx, ly, lx + lw + 40f, ly + 18f), _bText!, DrawTextOptions.Clip);
         }

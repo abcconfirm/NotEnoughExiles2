@@ -70,6 +70,27 @@ internal static class ApiServerTests
             Post(own, "application/json", first.Address + "api/update?version=v2.0.0") == HttpStatusCode.Forbidden,
             "Only the matching dashboard can request the displayed version");
 
+        var searchUrl = nav.Address + "api/atlas-search";
+        HttpStatusCode Search(object input) => http.PostAsJsonAsync(searchUrl, input).GetAwaiter().GetResult().StatusCode;
+        check(Search(new { query = "sun", gridX = -2, gridY = 3 }) == HttpStatusCode.OK &&
+            nav.MapSearch.Current.Target == (-2, 3), "Search accepts a signed grid pair");
+        using var foreign = new HttpRequestMessage(HttpMethod.Post, searchUrl) { Content = JsonContent.Create(new { query = "" }) };
+        foreign.Headers.Add("Origin", "https://example.com");
+        check(http.Send(foreign).StatusCode == HttpStatusCode.Forbidden &&
+            http.GetAsync(searchUrl).Result.StatusCode == HttpStatusCode.MethodNotAllowed, "Search requires trusted POST");
+        check(Search(new { }) == HttpStatusCode.BadRequest &&
+            Search(new { query = new string('a', 97) }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", extra = new string('a', 1100) }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = 0 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "", gridX = 0, gridY = 0 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = int.MinValue, gridY = 1 }) == HttpStatusCode.BadRequest &&
+            Search(new { query = "sun", gridX = 1, gridY = 0.1 }) == HttpStatusCode.BadRequest,
+            "Missing, oversized or inconsistent search input rejected");
+        var search = http.GetFromJsonAsync<JsonElement>(nav.Address + "api/atlas?search=1").Result;
+        check(search.GetProperty("query").GetString() == "sun" && search.GetProperty("gridX").GetInt32() == -2 &&
+            Search(new { query = "" }) == HttpStatusCode.OK && nav.MapSearch.Current.Target == null,
+            "Rejected edits preserve the target and a trusted clear removes it");
+
         var log = new ConsoleLog();
         log.Output.Write("par");
         log.Error.WriteLine("error");

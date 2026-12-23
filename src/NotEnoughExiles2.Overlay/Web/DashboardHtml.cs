@@ -112,6 +112,10 @@ internal static class DashboardHtml
   p.hint-row:not(:empty){padding:7px 0}
   .hit{outline:1px solid var(--accent);outline-offset:3px;background:var(--selected)}
   .controls,.top,.ctl,.chips,.trow-ctl,.hpshared,.mcats,.drconds,.modedit,.modgroups,.pickhead,.pickkinds,.logTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  #atlasMatches{max-height:230px;overflow:auto}
+  #atlasMatches button{display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;gap:8px;margin-bottom:3px;overflow-wrap:anywhere}
+  #atlasMatches [aria-pressed=true]{color:#74d7ff;border-color:#74d7ff}
+  #atlasMatches b{font-weight:500;white-space:nowrap}
   .chips{margin:6px 0 12px}
   .controls label,.hpshared label,.drflag,.iconpick,.catchip{display:inline-flex;align-items:center;gap:6px;max-width:100%}
   .controls label{flex-wrap:wrap}
@@ -555,7 +559,14 @@ internal static class DashboardHtml
 
       <section class="view" data-view="atlas" hidden>
           <div class="group" data-part="Targets">
-            <h3 class="top">Map targets
+            <h3><label for="atlasFind">Find a map</label></h3>
+            <div class="controls">
+              <input type="search" id="atlasFind" maxlength="96" placeholder="Map name or content" autocomplete="off">
+              <button id="atlasFindClear">Clear</button>
+            </div>
+            <p class="hint-row" id="atlasFindStatus" role="status"></p>
+            <div id="atlasMatches"></div>
+            <h3 class="top" style="margin-top:16px">Map targets
               <span class="tag" id="atlasStatus">&mdash;</span>
               <span style="flex:1"></span>
               <button class="chip" id="atlasRefresh" title="Re-read the open Atlas">&#8635; Refresh</button>
@@ -1132,7 +1143,7 @@ function selectPage(id,title){
   if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
-  if(id==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
+  if(id==='atlas'){ pollAtlasSearch(); if(!atlasData) loadAtlas(); else renderAtlas(); }
   if(id==='expedition') pollExpedition(true);
   if(id==='console'){
     if(logFollow) logLines.scrollTop=logLines.scrollHeight;
@@ -1189,6 +1200,7 @@ function setConn(live){
 
 async function tick(){
   if(activeTab==='console') pollConsole();
+  if(activeTab==='atlas') pollAtlasSearch();
   try{
     state = await getJSON('/state');
     setConn(true);
@@ -2188,6 +2200,59 @@ $('#lmImport')?.addEventListener('click',()=>{
 });
 
 /* ── atlas tab (read-only inspection of the map-data we can read) ── */
+const findMap=$('#atlasFind'), mapStatus=$('#atlasFindStatus'), mapMatches=$('#atlasMatches');
+let mapRevision=-1, mapEdit=0, mapPending=false, mapTimer, mapWrites=Promise.resolve();
+async function pollAtlasSearch(){
+  if(mapPending) return;
+  const edit=mapEdit, after=mapRevision;
+  try{
+    const d=await getJSON('/api/atlas?search=1&after='+after);
+    if(edit!==mapEdit||after!==mapRevision) return;
+    if(d.pending){ clearTimeout(mapTimer); mapTimer=setTimeout(pollAtlasSearch,160); return; }
+    if(d.revision===undefined) return;
+    mapRevision=d.revision;
+    if(findMap.value!==d.query) findMap.value=d.query;
+    const rows=d.rows||[];
+    mapStatus.textContent=!d.open?'Open the Atlas in-game to read maps.':!d.ready?'Reading map names…':
+      !d.query?'The nearest match gets a light blue route. Click a result to pin it.':
+      rows.length?rows.length+(rows.length===1?' match':' matches')+' · Click to pin a map.':'No unfinished maps match.';
+    mapMatches.innerHTML=rows.map(m=>{
+      const active=m.gridX===d.gridX&&m.gridY===d.gridY;
+      const details=[...m.tags,m.city].filter(Boolean).join(' · ');
+      const distance=m.hops==null?'Unreachable':m.hops+(m.hops===1?' map':' maps');
+      return '<button aria-pressed="'+active+'" data-x="'+m.gridX+'" data-y="'+m.gridY+'"><span>'+esc(m.name)
+        +'<small>'+esc(details)+'</small></span><b>'+distance+'</b></button>';
+    }).join('');
+  }catch(e){
+    if(edit===mapEdit){ mapRevision=-1; mapStatus.textContent='Could not read the Atlas. Retrying…'; }
+  }
+}
+function setAtlasSearch(button){
+  const edit=++mapEdit, input={query:findMap.value};
+  if(button){ input.gridX=+button.dataset.x; input.gridY=+button.dataset.y; }
+  else { mapMatches.replaceChildren(); mapMatches.scrollTop=0; }
+  clearTimeout(mapTimer);
+  mapPending=true;
+  mapStatus.textContent=input.query?'Searching…':'';
+  // Serialize writes so a slow request cannot reinstate an earlier query after Clear.
+  mapTimer=setTimeout(()=>{
+    mapWrites=mapWrites.then(async()=>{
+      if(edit!==mapEdit) return;
+      try{
+        const r=await fetch('/api/atlas-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+        if(!r.ok) throw 0;
+        if(edit===mapEdit){ mapPending=false; mapTimer=setTimeout(pollAtlasSearch,220); }
+      }catch(e){
+        if(edit===mapEdit){ mapPending=false; mapStatus.textContent='Search failed. Try again.'; }
+      }
+    });
+  },button||!input.query?0:120);
+}
+findMap.oninput=()=>setAtlasSearch();
+$('#atlasFindClear').onclick=()=>{ findMap.value=''; setAtlasSearch(); findMap.focus(); };
+findMap.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); $('#atlasFindClear').click(); } };
+mapMatches.onclick=e=>{ const button=e.target.closest('button'); if(button) setAtlasSearch(button); };
+
 let atlasOptsWired=false, atlasGroupsData=[];
 async function wireAtlasOpts(){
   let s; try{ s=await getJSON('/api/settings'); }catch(e){ return; }
