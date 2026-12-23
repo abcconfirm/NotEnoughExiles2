@@ -84,9 +84,9 @@ public sealed class RadarApp : IDisposable
     // element scrolled off-screen, or garbage) — without the fallback those bad reads streaked lines.
     private readonly record struct AtlasPoint(nint El, float Bx, float By);
     private sealed record AtlasAutoSpec(IReadOnlyList<AtlasPoint> Points, string? Color, int Hops);
-    private sealed record AtlasRender(bool Open, IReadOnlyList<AtlasMark> Marks, AtlasPoint? Start, AtlasPoint? End, IReadOnlyList<AtlasPoint>? Route, AtlasPoint? Current, IReadOnlyList<AtlasAutoSpec> AutoRoutes)
+    private sealed record AtlasRender(bool Open, IReadOnlyList<AtlasMark> Marks, AtlasPoint? Start, AtlasPoint? End, IReadOnlyList<AtlasPoint>? Route, AtlasPoint? Current, IReadOnlyList<AtlasAutoSpec> AutoRoutes, IReadOnlySet<nint> Mirrored, NumVec2 Center)
     {
-        public static readonly AtlasRender Closed = new(false, Array.Empty<AtlasMark>(), null, null, null, null, Array.Empty<AtlasAutoSpec>());
+        public static readonly AtlasRender Closed = new(false, Array.Empty<AtlasMark>(), null, null, null, null, Array.Empty<AtlasAutoSpec>(), new HashSet<nint>(), default);
         public static readonly AtlasRender OpenWithoutNodes = Closed with { Open = true };
     }
     private int _atlasRulesVersion;
@@ -1646,6 +1646,7 @@ public sealed class RadarApp : IDisposable
                     if (element == 0) return null;
                     if (_atlasPosCache.TryGetValue(element, out var cached)) return cached;
                     NumVec2? position = _liveRender.TryRelPos(element, out var x, out var y) ? new NumVec2(x, y) : null;
+                    if (ar.Mirrored.Contains(element)) position = ar.Center * 2 - position;   // behind the camera
                     _atlasPosCache[element] = position;
                     return position;
                 }
@@ -3531,6 +3532,7 @@ public sealed class RadarApp : IDisposable
                     navMarks = arn.Marks.Count(m => m.Nav),
                     current = arn.Current != null,
                     autoRoutes = arn.AutoRoutes.Count,
+                    mirrored = arn.Mirrored.Count,
                     hops = arn.AutoRoutes.Select(r => r.Hops).ToArray(),
                     f10Route = arn.Route?.Count ?? 0,
                 } : null,
@@ -3876,7 +3878,10 @@ public sealed class RadarApp : IDisposable
         }
 
         var (start, end, route) = BuildAtlasRoute(nodes, startGrid, goalGrid);
-        _atlasRender = new AtlasRender(true, marks, start, end, route, currentPt, autoRoutes);   // publish atomically
+        var center = new NumVec2(vw, vh) / (2 * pscale);
+        var mirrored = AtlasPerspective.Mirrored(nodes.Select(n => (n.GridX, n.GridY, n.X, n.Y)).ToList(), center.X, center.Y);
+        var mirroredElements = nodes.Where((_, i) => mirrored[i]).Select(n => n.Element).ToHashSet();
+        _atlasRender = new AtlasRender(true, marks, start, end, route, currentPt, autoRoutes, mirroredElements, center);   // publish atomically
     }
 
     /// <summary>Resolve the F6/F10 START/END grid coords to canvas-space (relPos) points for the markers, and —

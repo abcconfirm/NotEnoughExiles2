@@ -639,5 +639,6 @@ other accessible node was visible. "Crux ready" therefore means accessible and u
 the Audience reveals exactly that node, and how the node changes afterwards.
 
 Atlas node positions are a perspective projection of the grid, fitted to about 1% error over 2360 nodes. Nodes
-behind the camera get a mirrored position, so an off-screen arrow to such a node points the wrong way. The
-unrevealed Crux nodes are not affected because their positions stay linear in the grid.
+behind the camera get a mirrored position. `AtlasPerspective` finds them by fitting that projection and the
+overlay mirrors them back, so arrows and routes point the right way. The unrevealed Crux nodes are not
+affected because their positions stay linear in the grid.

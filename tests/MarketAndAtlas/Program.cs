@@ -503,6 +503,7 @@ BossRoomRoutingChecks.Run();
 WindowRulesTests.Run(Check);
 ApiServerTests.Run(Check);
 DataFolderTests.Run(Check);
+AtlasPerspectiveTests.Run(Check);
 
 WaystoneTabletFixtures.Run(Check);
 Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, guided play, stash valuation, waystone/tablet analyzer, price, mod-filter and Expedition regression checks passed.");
