@@ -38,6 +38,18 @@ public sealed class Poe2Atlas
     public static string? CruxState(string code, bool accessible, bool completed) =>
         code != CruxCode || completed ? null : accessible ? CruxReadyKind : CruxKind;
 
+    /// <summary>The routes worth drawing, most important last so they end up on top. Only the closest
+    /// <paramref name="limit"/> ordinary targets are kept, but every Crux keeps its route: they are rare and
+    /// usually further away than the nearest cities.</summary>
+    public static IEnumerable<KeyValuePair<(int X, int Y), List<(int X, int Y)>>> RoutesToDraw(
+        IReadOnlyDictionary<(int X, int Y), List<(int X, int Y)>> routes, IReadOnlySet<(int, int)> crux, int maxHops, int limit)
+    {
+        var wanted = routes.Where(r => r.Value.Count > 1 && (maxHops <= 0 || r.Value.Count - 1 <= maxHops))
+            .OrderBy(r => r.Value.Count).ToList();
+        return wanted.Where(r => !crux.Contains(r.Key)).Take(limit)
+            .Concat(wanted.Where(r => crux.Contains(r.Key)).Reverse());
+    }
+
     /// <summary>Archetype class derived from the code — drives "valuable map" filtering. (Per-node rolled
     /// content like a boss modifier isn't reachable; this is the map TYPE's inherent class.)</summary>
     public static string Classify(string code)

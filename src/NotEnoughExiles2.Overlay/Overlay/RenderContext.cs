@@ -55,8 +55,9 @@ public readonly record struct AtlasMark(float X, float Y, bool Selected, bool Ha
 /// <summary>One auto-route polyline from the player's current atlas node (or the accessible frontier) to a
 /// tracked target tile. <see cref="Points"/> are canvas-space node centers (relPos), projected with the
 /// same atlas transform as the marks; <see cref="Color"/> is the target rule's ring colour ("#RRGGBB" or
-/// null → default); <see cref="Hops"/> is the number of map steps (drawn as a chip at the target).</summary>
-public readonly record struct AtlasRouteInfo(IReadOnlyList<NumVec2> Points, string? Color, int Hops);
+/// null → default); <see cref="Hops"/> is the number of map steps (drawn as a chip at the target);
+/// <see cref="Strong"/> draws a bolder line.</summary>
+public readonly record struct AtlasRouteInfo(IReadOnlyList<NumVec2> Points, string? Color, int Hops, bool Strong = false);
 
 /// <summary>One reward price or modifier recommendation in the "Runeshape Combinations" panel. <see cref="X"/>/<see cref="Y"/>/
 /// <see cref="W"/>/<see cref="H"/> are the reward row's SCREEN rect (already scaled, from Poe2Runeforge);

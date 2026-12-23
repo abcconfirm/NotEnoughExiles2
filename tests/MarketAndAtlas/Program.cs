@@ -47,6 +47,17 @@ Check(Poe2Atlas.CruxState("RitualLeagueBoss", false, false) == "Crux" &&
     Poe2Atlas.CruxState("RitualLeagueBoss", true, false) == "Crux ready" &&
     Poe2Atlas.CruxState("RitualLeagueBoss", false, true) == null &&
     Poe2Atlas.CruxState("MapUberBoss_Ritual", true, false) == null, "Crux of Nothingness states");
+List<(int X, int Y)> Hops(int count) => Enumerable.Range(0, count + 1).Select(i => (i, 0)).ToList();
+var atlasRoutes = Enumerable.Range(1, 40).ToDictionary(i => (X: i, Y: 0), i => Hops(i % 4 + 1));
+atlasRoutes[(100, 0)] = Hops(7);
+atlasRoutes[(101, 0)] = Hops(19);
+atlasRoutes[(102, 0)] = Hops(0);
+var cruxGrids = new HashSet<(int, int)> { (100, 0), (101, 0), (102, 0) };
+var drawn = Poe2Atlas.RoutesToDraw(atlasRoutes, cruxGrids, 0, 30).Select(r => r.Key).ToList();
+Check(drawn.Count == 32 && drawn[^1] == (100, 0) && drawn[^2] == (101, 0),
+    "Distant Crux routes survive the limit, with the closest on top");
+Check(Poe2Atlas.RoutesToDraw(atlasRoutes, cruxGrids, 10, 30).Select(r => r.Key).ToList() is var near &&
+    near.Contains((100, 0)) && !near.Contains((101, 0)), "The hop limit still applies to a Crux");
 Check(Poe2Atlas.Classify("PlayerAtlasHideout") == Poe2Atlas.PlayerHideoutKind, "Player hideout");
 Check(Poe2Atlas.Classify("PlayerAtlasHideoutInert") == "Normal", "Inert hideout excluded");
 var cityMap = default(Poe2Atlas.AtlasNodeLive) with { Kind = "Normal", MapCode = "MapPit", Biome = 7 };

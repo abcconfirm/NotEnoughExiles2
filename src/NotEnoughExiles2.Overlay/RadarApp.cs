@@ -83,7 +83,7 @@ public sealed class RadarApp : IDisposable
     // smooth pan) PLUS the world-walk's baked position as a fallback when that read is rejected (stale/freed
     // element scrolled off-screen, or garbage) — without the fallback those bad reads streaked lines.
     private readonly record struct AtlasPoint(nint El, float Bx, float By);
-    private sealed record AtlasAutoSpec(IReadOnlyList<AtlasPoint> Points, string? Color, int Hops);
+    private sealed record AtlasAutoSpec(IReadOnlyList<AtlasPoint> Points, string? Color, int Hops, bool Strong);
     private sealed record AtlasRender(bool Open, IReadOnlyList<AtlasMark> Marks, AtlasPoint? Start, AtlasPoint? End, IReadOnlyList<AtlasPoint>? Route, AtlasPoint? Current, IReadOnlyList<AtlasAutoSpec> AutoRoutes, IReadOnlySet<nint> Mirrored, NumVec2 Center)
     {
         public static readonly AtlasRender Closed = new(false, Array.Empty<AtlasMark>(), null, null, null, null, Array.Empty<AtlasAutoSpec>(), new HashSet<nint>(), default);
@@ -1672,7 +1672,7 @@ public sealed class RadarApp : IDisposable
                     {
                         var pl = new List<NumVec2>(spec.Points.Count);
                         foreach (var p in spec.Points) pl.Add(Pt(p));
-                        if (pl.Count >= 2) atlasAutoRoutes.Add(new AtlasRouteInfo(pl, spec.Color, spec.Hops));
+                        if (pl.Count >= 2) atlasAutoRoutes.Add(new AtlasRouteInfo(pl, spec.Color, spec.Hops, spec.Strong));
                     }
                 }
             }
@@ -3862,17 +3862,20 @@ public sealed class RadarApp : IDisposable
             if (sources.Count == 0 && curGrid is { } c0 && _atlas.GraphHas(c0)) sources.Add(c0);
             if (sources.Count > 0)
             {
-                foreach (var kv in _atlas.RoutesFromSources(sources, trackedGrids).OrderBy(r => r.Value.Count))
+                var crux = nodes.Where(n => n.Kind is Poe2Atlas.CruxKind or Poe2Atlas.CruxReadyKind).ToDictionary(n => n.Grid, n => n.Element);
+                foreach (var kv in Poe2Atlas.RoutesToDraw(_atlas.RoutesFromSources(sources, trackedGrids),
+                    crux.Keys.ToHashSet(), _settings.AtlasAutoRouteMaxHops, 30))   // keep the view readable
                 {
                     int hops = kv.Value.Count - 1;
-                    if (hops <= 0) continue;                                       // already on the tile
-                    if (_settings.AtlasAutoRouteMaxHops > 0 && hops > _settings.AtlasAutoRouteMaxHops) continue;
                     var pts = new List<AtlasPoint>(kv.Value.Count);
                     foreach (var gp in kv.Value) if (gridToPoint.TryGetValue(gp, out var ep)) pts.Add(ep);
                     if (pts.Count < 2) continue;
                     gridColor.TryGetValue(kv.Key, out var col);
-                    autoRoutes.Add(new AtlasAutoSpec(pts, col, hops));
-                    if (autoRoutes.Count >= 30) break;                            // keep the view readable
+                    var isCrux = crux.TryGetValue(kv.Key, out var element);
+                    autoRoutes.Add(new AtlasAutoSpec(pts, col, hops, isCrux));
+                    // The arrow shows the distance, so the closest Crux is easy to pick.
+                    var mark = isCrux ? marks.FindIndex(m => m.Element == element && m.ArrowLabel != null) : -1;
+                    if (mark >= 0) marks[mark] = marks[mark] with { ArrowLabel = $"{marks[mark].ArrowLabel} - {hops} {(hops == 1 ? "map" : "maps")}" };
                 }
             }
         }

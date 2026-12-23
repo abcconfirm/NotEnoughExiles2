@@ -220,15 +220,15 @@ public sealed class OverlayRenderer : IDisposable
                 if (ar.Points is not { Count: >= 2 } rp) continue;
                 // Softer + thinner than the manual F10 route: auto-routes are ambient guides to every tracked
                 // tile, so they shouldn't dominate the screen as a thick web. Lower alpha + lighter underlay.
-                var col = string.IsNullOrEmpty(ar.Color) ? new Color4(0.235f, 0.86f, 1f, 0.65f) : ParseColor(ar.Color, 0.65f);
+                var col = string.IsNullOrEmpty(ar.Color) ? new Color4(0.235f, 0.86f, 1f, 0.65f) : ParseColor(ar.Color, ar.Strong ? 1f : 0.65f);
                 var pts = new NumVec2[rp.Count];
                 for (var i = 0; i < rp.Count; i++) pts[i] = Proj(rp[i]);
                 for (var i = 1; i < pts.Length; i++)
                 {
                     var a = pts[i - 1]; var b = pts[i];
                     if (!On(a, 64f) && !On(b, 64f)) continue;   // fully off-screen segment → skip (relPos is noise)
-                    _bStyle!.Color = new Color4(0f, 0f, 0f, 0.4f); rt.DrawLine(a, b, _bStyle, 3f);
-                    _bStyle.Color = col; rt.DrawLine(a, b, _bStyle, 1.75f);
+                    _bStyle!.Color = new Color4(0f, 0f, 0f, ar.Strong ? 0.7f : 0.4f); rt.DrawLine(a, b, _bStyle, ar.Strong ? 6f : 3f);
+                    _bStyle.Color = col; rt.DrawLine(a, b, _bStyle, ar.Strong ? 3.5f : 1.75f);
                     if (!On(a, 0f) || !On(b, 0f)) continue;     // chevron direction only trustworthy fully on-screen
                     var key = AtlasEdgeKey(rp[i - 1], rp[i]);
                     float phase = 0.5f;
