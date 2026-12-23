@@ -534,6 +534,7 @@ internal static class DashboardHtml
             <h3>Crux grinder</h3>
             <div class="row"><div class="rl">Plan the best Crux route<small>Numbers every Crux of Nothingness on the Atlas so you reach the most of them with the fewest maps. Shows only this route and marks the map to run next. Other automatic Atlas routes are hidden meanwhile.</small></div>
               <label class="sw"><input type="checkbox" data-set="atlasCruxGrinder"><span class="track"></span><span class="knob"></span></label></div>
+            <p class="hint-row">The game only loads the Atlas around your view. Pan across it once to find more Crux. They stay in the plan until you close the overlay.</p>
             <p class="hint-row" id="cruxStatus" role="status"></p>
             <div id="cruxStops"></div>
           </div>

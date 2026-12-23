@@ -4,15 +4,41 @@ namespace NotEnoughExiles2.Core.Game;
 /// the camera, so its position points away from where it really is.</summary>
 public static class AtlasPerspective
 {
+    /// <summary>Where an off-screen grid position lies, seen from the screen centre: a point far outside the
+    /// screen in the right direction. Null when the nodes do not fit a perspective. Solves the fit once.</summary>
+    public static Func<(int X, int Y), (float X, float Y)>? Directions(
+        IReadOnlyList<(int GridX, int GridY, float X, float Y)> nodes, float cx, float cy)
+    {
+        double[]? h = null;
+        var origin = -1;
+        Mirrored(nodes, cx, cy, ref h, ref origin);
+        if (h is not { } m) return null;
+        return grid =>
+        {
+            // The numerator alone keeps its direction in front of and behind the camera.
+            double u = (grid.X - nodes[origin].GridX) / 50.0, v = (grid.Y - nodes[origin].GridY) / 50.0;
+            double x = m[0] * u + m[1] * v + m[2], y = m[3] * u + m[4] * v + m[5];
+            var scale = 20000 / Math.Max(1e-6, Math.Sqrt(x * x + y * y));
+            return ((float)(cx + x * scale), (float)(cy + y * scale));
+        };
+    }
+
     /// <summary>Finds the mirrored nodes by fitting grid → position (a homography) over all nodes.
     /// <paramref name="cx"/>/<paramref name="cy"/> is the screen centre in the nodes' own units.
     /// Marks nothing when the positions do not fit a perspective.</summary>
     public static bool[] Mirrored(IReadOnlyList<(int GridX, int GridY, float X, float Y)> nodes, float cx, float cy)
     {
+        double[]? h = null;
+        var origin = -1;
+        return Mirrored(nodes, cx, cy, ref h, ref origin);
+    }
+
+    private static bool[] Mirrored(IReadOnlyList<(int GridX, int GridY, float X, float Y)> nodes, float cx, float cy,
+        ref double[]? fit, ref int origin)
+    {
         var mirrored = new bool[nodes.Count];
         // Scaled to keep the equations well conditioned. The origin is the node nearest to the screen centre,
         // which is always in front of the camera, so its depth can be fixed to 1.
-        var origin = -1;
         var nearest = double.MaxValue;
         var p = new (double X, double Y, double Length)[nodes.Count];
         for (var i = 0; i < nodes.Count; i++)
@@ -22,8 +48,9 @@ public static class AtlasPerspective
             if (p[i].Length < nearest) { nearest = p[i].Length; origin = i; }
         }
         if (origin < 0) return mirrored;
+        var center = origin;
         (double U, double V) Grid(int i) =>
-            ((nodes[i].GridX - nodes[origin].GridX) / 50.0, (nodes[i].GridY - nodes[origin].GridY) / 50.0);
+            ((nodes[i].GridX - nodes[center].GridX) / 50.0, (nodes[i].GridY - nodes[center].GridY) / 50.0);
 
         double[]? h = null;
         var limit = double.PositiveInfinity;
@@ -48,6 +75,7 @@ public static class AtlasPerspective
             limit = Math.Max(errors[errors.Length / 2] * 4, 1e-4);
         }
         if (limit > 0.4) return mirrored; // typical error above 10 percent: not this projection
+        fit = h;
 
         for (var i = 0; i < nodes.Count; i++)
         {

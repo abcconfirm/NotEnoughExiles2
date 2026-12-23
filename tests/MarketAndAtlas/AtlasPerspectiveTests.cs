@@ -30,6 +30,14 @@ internal static class AtlasPerspectiveTests
         check(!mirrored.Skip(ordinary).Contains(true), "Hidden nodes with linear positions are left alone");
         check(!AtlasPerspective.Mirrored(nodes.Take(10).ToList(), cx, cy).Contains(true) &&
             AtlasPerspective.Mirrored([], cx, cy).Length == 0, "Too few nodes mark nothing");
+        var toward = AtlasPerspective.Directions(nodes, cx, cy)!;
+        check(new[] { (120, 28), (54, 140), (-160, 28), (54, -90), (-150, 120) }.All(g =>
+        {
+            double u = (g.Item1 - 54) / 50.0, v = (g.Item2 - 28) / 50.0, x = 2.10 * u - 1.18 * v, y = -1.05 * u - 1.06 * v;
+            var (px, py) = toward(g);
+            return ((px - cx) * x + (py - cy) * y) / (Math.Sqrt(x * x + y * y) * 20000) > 0.995;
+        }), "Unloaded places point the right way, even behind the camera");
+        check(AtlasPerspective.Directions(nodes.Take(10).ToList(), cx, cy) == null, "No direction without a fit");
         var flat = nodes.Select(n => (n.GridX, n.GridY, n.GridX * 60f, n.GridY * 50f)).ToList();
         check(!AtlasPerspective.Mirrored(flat, 0, 0).Contains(true), "A flat map mirrors nothing");
     }

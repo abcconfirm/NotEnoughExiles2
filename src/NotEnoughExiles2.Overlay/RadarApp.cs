@@ -93,6 +93,7 @@ public sealed class RadarApp : IDisposable
         public static readonly AtlasRender OpenWithoutNodes = Closed with { Open = true };
     }
     private int _atlasRulesVersion;
+    private readonly CruxPlanner.Memory _cruxMemory = new(); // world only
     private int _cruxPlanKey;                               // world only: Atlas state the Crux plan was solved for
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
@@ -3857,7 +3858,7 @@ public sealed class RadarApp : IDisposable
         if (planKey != _cruxPlanKey)
         {
             _cruxPlanKey = planKey;
-            _api.CruxPlan = planKey == 0 ? null : CruxPlanner.Solve(nodes, _atlas.GraphSnapshot());
+            _api.CruxPlan = planKey == 0 ? null : _cruxMemory.Solve(nodes, _atlas.GraphSnapshot());
         }
         var plan = _api.CruxPlan ?? CruxPlanner.Plan.Empty;
         stateHash.Add(planKey);
@@ -3935,12 +3936,7 @@ public sealed class RadarApp : IDisposable
             if (stops.Count > 0 && n.Grid != search.Target)
             {
                 if (stops.TryGetValue(n.Grid, out var stop)) { planMarks.Add(stop.Mark(n)); continue; }
-                if (n.Grid == plan.Start)
-                {
-                    planMarks.Add(new AtlasMark(n.X, n.Y, true, n.HasContent, false, n.Unlocked, n.Biome, n.IconType, "Run next",
-                        CruxPlanner.StartColor, "Run next", CruxPlanner.StartColor, true, n.Element, null, n.Visible));
-                    continue;
-                }
+                if (n.Grid == plan.Start) { planMarks.Add(CruxPlanner.StartMark(n)); continue; }
             }
             var selected = sel.Contains(n.Element);
             var mTrack = Match(hlTrack, n);
@@ -3998,6 +3994,22 @@ public sealed class RadarApp : IDisposable
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
+        var center = new NumVec2(vw, vh) / (2 * pscale);
+        var grid = nodes.Select(n => (n.GridX, n.GridY, n.X, n.Y)).ToList();
+        // Targets in a part of the Atlas that is not loaded right now have no position, only a direction.
+        var away = plan.Stops.Where(s => s.Draw && !gridToPoint.ContainsKey(s.Grid)).ToList();
+        var startAway = plan.Start is { } first && !gridToPoint.ContainsKey(first) ? plan.Start : null;
+        if ((away.Count > 0 || startAway != null) && AtlasPerspective.Directions(grid, center.X, center.Y) is { } toward)
+        {
+            void Point((int X, int Y) at, Func<Poe2Atlas.AtlasNodeLive, AtlasMark> mark)
+            {
+                if (_cruxMemory.Find(at) is not { } known) return;
+                var (x, y) = toward(at);
+                planMarks.Add(mark(known with { Element = 0, X = x, Y = y }));
+            }
+            foreach (var stop in away) Point(stop.Grid, n => stop.Mark(n));
+            if (startAway is { } at) Point(at, n => CruxPlanner.StartMark(n));
+        }
         planMarks.Reverse(); marks.AddRange(planMarks);
         if (searchMark is { } found) marks.Add(found); // draw above the ordinary rings and arrows
         AtlasPoint? currentPt = (curGrid is { } cg && gridToPoint.TryGetValue(cg, out var ce)) ? ce : null;
@@ -4006,7 +4018,7 @@ public sealed class RadarApp : IDisposable
         foreach (var stop in plan.Stops.Where(s => s.Draw).Reverse())
         {
             var pts = new List<AtlasPoint>(stop.Path.Count);
-            foreach (var gp in stop.Path) if (gridToPoint.TryGetValue(gp, out var ep)) pts.Add(ep);
+            foreach (var gp in stop.Path) { if (!gridToPoint.TryGetValue(gp, out var ep)) break; pts.Add(ep); }   // never bridge a gap
             if (pts.Count > 1) autoRoutes.Add(new AtlasAutoSpec(pts, stop.Color, stop.Maps.Count, true));
         }
         var showAuto = stops.Count == 0 && _settings.AtlasAutoRoute && _settings.AtlasShowRoute && trackedGrids.Count > 0;
@@ -4036,8 +4048,7 @@ public sealed class RadarApp : IDisposable
         }
 
         var (start, end, route) = BuildAtlasRoute(nodes, startGrid, goalGrid);
-        var center = new NumVec2(vw, vh) / (2 * pscale);
-        var mirrored = AtlasPerspective.Mirrored(nodes.Select(n => (n.GridX, n.GridY, n.X, n.Y)).ToList(), center.X, center.Y);
+        var mirrored = AtlasPerspective.Mirrored(grid, center.X, center.Y);
         var mirroredElements = nodes.Where((_, i) => mirrored[i]).Select(n => n.Element).ToHashSet();
         _atlasRender = new AtlasRender(true, marks, start, end, route, currentPt, autoRoutes, mirroredElements, center);   // publish atomically
     }

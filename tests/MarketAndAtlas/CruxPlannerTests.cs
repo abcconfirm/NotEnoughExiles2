@@ -52,6 +52,14 @@ internal static class CruxPlannerTests
         var tie = CruxPlanner.Solve([Map(0, true), Map(1, kind: "Citadel"), Map(2), Map(3, content: true), Crux(10)],
             Graph([0, 1, 10], [0, 2, 10], [0, 3, 10]));
         check(tie.Stops[0].Path[1] == (3, 0), "Equal routes prefer content and avoid hard boss maps");
+        var memory = new CruxPlanner.Memory();
+        memory.Solve(nodes, graph);
+        var part = memory.Solve([Map(0) with { Completed = true }, Map(1, true), Map(3, true), Map(2), Map(99) with { MapCode = "" }],
+            Graph([0, 1, 2], [0, 3]));
+        check(Order(part) == "20:3/1 21:0/1 22:1/1 10:2/2" && memory.Find((22, 0)) != null && memory.Find((99, 0)) == null,
+            "Unloaded regions stay in the plan with the new progress: " + Order(part));
+        var switched = memory.Solve([Map(0, true) with { MapCode = "MapOther" }, Map(1) with { MapCode = "MapOther" }, Crux(50)], Graph([0, 1, 50]));
+        check(Order(switched) == "50:2/1", "Another character's Atlas replaces the memory");
         check(CruxPlanner.Solve([Map(0, true)], Graph([0, 1])).Stops.Count == 0 && CruxPlanner.Solve([], new Dictionary<Grid, List<Grid>>()).Stops.Count == 0,
             "No Crux, no plan");
     }

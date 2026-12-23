@@ -22,9 +22,7 @@ public static class CruxPlanner
     {
         public string Label => $"{Order}. Crux - {(Maps.Count == 0 ? "ready" : Maps.Count == 1 ? "1 map" : $"{Maps.Count} maps")}";
         public string Color => Group == 1 ? BestColor : LaterColor;
-
-        public AtlasMark Mark(in Node node) => new(node.X, node.Y, true, node.HasContent, false, node.Unlocked, node.Biome,
-            node.IconType, Label, Color, Draw ? Label : null, Color, true, node.Element, null, node.Visible);
+        public AtlasMark Mark(in Node node) => CruxPlanner.Mark(node, Label, Color, Draw);
     }
 
     public sealed record Plan(IReadOnlyList<Stop> Stops, int Unreachable)
@@ -32,6 +30,33 @@ public static class CruxPlanner
         public static readonly Plan Empty = new([], 0);
         /// <summary>The map to run now, or null when the first Crux is ready.</summary>
         public Grid? Start => Stops is [{ Maps.Count: > 0 } first, ..] ? first.Path[0] : null;
+    }
+
+    /// <summary>The game only loads the part of the Atlas around the view. This keeps everything seen so far, so a
+    /// Crux does not drop out of the plan when its region unloads. World thread only.</summary>
+    public sealed class Memory
+    {
+        private readonly Dictionary<Grid, Node> _nodes = [];
+        private readonly Dictionary<Grid, List<Grid>> _graph = [];
+
+        public Node? Find(Grid grid) => _nodes.TryGetValue(grid, out var node) ? node : null;
+
+        public Plan Solve(IReadOnlyList<Node> nodes, IReadOnlyDictionary<Grid, List<Grid>> graph)
+        {
+            // Another character has other maps in the same places.
+            int same = 0, other = 0;
+            foreach (var n in nodes)
+                if (n.MapCode.Length > 0 && _nodes.TryGetValue(n.Grid, out var old)) { if (old.MapCode == n.MapCode) same++; else other++; }
+            if (other > same) { _nodes.Clear(); _graph.Clear(); }
+
+            foreach (var n in nodes) if (n.MapCode.Length > 0) _nodes[n.Grid] = n;
+            foreach (var (grid, neighbours) in graph)
+            {
+                if (!_graph.TryGetValue(grid, out var known)) _graph[grid] = known = [];
+                foreach (var next in neighbours) if (!known.Contains(next)) known.Add(next);
+            }
+            return CruxPlanner.Solve([.. _nodes.Values], _graph);
+        }
     }
 
     public static Plan Solve(IReadOnlyList<Node> nodes, IReadOnlyDictionary<Grid, List<Grid>> graph)
@@ -78,6 +103,11 @@ public static class CruxPlanner
         }
         return new Plan(stops, unreachable);
     }
+
+    public static AtlasMark StartMark(in Node node) => Mark(node, "Run next", StartColor, true);
+
+    private static AtlasMark Mark(in Node node, string label, string color, bool arrow) => new(node.X, node.Y, true, node.HasContent,
+        false, node.Unlocked, node.Biome, node.IconType, label, color, arrow ? label : null, color, true, node.Element, null, node.Visible);
 
     /// <summary>The next Crux nodes with the most stops per map. Tries every start and adds the closest one each time.</summary>
     private static List<Grid> Group(HashSet<Grid> left, Dictionary<Grid, int> from, Dictionary<Grid, Dictionary<Grid, int>> between)
