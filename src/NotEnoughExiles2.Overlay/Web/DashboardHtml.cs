@@ -762,6 +762,20 @@ internal static class DashboardHtml
             </div>
             <p class="hint-row">Bar fill follows the monster icon color; set border color &amp; thickness per rarity (thickness 0 = no border). Offset Y negative = above the mob.</p>
           </div>
+          <div class="group" data-part="Monster ground rings">
+            <h3>Monster ground rings</h3>
+            <p class="hint-row">Draw a flat ring on the ground around living hostile monsters. Clear all four to hide rings.</p>
+            <div class="row"><div class="rl">Normal</div>
+              <label class="sw"><input type="checkbox" data-set="monsterRingNormal"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl" style="color:var(--magic)">Magic</div>
+              <label class="sw"><input type="checkbox" data-set="monsterRingMagic"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl" style="color:var(--rare)">Rare</div>
+              <label class="sw"><input type="checkbox" data-set="monsterRingRare"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl" style="color:var(--unique)">Unique</div>
+              <label class="sw"><input type="checkbox" data-set="monsterRingUnique"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Ring radius<small>World units (20&ndash;200)</small></div>
+              <input class="numin" type="number" step="1" min="20" max="200" data-set="monsterRingRadius"></div>
+          </div>
           <div class="group" data-part="Terrain">
             <h3>Terrain <span class="tag"> · walkable overlay</span></h3>
             <div class="row"><div class="rl">Interior fill<small>Wash over walkable cells</small></div>
