@@ -409,14 +409,24 @@ internal static class DashboardHtml
                 <button id="expClear">Clear</button>
               </span>
             </h3>
-            <p class="hint-row">Follow the numbered circles and avoid red X markers. Open Runeshape Combinations in a Grand Expedition to see the suggested row and its new runes. Check gold borders before rerolling.</p>
+            <div class="row"><div class="rl">Prices only<small>Show reward values without a route or recipe advice.</small></div>
+              <label class="sw"><input type="checkbox" aria-label="Prices only" data-exp="pricesOnly"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Rune goal<small id="expGoalHint"></small></div>
+              <select class="numin" style="width:155px" aria-label="Rune goal" data-exps="goal">
+                <option value="Current">Current behaviour</option>
+                <option value="BestRunes">Best runes first</option>
+                <option value="MostMoney">Most money</option>
+                <option value="FewestRunes">Fewest runes first</option>
+              </select></div>
+            <p class="hint-row" id="expRouteHint">Calculate before placing explosives. Green marks the next charge. Avoid red X markers. Open Runeshape Combinations for recipe advice and check gold borders before rerolling.</p>
             <div id="expSummary" class="controls" style="margin:6px 0 10px;gap:10px;flex-wrap:wrap"></div>
             <div id="expStepsWrap" hidden>
               <div style="font-size:12px;opacity:.75;margin:6px 0 4px" id="expScoreHdr"></div>
               <div style="overflow-x:auto"><table id="expStepsTbl" style="width:100%;border-collapse:collapse;font-size:12px;font-family:monospace"></table></div>
             </div>
+            <div id="expValues" class="hint-row" style="overflow-wrap:anywhere"></div>
             <div id="expRemnantsWrap" hidden style="margin-top:10px">
-              <div style="font-size:12px;opacity:.75;margin-bottom:4px">Detected Remnants in Area</div>
+              <div style="font-size:12px;opacity:.75;margin-bottom:4px">Remnant modifiers have no individual market price.</div>
               <div id="expRemnantsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:6px;font-size:11px"></div>
             </div>
           </div>
@@ -496,6 +506,12 @@ internal static class DashboardHtml
             <div class="controls" style="margin-top:10px">
               <button class="chip" id="expReset">Reset Defaults</button>
             </div>
+          </div>
+
+          <div class="group" data-part="Weights">
+            <h3>Rune scores <button class="chip" id="expRuneReset">Reset rune scores</button></h3>
+            <p class="hint-row">Grand Expedition recipes only. Multiply each rune score by 0 to 5. Use 1 for the usual score or 0 to ignore its value. Most money ignores rune scores.</p>
+            <div id="expRunes" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:8px"></div>
           </div>
 
           <div class="group" data-part="Modifiers">
@@ -2892,6 +2908,18 @@ function renderExpeditionControls(){
   $$('[data-exps]').forEach(el=>{ const v=expSettings[el.dataset.exps]; if(v!==undefined) el.value = v; });
   renderExpeditionGoals();
 
+  const runes = expSettings.runeMultipliers || {};
+  $('#expRunes').innerHTML = (expData.runeNames || []).map(name =>
+    '<label class="row">'+esc(name)+'<input class="numin" type="number" step="0.1" min="0" max="5" data-rune="'+esc(name)+'" value="'+esc(String(runes[name] ?? 1))+'"></label>').join('');
+  $$('#expRunes [data-rune]').forEach(input=>input.onchange=()=>{
+    const weights = expSettings.runeMultipliers ||= {};
+    const value = Number.isFinite(input.valueAsNumber) ? Math.min(5,Math.max(0,input.valueAsNumber)) : 1;
+    input.value = value;
+    if(value===1) delete weights[input.dataset.rune];
+    else weights[input.dataset.rune] = value;
+    saveExpedition();
+  });
+
   const present = new Set(expData.presentDangerKeys || []);
   const warns = new Set(expSettings.warnKeys || []);
   const dc = $('#expDangerChips');
@@ -2938,17 +2966,36 @@ function renderExpeditionLive(){
   const d = expData; if(!d) return;
   const st = $('#expStatus');
   if(!d.settings?.enabled) st.textContent = 'Planner disabled';
+  else if(d.settings.pricesOnly) st.textContent = 'Prices only';
   else if(!d.hasEncounter) st.textContent = 'No expedition in area';
   else if(d.detonated) st.textContent = 'detonated';
   else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
 
+  const goal = $('[data-exps="goal"]'), prices = !!expSettings.pricesOnly;
+  goal.disabled = prices;
+  const priced = d.monoliths?.some(m=>m.ex>0);
+  for(const opt of goal.options) opt.disabled = opt.value==='MostMoney' ? !priced :
+    opt.value==='BestRunes' ? !d.hasSpread : opt.value==='FewestRunes' && !d.hasRuneSites;
+  const hints = {
+    Current:'Use your target weights and the usual recipe bonuses.',
+    BestRunes:'Give new spread runes four times their usual points, with the largest bonus on early blasts.',
+    MostMoney:'Give monolith rewards 10 points per Exalted and skip rune and recipe size bonuses.',
+    FewestRunes:'Favor recipes with fewer rune slots by dividing an early blast bonus by the recipe size.'
+  };
+  $('#expGoalHint').textContent = (goal.selectedOptions[0]?.disabled ? 'Using current behaviour. ' : hints[goal.value]+' ') +
+    (!d.hasRuneSites ? 'Rune goals need Grand Expedition recipes. ' : !d.hasSpread ? 'Best runes needs known spread slots. ' : '') +
+    (priced ? '' : 'Most money needs a priced monolith.');
+  $('#expRouteHint').hidden = prices;
+  $('#expValues').innerHTML = (d.monoliths?.length ? '<strong>Best reward per monolith</strong>' : '') + (d.monoliths||[]).map((m,i)=>
+    '<div'+(i===0 && m.ex>0?' style="color:#ffd24d"':'')+'>('+esc(String(m.x))+', '+esc(String(m.y))+') '+esc(m.name || 'Monolith')+' &middot; '+(m.ex>0 ? m.ex.toFixed(1)+' ex' : 'unpriced')+'</div>').join('');
   const btnStart = $('#expStart'), btnStop = $('#expStop');
   if(btnStart){
-    btnStart.disabled = !!d.startBlockedReason;
+    btnStart.disabled = prices || !!d.startBlockedReason;
     btnStart.title=d.startBlockedReason||'';
     btnStart.textContent = d.searchState==='stopped' && d.plan?.steps?.length ? 'New route' : 'Start search';
   }
-  if(btnStop) btnStop.hidden = d.searchState !== 'searching';
+  if(btnStop) btnStop.hidden = prices || d.searchState !== 'searching';
+  $('#expClear').disabled = prices;
 
   const present = new Set(d.presentDangerKeys || []);
   $$('#expDangerChips [data-warn]').forEach(b=>{
@@ -2978,7 +3025,7 @@ function renderExpeditionLive(){
   }
 
   const sw = $('#expStepsWrap'), tbl = $('#expStepsTbl'), hdr = $('#expScoreHdr');
-  if(d.plan && d.plan.steps && d.plan.steps.length){
+  if(!prices && d.plan && d.plan.steps && d.plan.steps.length){
     sw.hidden = false;
     hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
       + (d.plan.totalMonolithEx>0 ? ' · Planned rewards: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+'ex</b>' : '')
@@ -3014,6 +3061,12 @@ function wireExpedition(){
   $('#expStart')?.addEventListener('click',()=>expAction('start'));
   $('#expStop')?.addEventListener('click',()=>expAction('stop'));
   $('#expClear')?.addEventListener('click',()=>expAction('clear'));
+  $('#expRuneReset').addEventListener('click',()=>{
+    if(!expSettings)return;
+    expSettings.runeMultipliers = {};
+    renderExpeditionControls();
+    saveExpedition();
+  });
   $('#expReset')?.addEventListener('click',()=>saveExpedition({resetDefaults:true}).then(()=>pollExpedition(true)));
   $$('#expGoals [data-expgoal]').forEach(b=>b.addEventListener('click',()=>{
     if(!expSettings) return;

@@ -35,8 +35,9 @@ async function check(browser) {
       { name: 'Star', viewBox: '0 0 20 20', paths: ['M10 0L13 7L20 10L13 13L10 20L7 13L0 10L7 7Z'] },
       { name: 'Diamond', viewBox: '0 0 20 20', paths: ['M10 0L20 10L10 20L0 10Z'] }
     ],
-    '/api/expedition': { settings: { enabled: true, warnKeys: ['fire'], calculateHotkey: 'F4',
+    '/api/expedition': { settings: { enabled: true, warnKeys: ['fire'], calculateHotkey: 'F4', goal: 'Current',
         remnantWeights: { loot: { multiplier: 2, increase: 0.5 } } },
+      runeNames: ['Opulent', 'Power'], monoliths: [{ x: 5, y: 7, name: '<b>Reward</b>', ex: 45 }],
       dangerCatalog: [{ key: 'fire', label: 'Immune to Fire' }, { key: 'cold', label: 'Immune to Cold' }],
       upsideCatalog: [{ key: 'loot', label: 'Chest drops', defMult: 1, defInc: 0.1 }] },
     '/api/crux-plan': { open: true, unreachable: 1, stops: [
@@ -114,6 +115,11 @@ async function check(browser) {
       grindActions.push(action);
       if (action === 'clearHistory') responses[path].history = [];
     }
+    if (path === '/api/expedition/settings') {
+      const exp = responses['/api/expedition'];
+      exp.settings = route.request().postDataJSON();
+      return route.fulfill({ json: { ok: true, settings: exp.settings } });
+    }
     if (path === '/api/console') {
       const after = Number(new URL(route.request().url()).searchParams.get('after'));
       cursors.push(after);
@@ -179,6 +185,44 @@ async function check(browser) {
   }
   // Feature list: a toggle drives the page's own switch, search finds single settings.
   await page.setViewportSize({ width: 1024, height: 700 });
+  await page.click('[data-tab="expedition"]');
+  await section('Planner');
+  const goal = page.getByLabel('Rune goal');
+  assert.equal(await goal.inputValue(), 'Current');
+  assert(await goal.locator('[value="BestRunes"]').isDisabled());
+  assert(await goal.locator('[value="FewestRunes"]').isDisabled());
+  assert.match(await page.innerText('#expGoalHint'), /Grand Expedition/);
+  assert.match(await page.innerText('#expValues'), /<b>Reward<\/b> .*45.0 ex/);
+  assert.equal(await page.locator('#expValues b').count(), 0);
+  responses['/api/expedition'].hasRuneSites = true;
+  responses['/api/expedition'].hasSpread = true;
+  await page.waitForSelector('[value="BestRunes"]:enabled', { state: 'attached' });
+  const expSave = async action => {
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/expedition/settings'));
+    await action();
+    return (await saved).request().postDataJSON();
+  };
+  assert.equal((await expSave(() => goal.selectOption('BestRunes'))).goal, 'BestRunes');
+  const start = page.waitForRequest(r => r.url().endsWith('/api/expedition/action'));
+  await page.getByRole('button', { name: 'Start search', exact: true }).click();
+  assert.equal((await start).postDataJSON().action, 'start');
+  await section('Weights');
+  const rune = page.locator('[data-rune="Opulent"]');
+  assert.equal(await rune.inputValue(), '1');
+  const changeRune = value => expSave(async () => { await rune.fill(value); await rune.blur(); });
+  assert.deepEqual((await changeRune('0')).runeMultipliers, { Opulent: 0 });
+  assert.deepEqual((await changeRune('7')).runeMultipliers, { Opulent: 5 });
+  assert.deepEqual((await expSave(() => page.click('#expRuneReset'))).runeMultipliers, {});
+  assert.equal(await rune.inputValue(), '1');
+  await section('Planner');
+  assert((await expSave(() => page.check('[data-exp="pricesOnly"]'))).pricesOnly);
+  await page.waitForSelector('#expStart:disabled');
+  assert(await goal.isDisabled());
+  assert(await page.isVisible('#expValues'));
+  await expSave(() => page.uncheck('[data-exp="pricesOnly"]'));
+  responses['/api/expedition'].monoliths = [];
+  await page.waitForSelector('[value="MostMoney"]:disabled', { state: 'attached' });
+  assert.match(await page.innerText('#expGoalHint'), /priced monolith/);
   assert.equal(await page.locator('[data-master]:enabled').count(), 8);
   const box = page.getByLabel('Currency Exchange on or off');
   const sources = await page.locator('[data-master]').evaluateAll(els => els.map(el => document.querySelectorAll(el.dataset.master).length));

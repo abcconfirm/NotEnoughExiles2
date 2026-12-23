@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NotEnoughExiles2.Core.Game;
 
 namespace NotEnoughExiles2.Overlay.Config;
 
@@ -675,6 +676,41 @@ public sealed record HotkeySettings
 public sealed record ExpeditionSettings
 {
     public bool Enabled { get; set; }
+    public bool PricesOnly { get; set; }
+    public string Goal
+    {
+        get;
+        set => field = Enum.TryParse<GrandExpedition.RouteGoal>(value, out var goal) && Enum.IsDefined(goal)
+            ? goal.ToString() : nameof(GrandExpedition.RouteGoal.Current);
+    } = nameof(GrandExpedition.RouteGoal.Current);
+
+    public Dictionary<string, float> RuneMultipliers
+    {
+        get;
+        set
+        {
+            field = [];
+            if (value == null) return;
+            foreach (var rune in RuneMonolithCatalog.Instance.RuneNames)
+                if (value.TryGetValue(rune, out var weight) && float.IsFinite(weight) && weight != 1)
+                    field[rune] = Math.Clamp(weight, 0, 5);
+        }
+    } = [];
+
+    public GrandExpedition.Scoring RuneScoring()
+    {
+        float[]? multipliers = null;
+        if (RuneMultipliers.Count > 0)
+        {
+            multipliers = new float[Poe2.RuneStation.RuneCount];
+            Array.Fill(multipliers, 1f);
+            foreach (var (name, value) in RuneMultipliers)
+                if (RuneMonolithCatalog.Instance.TryFindRuneIndex(name, out var index) && (uint)index < multipliers.Length)
+                    multipliers[index] = value;
+        }
+        return new(Enum.Parse<GrandExpedition.RouteGoal>(Goal), multipliers);
+    }
+
     public bool ShowPlannedCircles { get; set; } = true;
     public bool ShowPlacedCircles { get; set; } = true;
     public bool MergeOverlappingCircles { get; set; } = true;
@@ -740,6 +776,8 @@ public sealed record ExpeditionSettings
 
     public Core.Game.ExpeditionPlanner.Config ToPlannerConfig() => new()
     {
+        PricesOnly = PricesOnly,
+        Scoring = RuneScoring(),
         WarnKeys = new HashSet<string>(WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase),
         RemnantWeights = (RemnantWeights ?? new()).ToDictionary(
             kv => kv.Key,

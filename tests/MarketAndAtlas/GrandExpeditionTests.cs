@@ -1,5 +1,7 @@
+using System.Text.Json;
 using NotEnoughExiles2.Core.Game;
 using NotEnoughExiles2.Overlay;
+using NotEnoughExiles2.Overlay.Config;
 using static NotEnoughExiles2.Core.Game.GrandExpedition;
 using Vec = System.Numerics.Vector2;
 
@@ -67,6 +69,58 @@ internal static class GrandExpeditionTests
             Target(3, c, Station(Recipe("Fire", 8)))], Remnants = [] };
         var cfg = new ExpeditionPlanner.Config { MaxSearchSeconds = 0.25f, SearchThreads = 1, PopulationSize = 20 };
         var result = ExpeditionPlanner.Evaluate(route, null, cfg, [a,b,c]);
+        // Original fixed route before adding goals. Search seeds and elapsed time vary between runs.
+        var old = JsonSerializer.Deserialize<ExpeditionSettings>("{}");
+        var unchanged = ExpeditionPlanner.Evaluate(route, null, old.ToPlannerConfig(), [a,b,c]);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(unchanged.Steps, new JsonSerializerOptions { IncludeFields = true });
+        Check(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) ==
+            "2E98AF1CB55D40E1D9807B965595B28D59950C3F514C2870967D7E3BDE3ED667", "Legacy settings preserve every byte of the original route");
+
+        var custom = new ExpeditionSettings
+        {
+            Goal = "invalid",
+            RuneMultipliers = new() { ["Opulent"] = -1, ["Power"] = 1, ["Death"] = 7, ["unknown"] = 2 }
+        };
+        Check(custom.Goal == "Current" && custom.RuneMultipliers.Count == 2 &&
+            custom.RuneMultipliers["Opulent"] == 0 && custom.RuneMultipliers["Death"] == 5,
+            "Only bounded, known rune overrides persist");
+        var adjusted = ExpeditionPlanner.Evaluate(route, null, custom.ToPlannerConfig(), [a,b,c]);
+        Check(adjusted.Steps[0].Note.Contains("Power") && adjusted.TotalMonolithEx == 3,
+            "Zero ignores Opulent without changing actual prices");
+        Check(Choose(Station(power, Recipe("Death")), 0, 0, 0, scoring: custom.RuneScoring()).Added == Rune("Death"),
+            "A multiplier above one breaks a tier tie");
+        custom.RuneMultipliers = [];
+        Check(ExpeditionPlanner.Evaluate(route, null, custom.ToPlannerConfig(), [a,b,c]).Steps.SequenceEqual(result.Steps),
+            "Reset restores default scores");
+        var prices = new ExpeditionSettings { PricesOnly = true };
+        var noPlan = ExpeditionPlanner.SolveAsync(route, null, prices.ToPlannerConfig(),
+            onBest: _ => throw new Exception("Prices only published a plan")).GetAwaiter().GetResult();
+        Check(noPlan.Iterations == 0 && noPlan.Steps.Count == 0, "Prices only never starts a search");
+
+        // Four mutually exclusive stations within one link of the detonator.
+        var single = route with { TotalExplosives = 1, RemainingExplosives = 1, Targets = [
+            Target(1, new(165,100), Station(Recipe("Fire", 8, 30))),
+            Target(2, new(100,165), Station(Recipe("Opulent", 6, 1))),
+            Target(3, new(35,100), Station(Recipe("Power", 6, 50))),
+            Target(4, new(100,35), Station(Recipe("Cold", 4, 2)))] };
+        foreach (var (goal, ex) in new[] { ("Current", 30), ("BestRunes", 1), ("MostMoney", 50), ("FewestRunes", 2) })
+        {
+            var settings = new ExpeditionSettings { Goal = goal, SearchThreads = 1, MaxSearchSeconds = 0.5f, PopulationSize = 20 };
+            var best = ExpeditionPlanner.SolveAsync(single, null, settings.ToPlannerConfig()).GetAwaiter().GetResult();
+            Check(best.Steps.Single().MonolithEx == ex, $"One charge chooses the expected station for {goal}");
+        }
+
+        var small = Target(1, a, Station(Recipe("Cold", 4, 0)));
+        var large = Target(2, b, Station(Recipe("Opulent", 8, 0)));
+        var unpriced = route with { Targets = [small, large] };
+        var few = new ExpeditionSettings { Goal = "FewestRunes" }.ToPlannerConfig();
+        Check(ExpeditionPlanner.Evaluate(unpriced, null, few, [a,b]).TotalScore >
+              ExpeditionPlanner.Evaluate(unpriced, null, few, [b,a]).TotalScore,
+            "The same two rewards score higher with the smaller recipe first");
+        var money = new ExpeditionSettings { Goal = "MostMoney" }.ToPlannerConfig();
+        Check(ExpeditionPlanner.Evaluate(unpriced, null, money, [a,b]).Steps.SequenceEqual(
+            ExpeditionPlanner.Evaluate(unpriced, null, cfg, [a,b]).Steps), "No prices means the usual weights");
+
         Check(result.Steps[0].Note.Contains("Opulent") && result.Steps[1].Note.Contains("Power") &&
               result.Steps[2].Note.StartsWith("Keep 8") && result.TotalMonolithEx == 2,
               "Use one recipe per station and report only its actual price");
@@ -75,6 +129,8 @@ internal static class GrandExpeditionTests
         var panelSite = Station(Recipe("Opulent", 4, 0, "Gold"), Recipe("Power", name: "Silver"));
         Poe2Runeforge.RuneReward[] rows = [Row("Silver"), Row("Gold")];
         Poe2Expedition.MonolithInput[] stations = [Input(a, panelSite), Input(b, panelSite)];
+        Check(PanelAdvice(rows, stations, a, null, 0.5, new ExpeditionSettings { RuneMultipliers = new() { ["Opulent"] = 0 } }.RuneScoring())
+            is { Row: 0 }, "Panel advice honors the same rune overrides as the solver");
         Check(PanelAdvice(rows, stations, a, null, 0.5) is { Row: 1, Text: "Take | Opulent", Take: true } &&
               PanelAdvice(rows, stations, b, result, 0.5) is { Row: 0, Text: "Take | Power", Take: true },
               "Open panel uses the local choice without a plan and skips runes from earlier blasts");

@@ -79,6 +79,8 @@ public static class ExpeditionPlanner
         public float ChestMapsWeight { get; init; } = 1.2f;
         public float ChestUniquesWeight { get; init; } = 1.0f;
         public float ChestOtherWeight { get; init; } = 0.8f;
+        public bool PricesOnly { get; init; }
+        public GrandExpedition.Scoring Scoring { get; init; }
         public float MonolithExWeight { get; init; } = 0.5f;
         public int LogbookCaveRunicMul { get; init; } = 3;
         public int LogbookCaveArtifactMul { get; init; } = 3;
@@ -147,6 +149,7 @@ public static class ExpeditionPlanner
     private sealed class Env
     {
         public required double PriceWeight;
+        public required GrandExpedition.Scoring Scoring;
         public required bool HighFloor;
         public required CompiledRelic[] Relics;
         public required CompiledRelic[] WarnRelics;
@@ -341,6 +344,10 @@ public static class ExpeditionPlanner
         }
 
         var loot = new List<CompiledLoot>(snap.Targets.Count + 16);
+        var scoring = cfg.Scoring;
+        if (scoring.Goal == GrandExpedition.RouteGoal.MostMoney &&
+            !snap.Targets.Any(t => t.Kind == Poe2Expedition.TargetKind.Monolith && (t.ValueEx > 0 || t.Site?.Choices.Any(c => c.Ex > 0) == true)))
+            scoring = scoring with { Goal = GrandExpedition.RouteGoal.Current };
         var highGoals = new List<HighValueGoal>();
         foreach (var t in snap.Targets)
         {
@@ -349,9 +356,9 @@ public static class ExpeditionPlanner
             {
                 case Poe2Expedition.TargetKind.Monolith:
                 {
-                    double w = t.ValueEx * Math.Max(0f, cfg.MonolithExWeight);
+                    double w = t.ValueEx * scoring.PriceWeight(Math.Max(0f, cfg.MonolithExWeight));
                     var site = snap.IsLogbook && t.Site is { Choices.Length: > 0 } ? t.Site : null;
-                    if (site != null) w = GrandExpedition.Choose(site, 0, 0, cfg.MonolithExWeight).Score;
+                    if (site != null) w = GrandExpedition.Choose(site, 0, 0, cfg.MonolithExWeight, scoring: scoring).Score;
                     if (w > 0.01)
                     {
                         int idx = loot.Count;
@@ -419,6 +426,7 @@ public static class ExpeditionPlanner
 
         return new Env
         {
+            Scoring = scoring,
             PriceWeight = Math.Max(0, cfg.MonolithExWeight),
             HighFloor = loot.Count(l => l.Site != null) >= 2 &&
                 loot.Where(l => l.IsMonolith).All(l => l.Site is { Holes: >= 5 }),
@@ -504,7 +512,7 @@ public static class ExpeditionPlanner
                     var item = loot[i];
                     if (item.Site is { } site)
                     {
-                        var pick = GrandExpedition.Choose(site, carried, Progress(env, p), env.PriceWeight, sameBlast);
+                        var pick = GrandExpedition.Choose(site, carried, Progress(env, p), env.PriceWeight, sameBlast, env.Scoring);
                         score += pick.Score;
                         sameBlast |= pick.Added;
                     }
@@ -580,12 +588,12 @@ public static class ExpeditionPlanner
                             var progress = Progress(env, p);
                             // A single blast can cover multiple stations. Preserve each one's incoming runes.
                             (runeContexts ??= new())[new(item.X, item.Y)] = new(carried, sameBlast, progress, env.HighFloor);
-                            var pick = GrandExpedition.Choose(site, carried, progress, env.PriceWeight, sameBlast);
+                            var pick = GrandExpedition.Choose(site, carried, progress, env.PriceWeight, sameBlast, env.Scoring);
                             local += pick.Score;
                             sameBlast |= pick.Added;
                             stepMonoEx += pick.Choice.Ex;
                             totalMonoEx += pick.Choice.Ex;
-                            notes.Add(GrandExpedition.Describe(site, pick, progress, env.HighFloor));
+                            notes.Add(GrandExpedition.Describe(site, pick, progress, env.HighFloor, env.Scoring));
                         }
                         else if (item.IsMonolith)
                         {
@@ -692,7 +700,7 @@ public static class ExpeditionPlanner
                 if (minHops > rem) continue;
 
                 var weight = env.Loot[g.LootIdx].Site is { } site
-                    ? GrandExpedition.Choose(site, carried, Progress(env, path.Count + minHops - 1), env.PriceWeight).Score
+                    ? GrandExpedition.Choose(site, carried, Progress(env, path.Count + minHops - 1), env.PriceWeight, scoring: env.Scoring).Score
                     : g.Weight;
                 double metric = weight / Math.Pow(minHops, 0.75);
                 if (randomizedOrder && rng != null) metric *= 0.4 + rng.NextDouble() * 1.2;
@@ -730,7 +738,7 @@ public static class ExpeditionPlanner
                     if (visited[i] || NumVec2.DistanceSquared(target.Grid, next) > env.RadiusSq) continue;
                     visited[i] = true;
                     if (env.Loot[target.LootIdx].Site is { } site)
-                        sameBlast |= GrandExpedition.Choose(site, carried, Progress(env, path.Count - 1), env.PriceWeight, sameBlast).Added;
+                        sameBlast |= GrandExpedition.Choose(site, carried, Progress(env, path.Count - 1), env.PriceWeight, sameBlast, env.Scoring).Added;
                 }
                 carried |= sameBlast;
             }
@@ -938,6 +946,7 @@ public static class ExpeditionPlanner
         Action<PlanResult>? onBest = null,
         CancellationToken ct = default)
     {
+        if (cfg.PricesOnly) return new([], 0, 0, 0, 0, false, []);
         var env = BuildEnv(snap, terrain, cfg, explosivesOverride, radiusOverride, rangeOverride);
         var sw = Stopwatch.StartNew();
         int threads = Math.Clamp(cfg.SearchThreads, 1, Math.Clamp(Environment.ProcessorCount - 2, 1, 4));

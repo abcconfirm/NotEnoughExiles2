@@ -74,7 +74,7 @@ restart. Local builds only notify you. The download link remains available in se
 
 | Key | Action |
 |---|---|
-| F5 | Plan the Expedition route |
+| F5 | Plan a new Expedition route before placing explosives. Green marks the next one. |
 | F6 | Add the nearest target. On the Atlas, set the route start, then the end |
 | F7 | Clear routes |
 | F9 | Exit (also in the tray icon menu) |
