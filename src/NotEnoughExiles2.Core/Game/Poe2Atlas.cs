@@ -407,10 +407,10 @@ public sealed class Poe2Atlas
     private void EnsureGraph(List<AtlasNodeLive> nodes)
     {
         if (_graphOffset != 0 && TryReadGraph(_graphOffset, nodes)) return;
-        if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes) ||
-            TryReadGraph(Poe2.AtlasGraph.StandaloneConnectionsVec, nodes) ||
-            TryReadGraph(Poe2.AtlasGraph.EarlierConnectionsVec, nodes) ||
-            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false)) return;
+        if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes)) return;
+        for (var offset = Poe2.AtlasGraph.ConnectionsScanStart; offset < Poe2.AtlasGraph.ConnectionsScanEnd; offset += IntPtr.Size)
+            if (TryReadGraph(offset, nodes)) return;
+        if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false)) return;
         ClearGraph();
     }
 
