@@ -26,6 +26,7 @@ public static class ItemHighlightEvaluator
         if (panel == UiItemPanelKind.Unknown) return null;
         if (panel == UiItemPanelKind.Npc && !settings.HighlightNpc) return null;
         if (panel == UiItemPanelKind.Stash && !settings.HighlightStash) return null;
+        if (panel == UiItemPanelKind.Merchant && !settings.HighlightMerchant) return null;
         if (settings.Rules is not { Count: > 0 }) return null;
 
         for (var i = 0; i < settings.Rules.Count; i++)
@@ -47,8 +48,20 @@ public static class ItemHighlightEvaluator
     {
         "Npc" or "npc" or "NPC" => panel == UiItemPanelKind.Npc,
         "Stash" or "stash" => panel == UiItemPanelKind.Stash,
-        _ => true,
+        "Merchant" => panel == UiItemPanelKind.Merchant,
+        _ => panel != UiItemPanelKind.Merchant,
     };
+
+    /// <summary>Reads a shop price note such as "~b/o 1 exalted".</summary>
+    public static bool TryParsePrice(string? note, out double amount, out string currency)
+    {
+        amount = 0; currency = "";
+        if (note?.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [var kind, var number, var name] ||
+            kind is not ("~b/o" or "~price") ||
+            !double.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out amount) || amount <= 0) return false;
+        currency = name;
+        return true;
+    }
 
     private static bool MatchesRule(Poe2Live.ItemDetails item, ItemHighlightRule rule)
     {
@@ -61,6 +74,10 @@ public static class ItemHighlightEvaluator
         if (rule.MinSockets > 0 && item.Sockets < rule.MinSockets)
             return false;
 
+        if (rule.MaxPrice > 0 && !(TryParsePrice(item.PriceNote, out var price, out var currency) && price <= rule.MaxPrice &&
+            currency.Equals(rule.PriceCurrency, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
         if (rule.ModClauses is { Count: > 0 } && !MatchesAnyModClause(item.Mods, rule.ModClauses))
             return false;
 
@@ -68,6 +85,7 @@ public static class ItemHighlightEvaluator
         var hasCriteria = (rule.ItemTypes is { Count: > 0 })
                           || (rule.Rarities is { Count: > 0 })
                           || rule.MinSockets > 0
+                          || rule.MaxPrice > 0
                           || (rule.ModClauses is { Count: > 0 });
         return hasCriteria;
     }

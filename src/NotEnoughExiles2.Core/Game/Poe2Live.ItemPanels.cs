@@ -8,7 +8,7 @@ public sealed partial class Poe2Live
         AffixKind Kind = AffixKind.Explicit);
     public readonly record struct ItemDetails(nint ItemAddr, Rarity Rarity, bool Identified, string Metadata,
         string? BaseName, int Sockets, IReadOnlyList<ItemModInfo> Mods, string? Art = null, int Stack = 1,
-        int? ItemLevel = null);
+        int? ItemLevel = null, string? PriceNote = null);
     public readonly record struct UiItemSlot(UiItemPanelKind Panel, nint Element, ItemDetails Item, float X, float Y, float W, float H, bool InViewport = true);
     public sealed record ItemPanelScan(IReadOnlyList<UiItemSlot> Slots, bool Complete);
 
@@ -65,6 +65,16 @@ public sealed partial class Poe2Live
             items.Add((el, item));
         }
 
+        // The shop title sits too deep for the label search below, so mark its whole window.
+        var shops = new HashSet<nint>();
+        foreach (var (el, text) in texts)
+        {
+            if (!UiItemPanelClassifier.IsMerchantTitle(text)) continue;
+            var window = el;
+            for (var up = 0; up < 16 && Ptr(window + Poe2.UiElement.Parent) is var parent && parent != 0 && parent != root; up++) window = parent;
+            shops.Add(window);
+        }
+
         var result = new List<UiItemSlot>();
         var itemCache = new Dictionary<nint, ItemDetails>();
         var viewportCache = new Dictionary<nint, (bool Ok, float X, float Y, float W, float H, nint Parent)>();
@@ -75,6 +85,7 @@ public sealed partial class Poe2Live
             var cur = grid; // the currency tab nests its cells 9 levels below the "Stash" title
             for (var up = 0; cur != 0 && cur != root && up < 16; cur = Ptr(cur + Poe2.UiElement.Parent), up++)
             {
+                if (shops.Contains(cur)) labels.Add("Merchant");
                 if (texts.TryGetValue(cur, out var own)) labels.Add(own);
                 if (!children.TryGetValue(cur, out var kids)) continue;
                 foreach (var child in kids)
@@ -123,7 +134,8 @@ public sealed partial class Poe2Live
                     if (valuation && ResolveComponent(r.Item, "Stack") is var stackComp && stackComp != 0 &&
                         _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out var count) && count > 0) stack = count;
                     details = new ItemDetails(r.Item, rarity, identified, metadata, name, inspection?.SocketCount ?? 0, mods, art, stack,
-                        inspection?.ItemLevel);
+                        inspection?.ItemLevel, kind == UiItemPanelKind.Merchant && ResolveComponent(r.Item, "Base") is var priced && priced != 0
+                            ? ReadStdWString(priced + Poe2.BaseComponent.PriceNote) : null);
                     itemCache[r.Item] = details;
                 }
                 result.Add(new UiItemSlot(kind, r.Element, details, r.X, r.Y, r.W, r.H, inViewport));

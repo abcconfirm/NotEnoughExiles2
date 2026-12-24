@@ -258,6 +258,7 @@ public static class Poe2
     {
         public const int NameRow        = 0x10; // → row carrying the rendered display name
         public const int RowDisplayName = 0x30; // row + this → UTF-16 display base-type name
+        public const int PriceNote      = 0x60; // ✓ live 2026-12-24: StdWString, "~b/o 1 exalted" on all 16 items of a merchant tab
     }
 
     /// <summary>Mods component (on items) — rarity lives at a DIFFERENT offset than ObjectMagicProperties.

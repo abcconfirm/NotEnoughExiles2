@@ -44,7 +44,7 @@ public static class WaystoneAnalyzer
         {
             if (kind == UiItemPanelKind.Npc && !settings.HighlightNpc) return null;
             if (kind == UiItemPanelKind.Stash && !settings.HighlightStash) return null;
-            if (kind is UiItemPanelKind.Inventory or UiItemPanelKind.Unknown) return null;
+            if (kind is UiItemPanelKind.Inventory or UiItemPanelKind.Merchant or UiItemPanelKind.Unknown) return null;
         }
         if (settings.Profiles is not { Count: > 0 }) return null;
 

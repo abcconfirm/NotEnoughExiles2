@@ -487,6 +487,23 @@ Check(NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.Evaluate(boots, UiIt
 var slowBoots = boots with { Mods = [new("MovementVelocity1", [5], ["5% increased Movement Speed"])] };
 Check(NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.Evaluate(slowBoots, UiItemPanelKind.Npc, itemHighlights) == null,
     "Numeric condition rejects low-roll boots");
+var beltRule = new NotEnoughExiles2.Overlay.Config.ItemHighlightRule { Id = "belts", Name = "Belt buyer", Scope = "merchant", ItemTypes = ["Belts"], Rarities = ["Normal"], MaxPrice = 1, PriceCurrency = " Exalted " };
+var shop = new NotEnoughExiles2.Overlay.Config.ItemHighlightSettings { Enabled = true, Rules = [beltRule] };
+shop.Sanitize();
+var belt = new Poe2Live.ItemDetails(1, Poe2Live.Rarity.Normal, true, "Metadata/Items/Belts/FourBelt6", "Heavy Belt", 0, [], PriceNote: "~b/o 1 exalted");
+bool ShopHit(Poe2Live.ItemDetails item, UiItemPanelKind panel = UiItemPanelKind.Merchant) => NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.Evaluate(item, panel, shop) != null;
+Check(ShopHit(belt) && ShopHit(belt with { PriceNote = "~price 0.5 exalted" }), "Belt rule marks normal belts up to the price");
+Check(!ShopHit(belt with { PriceNote = "~b/o 2 exalted" }) && !ShopHit(belt with { PriceNote = "~b/o 1 divine" }) &&
+    !ShopHit(belt with { PriceNote = null }) && !ShopHit(belt with { PriceNote = "~b/o 1/2 exalted" }) && !ShopHit(belt with { PriceNote = "cheap" }) &&
+    !ShopHit(belt with { Rarity = Poe2Live.Rarity.Magic }) && !ShopHit(belt with { Metadata = "Metadata/Items/Rings/FourRing3" }),
+    "Belt rule rejects higher or unreadable prices, other currencies, rarities and types");
+Check(!ShopHit(belt, UiItemPanelKind.Stash) && !ShopHit(belt, UiItemPanelKind.Npc), "Shop rules stay in player shops");
+shop.Rules[0].Scope = "Both"; shop.Rules[0].MaxPrice = 0;
+Check(!ShopHit(belt) && ShopHit(belt, UiItemPanelKind.Stash), "Existing vendor and stash rules do not spread to player shops");
+shop.Rules[0].Scope = "Merchant"; shop.HighlightMerchant = false;
+Check(!ShopHit(belt), "Player shop switch");
+Check(UiItemPanelClassifier.Classify(["Merchant"], 1000, 200, 50, 50, 1, 1920, 1080) == UiItemPanelKind.Merchant &&
+    UiItemPanelClassifier.Classify(["Merchant's Stash"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Stash, "Player shop window title");
 var abyssMemory = new AbyssMarkerMemory();
 var pit = new Poe2Live.EntityDot(101, (nint)0x1234, new(10, 20), default, Poe2Live.EntityCategory.Other,
     "Metadata/MiscellaneousObjects/Abyss/AbyssFinalNodeBase", 0, 0, true, 0, Poe2Live.Rarity.NonMonster, false);

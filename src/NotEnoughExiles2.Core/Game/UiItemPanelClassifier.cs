@@ -7,6 +7,7 @@ public enum UiItemPanelKind
     Npc = 1,
     Stash = 2,
     Inventory = 3,
+    Merchant = 4, // another player's shop, every item has a price note
 }
 
 /// <summary>
@@ -43,7 +44,9 @@ public static class UiItemPanelClassifier
         "Gambling",
     ];
 
-    internal static bool IsPotentialPanelLabel(string text, bool includeInventory = false) =>
+    internal static bool IsMerchantTitle(string text) => text.Equals("Merchant", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsPotentialPanelLabel(string text, bool includeInventory = false) => IsMerchantTitle(text) ||
         ContainsAny([text], StashKeywords) || ContainsAny([text], NpcKeywords) ||
         (includeInventory && text.Equals("Inventory", StringComparison.OrdinalIgnoreCase));
 
@@ -61,6 +64,9 @@ public static class UiItemPanelClassifier
         if (slotCount <= 0 || winW <= 0f || winH <= 0f || !float.IsFinite(gridX) || !float.IsFinite(gridY) ||
             !float.IsFinite(gridW) || !float.IsFinite(gridH) || gridW <= 0 || gridH <= 0 || gridX < 0 || gridY < 0)
             return UiItemPanelKind.Unknown;
+
+        // Before the position rules: a shop with one item on its right edge is still a shop.
+        if (windowTexts?.Any(IsMerchantTitle) == true) return UiItemPanelKind.Merchant;
 
         // Inventory valuation requires an actual multi-cell grid and inventory caption; equipped
         // gear and other right-hand panels must not contribute to the backpack total.

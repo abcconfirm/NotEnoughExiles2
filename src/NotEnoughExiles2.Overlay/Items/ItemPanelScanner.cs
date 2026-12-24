@@ -15,6 +15,7 @@ internal sealed class ItemPanelScanner : IDisposable
         IReadOnlyList<StashValuation.PanelResult> Values, long PriceRevision, IReadOnlyList<PanelAnchor> PanelAnchors,
         IReadOnlyList<nint> RitualAnchors, WaystoneSnapshot Waystones);
 
+    private const int MaxMarks = 144; // a full 12x12 shop tab
     private readonly Poe2Live _reader;
     private readonly CancellationTokenSource _stop = new();
     private Task? _scan;
@@ -37,7 +38,7 @@ internal sealed class ItemPanelScanner : IDisposable
     public void Update(nint area, float width, float height, ItemHighlightSettings settings,
         StashValueSettings valuation, WaystoneAnalyzerSettings waystone, PriceBook prices, int minQuantity)
     {
-        var highlight = settings.Enabled && (settings.HighlightNpc || settings.HighlightStash);
+        var highlight = settings.Enabled && (settings.HighlightNpc || settings.HighlightStash || settings.HighlightMerchant);
         var value = valuation.Enabled && prices.IsLoaded;
         var waystoneOn = waystone.Enabled;
         var items = highlight || value || waystoneOn;
@@ -94,14 +95,14 @@ internal sealed class ItemPanelScanner : IDisposable
                                 if (waystoneRows.Count < 64)
                                     waystoneRows.Add(new WaystoneMatchRow(slot.Panel.ToString(), analysis, match.Profile.Name,
                                         match.Badge, match.Color, estimate));
-                                if (marks.Count >= 64) break;
+                                if (marks.Count >= MaxMarks) break;
                                 continue;
                             }
                         }
                         if (!highlight) continue;
                         if (ItemHighlightEvaluator.Evaluate(slot.Item, slot.Panel, settings) is not { } highlightMatch) continue;
                         marks.Add(new(slot.Element, slot.Item.ItemAddr, slot.X, slot.Y, slot.W, slot.H, highlightMatch.Badge, highlightMatch.Color));
-                        if (marks.Count >= 64) break;
+                        if (marks.Count >= MaxMarks) break;
                     }
                     if (value)
                     {
@@ -155,7 +156,7 @@ internal sealed class ItemPanelScanner : IDisposable
                 {
                     UiItemPanelKind.Inventory => GamePanelKind.Inventory,
                     UiItemPanelKind.Stash => GamePanelKind.Stash,
-                    UiItemPanelKind.Npc => GamePanelKind.Vendor,
+                    UiItemPanelKind.Npc or UiItemPanelKind.Merchant => GamePanelKind.Vendor,
                     _ => GamePanelKind.None,
                 };
             else staleAnchor = true;

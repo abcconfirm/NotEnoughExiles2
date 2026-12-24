@@ -950,11 +950,13 @@ internal static class DashboardHtml
           </div>
 
           <div class="group" data-part="Highlights">
-            <h3>Vendor &amp; stash highlights</h3>
-            <div class="row"><div class="rl">Enable item highlights<small>Show matching item borders in vendor and stash grids</small></div>
+            <h3>Vendor, stash &amp; player shop highlights</h3>
+            <div class="row"><div class="rl">Enable item highlights<small>Show matching item borders in vendor, stash and player shop grids</small></div>
               <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Vendor</div><label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Stash</div><label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Player shops<small>The merchant tabs of other players. Rules can set a highest price.</small></div><label class="sw"><input type="checkbox" data-ih="highlightMerchant"><span class="track"></span><span class="knob"></span></label></div>
+            <button type="button" class="chip" id="ihBelts" title="Marks normal belts for up to 1 exalted in player shops. Change the type, rarity or price in the rule.">+ Belt buyer</button>
             <div id="ihRules"></div>
             <button type="button" class="chip" id="ihAdd">+ Add highlight rule</button>
           </div>
@@ -1532,6 +1534,9 @@ function renderRareScoring(){
     el.onchange=()=>{rare[k]=el.type==='checkbox'?el.checked:parseFloat(el.value)||1;saveSetting('rareScoring',rare);};
   });
 }
+const IH_TYPES=[['Belts','Belts'],['Rings','Rings'],['Amulets','Amulets'],['Helmets','Helmets'],['BodyArmours','Body armours'],['Gloves','Gloves'],['Boots','Boots'],['Shields','Shields'],['Quivers','Quivers'],['Wands','Wands'],['Staves','Staves'],['Flasks','Flasks and charms'],['Charm','Charms']];
+const IH_CURRENCIES=['exalted','chaos','divine','annul','regal','alch','vaal','aug','transmute','mirror'];
+const ihHas=(r,q)=>(r.rarities||[]).some(x=>x.toLowerCase()===q.toLowerCase());
 function saveItemHighlights(){ if(ih) saveSetting('itemHighlight',ih); }
 function renderItemHighlights(){
   if(!ih) return;
@@ -1540,9 +1545,11 @@ function renderItemHighlights(){
   list.innerHTML=(ih.rules||[]).map((r,i)=>`<div class="mechrow" data-i="${i}">
     <div class="top"><label class="sw"><input type="checkbox" aria-label="Enable highlight rule" data-ihr="enabled"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
       <input class="mname" data-ihr="name" value="${esc(r.name)}" aria-label="Rule name"><input type="color" aria-label="Highlight color" data-ihr="color" value="${esc(r.color)}"><button type="button" class="chip ih-delete" aria-label="Remove highlight rule">×</button></div>
-    <div class="row"><div class="rl">Panel / badge</div><select aria-label="Highlight panel" data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option${r.scope===s?' selected':''}>${s}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
-    <input class="matchin" data-ihr="itemTypes" value="${esc((r.itemTypes||[]).join(', '))}" placeholder="Item types, comma-separated (any if blank)">
-    <input class="matchin" data-ihr="rarities" value="${esc((r.rarities||[]).join(', '))}" placeholder="Rarities (Normal, Magic, Rare, Unique)">
+    <div class="row"><div class="rl">Panel / badge</div><select aria-label="Highlight panel" data-ihr="scope">${[['Both','Vendor + stash'],['Npc','Vendor'],['Stash','Stash'],['Merchant','Player shop']].map(([v,l])=>`<option value="${v}"${r.scope===v?' selected':''}>${l}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
+    <input class="matchin" data-ihr="itemTypes" value="${esc((r.itemTypes||[]).join(', '))}" placeholder="Item types or base names, comma-separated (any if blank)">
+    <div class="row"><div class="rl">Add item type</div><select class="ih-type" aria-label="Add item type"><option value="">Choose…</option>${IH_TYPES.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div>
+    <div class="row"><div class="rl">Rarity<small>Any if none is selected.</small></div><div>${['Normal','Magic','Rare','Unique'].map(q=>{const on=ihHas(r,q);return `<button type="button" class="chip ih-rarity${on?' on':''}" aria-pressed="${on}" data-rarity="${q}">${q}</button>`;}).join(' ')}</div></div>
+    ${r.scope==='Merchant'?`<div class="row"><div class="rl">Highest price<small>Only items sold for this currency. 0 = any price.</small></div><input class="numin" type="number" min="0" step="any" aria-label="Highest price" data-ihr="maxPrice" value="${r.maxPrice||0}"><select aria-label="Price currency" data-ihr="priceCurrency">${[...new Set([...IH_CURRENCIES,r.priceCurrency||'exalted'])].map(c=>`<option${(r.priceCurrency||'exalted')===c?' selected':''}>${esc(c)}</option>`).join('')}</select></div>`:''}
     <input class="matchin" data-ihr="modClauses" value="${esc((r.modClauses||[]).join(', '))}" placeholder="Mods: Life>=25+Resistance>=10, Spirit>=10">
     <div class="row"><div class="rl">Minimum sockets</div><input class="numin" type="number" min="0" max="6" aria-label="Minimum sockets" data-ihr="minSockets" value="${r.minSockets||0}"></div>
     </div>`).join('');
@@ -1551,13 +1558,33 @@ function renderItemHighlights(){
     row.querySelectorAll('[data-ihr]').forEach(el=>el.onchange=()=>{
       const k=el.dataset.ihr;
       if(el.type==='checkbox') r[k]=el.checked;
+      else if(k==='maxPrice') r[k]=Math.max(0,parseFloat(el.value)||0);
       else if(el.type==='number') r[k]=Math.max(0,Math.min(6,parseInt(el.value,10)||0));
-      else if(['itemTypes','rarities','modClauses'].includes(k)) r[k]=el.value.split(',').map(s=>s.trim()).filter(Boolean);
+      else if(['itemTypes','modClauses'].includes(k)) r[k]=el.value.split(',').map(s=>s.trim()).filter(Boolean);
       else r[k]=el.value;
+      if(k==='scope'){ if(r.scope!=='Merchant') r.maxPrice=0; renderItemHighlights(); }
       saveItemHighlights();
+    });
+    row.querySelector('.ih-type').onchange=e=>{
+      const v=e.target.value; r.itemTypes=r.itemTypes||[];
+      if(v&&!r.itemTypes.includes(v)) r.itemTypes.push(v);
+      renderItemHighlights();saveItemHighlights();
+    };
+    row.querySelectorAll('.ih-rarity').forEach(el=>el.onclick=()=>{
+      const q=el.dataset.rarity;
+      r.rarities=ihHas(r,q)?r.rarities.filter(x=>x.toLowerCase()!==q.toLowerCase()):[...(r.rarities||[]),q];
+      renderItemHighlights();saveItemHighlights();
     });
     row.querySelector('.ih-delete').onclick=()=>{ih.rules.splice(+row.dataset.i,1);renderItemHighlights();saveItemHighlights();};
   });
+  $('#ihBelts').onclick=()=>{
+    ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
+    // Turning the feature on must not also start vendor and stash marks the user never asked for.
+    if(!ih.enabled){ ih.enabled=true; ih.highlightNpc=false; ih.highlightStash=false; }
+    ih.highlightMerchant=true;
+    ih.rules.unshift({id:'rule-'+Date.now(),name:'Belt buyer',badge:'Belt',scope:'Merchant',enabled:true,color:'#33ff99',itemTypes:['Belts'],rarities:['Normal'],modClauses:[],minSockets:0,maxPrice:1,priceCurrency:'exalted'});
+    renderItemHighlights();saveItemHighlights();
+  };
   $('#ihAdd').onclick=()=>{
     ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
     ih.rules.push({id:'rule-'+Date.now(),name:'New rule',badge:'Item',scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});

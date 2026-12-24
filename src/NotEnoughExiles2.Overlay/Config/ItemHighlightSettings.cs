@@ -13,7 +13,7 @@ public sealed class ItemHighlightRule
     public string Badge { get; set; } = string.Empty;
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Target panel scope: <c>"Both"</c>, <c>"Npc"</c>, or <c>"Stash"</c>.</summary>
+    /// <summary>Target panel scope: <c>"Both"</c> (vendor and stash), <c>"Npc"</c>, <c>"Stash"</c>, or <c>"Merchant"</c> (player shops).</summary>
     public string Scope { get; set; } = "Both";
 
     public string Color { get; set; } = "#FFD926";
@@ -31,6 +31,11 @@ public sealed class ItemHighlightRule
     public List<string> ModClauses { get; set; } = new();
 
     public int MinSockets { get; set; }
+
+    /// <summary>Highest shop price, in <see cref="PriceCurrency"/> only. Other currencies never match. 0 = any price.</summary>
+    public double MaxPrice { get; set; }
+    /// <summary>Currency as the game writes it in the price note, such as <c>exalted</c>.</summary>
+    public string PriceCurrency { get; set; } = "exalted";
 }
 
 /// <summary>
@@ -43,6 +48,7 @@ public sealed class ItemHighlightSettings
     public bool Enabled { get; set; }
     public bool HighlightNpc { get; set; } = true;
     public bool HighlightStash { get; set; } = true;
+    public bool HighlightMerchant { get; set; } = true;
     public List<ItemHighlightRule> Rules { get; set; } = new();
 
     /// <summary>Create default settings preloaded with PoE2 campaign-friendly presets.</summary>
@@ -135,11 +141,14 @@ public sealed class ItemHighlightSettings
             {
                 "Npc" or "npc" or "NPC" => "Npc",
                 "Stash" or "stash" => "Stash",
+                "Merchant" or "merchant" => "Merchant",
                 _ => "Both",
             };
 
             r.Color = r.Color != null && HexColor.IsMatch(r.Color) ? r.Color.ToUpperInvariant() : "#FFD926";
             r.MinSockets = Math.Clamp(r.MinSockets, 0, 6);
+            r.MaxPrice = double.IsFinite(r.MaxPrice) ? Math.Clamp(r.MaxPrice, 0, 1_000_000) : 0;
+            r.PriceCurrency = r.PriceCurrency?.Trim().ToLowerInvariant() is { Length: > 0 and <= 32 } currency ? currency : "exalted";
 
             r.ItemTypes = SanitizeTerms(r.ItemTypes, 12, 48);
             r.Rarities = SanitizeTerms(r.Rarities, 4, 16);
