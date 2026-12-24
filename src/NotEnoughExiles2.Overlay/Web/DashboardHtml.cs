@@ -949,17 +949,6 @@ internal static class DashboardHtml
             <p class="hint-row">Unidentified uniques show their name and price. All other drops show the price only.</p>
           </div>
 
-          <div class="group" data-part="Highlights">
-            <h3>Vendor, stash &amp; player shop highlights</h3>
-            <div class="row"><div class="rl">Enable item highlights<small>Show matching item borders in vendor, stash and player shop grids</small></div>
-              <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Vendor</div><label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Stash</div><label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Player shops<small>The merchant tabs of other players. Rules can set a highest price.</small></div><label class="sw"><input type="checkbox" data-ih="highlightMerchant"><span class="track"></span><span class="knob"></span></label></div>
-            <button type="button" class="chip" id="ihBelts" title="Marks normal belts for up to 1 exalted in player shops. Change the type, rarity or price in the rule.">+ Belt buyer</button>
-            <div id="ihRules"></div>
-            <button type="button" class="chip" id="ihAdd">+ Add highlight rule</button>
-          </div>
           <div class="group" data-part="On hover">
             <h3>Item tooltips</h3>
             <div class="row"><div class="rl">Show item value on hover<small>A price chip beside the game tooltip in inventory / stash / vendor / reward UIs</small></div>
@@ -1009,6 +998,24 @@ internal static class DashboardHtml
 
       </section>
 
+      <section class="view" data-view="highlights" hidden>
+          <div class="group">
+            <h3>Where to highlight</h3>
+            <div class="row"><div class="rl">Enable item highlights<small>Show matching item borders in vendor, stash and player shop grids</small></div>
+              <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Vendor</div><label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Stash</div><label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Player shops<small>The merchant tabs of other players. Rules can set a highest price.</small></div><label class="sw"><input type="checkbox" data-ih="highlightMerchant"><span class="track"></span><span class="knob"></span></label></div>
+          </div>
+          <div class="group">
+            <h3>Rules</h3>
+            <p class="hint-row">The first matching rule marks the item.</p>
+            <button type="button" class="chip" id="ihBelts" title="Marks normal belts for up to 1 exalted in player shops. Change the type, rarity or price in the rule.">+ Belt buyer</button>
+            <div id="ihRules"></div>
+            <button type="button" class="chip" id="ihAdd">+ Add highlight rule</button>
+          </div>
+      </section>
+
       <section class="view" data-view="console" hidden>
         <div class="logTools">
           <h3 style="flex:1;margin:0">Session output</h3>
@@ -1048,6 +1055,7 @@ const pages=[
   ['console','Console','M2 4h20v16H2zM6 8l4 4-4 4m6 0h6'],
   ['Economy'],
   ['value','Item Value','M3 9l5-6h8l5 6-9 12zM3 9h18M8 9l4 12 4-12-4-6z'],
+  ['highlights','Item Highlights','M3 3h6M3 3v6M21 3h-6m6 0v6M3 21h6m-6 0v-6m18 6h-6m6 0v-6M9 9h6v6H9z','[data-ih="enabled"]'],
   ['stash','Stash & inventory','M3 4h18v16H3zM3 12h18M10 8h4m-4 8h4','[data-sv="enabled"]'],
   ['exchange','Currency Exchange','M3 7h17l-4-4M21 17H4l4 4','[data-ce="enabled"]'],
   ['Mechanics'],
@@ -1246,7 +1254,7 @@ function selectPage(id,title){
   if(search.value){ search.value=''; search.oninput(); }
   if($('#mobileNav').offsetParent) $('#mobileNav').focus();
   else if(document.activeElement===search){ $('.pageTitle').focus({preventScroll:true}); $('.tab.on').scrollIntoView({block:'nearest'}); }
-  if(id==='settings'||id==='value'||id==='guidance'||economyCard||terms) loadSettings();
+  if(id==='settings'||id==='value'||id==='highlights'||id==='guidance'||economyCard||terms) loadSettings();
   if(id==='value') pollPrices();
   if(id==='value') pollWaystone();
   if(id==='landmarks') loadLandmarks();
@@ -1583,7 +1591,7 @@ function renderItemHighlights(){
     if(!ih.enabled){ ih.enabled=true; ih.highlightNpc=false; ih.highlightStash=false; }
     ih.highlightMerchant=true;
     ih.rules.unshift({id:'rule-'+Date.now(),name:'Belt buyer',badge:'Belt',scope:'Merchant',enabled:true,color:'#33ff99',itemTypes:['Belts'],rarities:['Normal'],modClauses:[],minSockets:0,maxPrice:1,priceCurrency:'exalted'});
-    renderItemHighlights();saveItemHighlights();
+    renderItemHighlights();syncMasters();saveItemHighlights();
   };
   $('#ihAdd').onclick=()=>{
     ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
