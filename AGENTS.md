@@ -233,7 +233,7 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
   2026-09-05 league patch shifted it and killed the scan outright. Match `48 39 2D ?? ?? ?? ?? 0F 85`
   only; that leaves ~3 candidate slots which `Bootstrap` disambiguates by validating the chain.
 - AreaInstance: AreaInfo `+0x98` (→ WorldAreas row: Code `+0x00`, Name `+0x08`, both raw UTF-16
-  pointers), AreaLevel `+0xBC`, AreaHash `+0x114`, AwakeEntities std::map `+0x6F0` / Sleeping `+0x700`,
+  pointers), AreaLevel `+0xD0`, AreaHash `+0x114`, AwakeEntities std::map `+0x6F0` / Sleeping `+0x700`,
   TerrainStruct `+0x8D0` (inline, not a pointer; walkable `+0xD0`, BytesPerRow `+0x130`).
   The entity-map/player/terrain/ServerData block shifted +0x10 in the 2026-09-05 league patch, but the
   **header moved the other way (-0x08)** — do not assume one uniform shift. `+0xA0` still holds a valid
