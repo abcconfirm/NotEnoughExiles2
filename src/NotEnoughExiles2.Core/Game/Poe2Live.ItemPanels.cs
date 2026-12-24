@@ -10,14 +10,16 @@ public sealed partial class Poe2Live
         string? BaseName, int Sockets, IReadOnlyList<ItemModInfo> Mods, string? Art = null, int Stack = 1,
         int? ItemLevel = null, string? PriceNote = null);
     public readonly record struct UiItemSlot(UiItemPanelKind Panel, nint Element, ItemDetails Item, float X, float Y, float W, float H, bool InViewport = true);
-    public sealed record ItemPanelScan(IReadOnlyList<UiItemSlot> Slots, bool Complete);
+    /// <summary>A closed shop tab with the items the game already holds for it.</summary>
+    public readonly record struct UiShopTab(nint Button, nint Page, float X, float Y, float W, float H, IReadOnlyList<ItemDetails> Items);
+    public sealed record ItemPanelScan(IReadOnlyList<UiItemSlot> Slots, bool Complete, IReadOnlyList<UiShopTab>? ShopTabs = null);
 
     // Reuse the shared current item-slot offsets and inspection reader (PR #17).
     public IReadOnlyList<UiItemSlot> ReadOpenItemPanels(nint inGameState, float winW, float winH, CancellationToken ct = default)
         => ScanOpenItemPanels(inGameState, winW, winH, false, false, true, ct).Slots;
 
     public ItemPanelScan ScanOpenItemPanels(nint inGameState, float winW, float winH, bool valuation,
-        bool includeInventory, bool inspectMods, CancellationToken ct = default)
+        bool includeInventory, bool inspectMods, CancellationToken ct = default, bool shopTabs = false)
     {
         var root = Ptr(inGameState + Poe2.InGameState.UiRoot);
         if (root == 0 || winW <= 0 || winH <= 0) return new([], false);
@@ -124,24 +126,115 @@ public sealed partial class Poe2Live
                 if (!inViewport && !inspectMods) continue;
                 if (!itemCache.TryGetValue(r.Item, out var details))
                 {
-                    var metadata = ReadMetadata(r.Item);
-                    if (!metadata.StartsWith("Metadata/Items/", StringComparison.Ordinal)) continue;
-                    var (rarity, art, identified, name) = ReadIdentityFromItem(r.Item);
-                    var inspection = inspectMods && kind != UiItemPanelKind.Inventory ? InspectItem(r.Item, identified) : null;
-                    var mods = inspection?.Affixes.Select(a => new ItemModInfo(a.Id, a.Values,
-                        ItemModTranslator.Shared.RenderMod(a.Id, a.Values), a.Kind)).ToArray() ?? [];
-                    var stack = 1;
-                    if (valuation && ResolveComponent(r.Item, "Stack") is var stackComp && stackComp != 0 &&
-                        _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out var count) && count > 0) stack = count;
-                    details = new ItemDetails(r.Item, rarity, identified, metadata, name, inspection?.SocketCount ?? 0, mods, art, stack,
-                        inspection?.ItemLevel, kind == UiItemPanelKind.Merchant && ResolveComponent(r.Item, "Base") is var priced && priced != 0
-                            ? ReadStdWString(priced + Poe2.BaseComponent.PriceNote) : null);
-                    itemCache[r.Item] = details;
+                    if (ReadPanelItem(r.Item, kind, valuation, inspectMods) is not { } read) continue;
+                    itemCache[r.Item] = details = read;
                 }
                 result.Add(new UiItemSlot(kind, r.Element, details, r.X, r.Y, r.W, r.H, inViewport));
             }
         }
-        return new(result, complete);
+        return new(result, complete, shopTabs && shops.Count > 0 ? ReadClosedShopTabs(shops, children, winW, winH, inspectMods, ct) : null);
+    }
+
+    private ItemDetails? ReadPanelItem(nint item, UiItemPanelKind kind, bool valuation, bool inspectMods)
+    {
+        var metadata = ReadMetadata(item);
+        if (!metadata.StartsWith("Metadata/Items/", StringComparison.Ordinal)) return null;
+        var (rarity, art, identified, name) = ReadIdentityFromItem(item);
+        var inspection = inspectMods && kind != UiItemPanelKind.Inventory ? InspectItem(item, identified) : null;
+        var mods = inspection?.Affixes.Select(a => new ItemModInfo(a.Id, a.Values,
+            ItemModTranslator.Shared.RenderMod(a.Id, a.Values), a.Kind)).ToArray() ?? [];
+        var stack = 1;
+        if (valuation && ResolveComponent(item, "Stack") is var stackComp && stackComp != 0 &&
+            _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out var count) && count > 0) stack = count;
+        return new ItemDetails(item, rarity, identified, metadata, name, inspection?.SocketCount ?? 0, mods, art, stack,
+            inspection?.ItemLevel, kind == UiItemPanelKind.Merchant && ResolveComponent(item, "Base") is var priced && priced != 0
+                ? ReadStdWString(priced + Poe2.BaseComponent.PriceNote) : null);
+    }
+
+    private readonly Dictionary<nint, (ItemDetails Item, long ReadAt)> _shopItems = new();
+
+    private List<UiShopTab> ReadClosedShopTabs(HashSet<nint> shops, Dictionary<nint, List<nint>> children, float winW, float winH,
+        bool inspectMods, CancellationToken ct)
+    {
+        var tabs = new List<UiShopTab>();
+        var watch = Stopwatch.StartNew();
+        var now = Environment.TickCount64;
+        if (_shopItems.Count > 8000) _shopItems.Clear();
+        var queue = new Queue<nint>(shops);
+        while (queue.Count > 0)
+        {
+            var host = queue.Dequeue();
+            if (!children.TryGetValue(host, out var kids)) continue;
+            foreach (var kid in kids) queue.Enqueue(kid);
+            foreach (var (page, button) in TabEntries(host))
+            {
+                if (IsVisible(page) || !TryShopTabRect(button, page, winW, winH, out var x, out var y, out var w, out var h)) continue;
+                var items = new List<ItemDetails>();
+                var level = new List<nint> { page };
+                for (var depth = 0; depth < 4 && level.Count > 0; depth++)
+                {
+                    var next = new List<nint>();
+                    foreach (var parent in level)
+                    {
+                        if (!ChildSpan(parent, out var first, out var count) || count > 1024) continue;
+                        for (var i = 0; i < count; i++)
+                        {
+                            if (ct.IsCancellationRequested) return tabs;
+                            var el = Ptr(first + (nint)(i * 8));
+                            if (el == 0) continue;
+                            // Big shops do not fit one scan. Cached items let every later scan get further.
+                            var slow = watch.ElapsedMilliseconds >= 200;
+                            var item = Ptr(el + Poe2.Ritual.TileSlotItem);
+                            if (!_shopItems.TryGetValue(item, out var known) || (!slow && now - known.ReadAt > 10_000))
+                            {
+                                if (slow) continue;
+                                item = TileItem(el);
+                                if (item == 0) { next.Add(el); continue; }
+                                if (ReadPanelItem(item, UiItemPanelKind.Merchant, false, inspectMods) is not { } read) continue;
+                                _shopItems[item] = known = (read, now);
+                            }
+                            items.Add(known.Item);
+                        }
+                    }
+                    level = next;
+                }
+                if (items.Count > 0) tabs.Add(new(button, page, x, y, w, h, items));
+            }
+        }
+        return tabs;
+    }
+
+    /// <summary>Page and button of every tab, or nothing unless all entries really belong to this window.</summary>
+    private List<(nint Page, nint Button)> TabEntries(nint host)
+    {
+        var entries = new List<(nint, nint)>();
+        var first = Ptr(host + Poe2.TabHost.Tabs);
+        if (first == 0 || !_reader.TryReadStruct<nint>(host + Poe2.TabHost.Tabs + 8, out var last)) return entries;
+        var size = (long)last - (long)first;
+        if (size <= 0 || size % Poe2.TabHost.EntrySize != 0 || size / Poe2.TabHost.EntrySize > 256) return entries;
+        bool Belongs(nint el) => el != 0 && Ptr(el + Poe2.UiElement.Self) == el &&
+            Ptr(Ptr(el + Poe2.UiElement.Parent) + Poe2.UiElement.Parent) == host;
+        for (nint at = first; at < last; at += Poe2.TabHost.EntrySize)
+        {
+            var page = Ptr(at + Poe2.TabHost.EntryPage);
+            var button = Ptr(at + Poe2.TabHost.EntryButton);
+            if (!Belongs(page) || !Belongs(button)) return [];
+            entries.Add((page, button));
+        }
+        return entries;
+    }
+
+    /// <summary>Visible part of a closed tab's button. False once the tab is open, scrolled away or gone.</summary>
+    public bool TryShopTabRect(nint button, nint page, float winW, float winH, out float x, out float y, out float w, out float h)
+    {
+        x = y = w = h = 0;
+        if (!IsUiElementLive(button) || Ptr(page + Poe2.UiElement.Self) != page || IsVisible(page) ||
+            !TryUiElementRect(button, winW, winH, out x, out y, out w, out h) ||
+            !TryUiElementRect(Ptr(button + Poe2.UiElement.Parent), winW, winH, out var barX, out _, out var barW, out _)) return false;
+        var right = MathF.Min(x + w, barX + barW); // a long tab bar scrolls inside its own frame
+        x = MathF.Max(x, barX);
+        w = right - x;
+        return float.IsFinite(w) && float.IsFinite(h) && w >= 8 && h > 2;
     }
 
     private bool SlotCenterVisible(nint element, nint root, float cx, float cy, float slotArea, float winW, float winH,

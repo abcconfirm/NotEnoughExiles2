@@ -553,6 +553,15 @@ public static class Poe2
         public const int NameWString = UiElement.Text;  // visible row's kid[0]: inline std::wstring "<count>x <name>" — always the generic Text field; keep it derived so it can't drift apart from it.
     }
 
+    /// <summary>Tabbed item window (player shop). The game keeps the pages of closed tabs filled but hidden.</summary>
+    public static class TabHost
+    {
+        public const int Tabs = 0x350;    // ✓ 2026-12-24 StdVector of entries: page and button of every tab, in screen order
+        public const int EntrySize = 0xB0; // ✓
+        public const int EntryPage = 0x00; // ✓ UiElement, visible only for the open tab
+        public const int EntryButton = 0x08; // ✓ UiElement in the tab bar
+    }
+
     /// <summary>Steam 27464856. Resolved the hovered Ange NPC and cleared on moving to UI.</summary>
     public static class MouseOver
     {

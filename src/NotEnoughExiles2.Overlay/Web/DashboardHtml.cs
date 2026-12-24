@@ -1005,7 +1005,7 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Vendor</div><label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Stash</div><label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Player shops<small>The merchant tabs of other players. Rules can set a highest price.</small></div><label class="sw"><input type="checkbox" data-ih="highlightMerchant"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Player shops<small>The merchant tabs of other players. Closed tabs with matches get a border and the number of matches. Rules can set a highest price.</small></div><label class="sw"><input type="checkbox" data-ih="highlightMerchant"><span class="track"></span><span class="knob"></span></label></div>
           </div>
           <div class="group">
             <h3>Rules</h3>

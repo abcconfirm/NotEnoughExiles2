@@ -498,6 +498,8 @@ Check(!ShopHit(belt with { PriceNote = "~b/o 2 exalted" }) && !ShopHit(belt with
     !ShopHit(belt with { Rarity = Poe2Live.Rarity.Magic }) && !ShopHit(belt with { Metadata = "Metadata/Items/Rings/FourRing3" }),
     "Belt rule rejects higher or unreadable prices, other currencies, rarities and types");
 Check(!ShopHit(belt, UiItemPanelKind.Stash) && !ShopHit(belt, UiItemPanelKind.Npc), "Shop rules stay in player shops");
+Check(NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.EvaluateTab([belt with { PriceNote = null }, belt, belt], shop)?.Badge == "2" &&
+    NotEnoughExiles2.Overlay.Items.ItemHighlightEvaluator.EvaluateTab([belt with { PriceNote = null }], shop) == null, "Closed shop tab shows its number of matches");
 shop.Rules[0].Scope = "Both"; shop.Rules[0].MaxPrice = 0;
 Check(!ShopHit(belt) && ShopHit(belt, UiItemPanelKind.Stash), "Existing vendor and stash rules do not spread to player shops");
 shop.Rules[0].Scope = "Merchant"; shop.HighlightMerchant = false;

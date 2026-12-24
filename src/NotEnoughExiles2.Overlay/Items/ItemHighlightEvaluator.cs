@@ -44,6 +44,13 @@ public static class ItemHighlightEvaluator
         return null;
     }
 
+    /// <summary>Marks a closed shop tab in the color of its first match, with the number of matching items.</summary>
+    public static ItemHighlightMatch? EvaluateTab(IReadOnlyList<Poe2Live.ItemDetails> items, ItemHighlightSettings? settings)
+    {
+        var matches = items.Select(i => Evaluate(i, UiItemPanelKind.Merchant, settings)).OfType<ItemHighlightMatch>().ToArray();
+        return matches.Length == 0 ? null : matches[0] with { Badge = matches.Length.ToString(CultureInfo.InvariantCulture) };
+    }
+
     private static bool ScopeMatches(string? scope, UiItemPanelKind panel) => scope switch
     {
         "Npc" or "npc" or "NPC" => panel == UiItemPanelKind.Npc,

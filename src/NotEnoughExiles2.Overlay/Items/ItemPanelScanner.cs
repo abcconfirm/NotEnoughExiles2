@@ -69,7 +69,8 @@ internal sealed class ItemPanelScanner : IDisposable
                 var waystones = waystoneOn ? new WaystoneSnapshot([], true) : WaystoneSnapshot.Empty;
                 if (MapPanelPolicy.ShouldScanOpenPanels(items, indicators.PotentialItemPanel))
                 {
-                    var scan = _reader.ScanOpenItemPanels(state, width, height, value, true, highlight || waystoneOn, ct);
+                    var scan = _reader.ScanOpenItemPanels(state, width, height, value, true, highlight || waystoneOn, ct,
+                        shopTabs: highlight && settings.HighlightMerchant);
                     foreach (var slot in scan.Slots)
                         if (slot.Panel != UiItemPanelKind.Unknown && slot.InViewport &&
                             !panelAnchors.Any(a => a.Kind == slot.Panel))
@@ -104,6 +105,10 @@ internal sealed class ItemPanelScanner : IDisposable
                         marks.Add(new(slot.Element, slot.Item.ItemAddr, slot.X, slot.Y, slot.W, slot.H, highlightMatch.Badge, highlightMatch.Color));
                         if (marks.Count >= MaxMarks) break;
                     }
+                    if (highlight)
+                        foreach (var tab in scan.ShopTabs ?? [])
+                            if (ItemHighlightEvaluator.EvaluateTab(tab.Items, settings) is { } tabMatch)
+                                marks.Add(new(tab.Button, tab.Page, tab.X, tab.Y, tab.W, tab.H, tabMatch.Badge, tabMatch.Color) { ShopTab = true });
                     if (value)
                     {
                         Func<Poe2Live.ItemDetails, PriceResult?> priceOf = item =>
@@ -221,7 +226,12 @@ internal sealed class ItemPanelScanner : IDisposable
         _nextValidation = now + 120;
         var visible = new List<ItemSlotHighlight>();
         foreach (var mark in frame.Marks)
-            if (renderReader.ItemSlotStillVisible(mark.Element, mark.Item) &&
+            if (mark.ShopTab)
+            {
+                if (renderReader.TryShopTabRect(mark.Element, mark.Item, width, height, out var tx, out var ty, out var tw, out var th))
+                    visible.Add(mark with { X = tx, Y = ty, W = tw, H = th });
+            }
+            else if (renderReader.ItemSlotStillVisible(mark.Element, mark.Item) &&
                 renderReader.TryUiElementRect(mark.Element, width, height, out var x, out var y, out var w, out var h) &&
                 float.IsFinite(w) && float.IsFinite(h) && w > 2 && h > 2 && x >= 0 && y >= 0 && x + w <= width && y + h <= height)
                 visible.Add(mark with { X = x, Y = y, W = w, H = h });
