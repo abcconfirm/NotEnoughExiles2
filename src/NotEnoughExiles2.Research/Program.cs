@@ -1745,9 +1745,9 @@ static int RunInfo(ProcessHandle process, MemoryReader reader)
         if (c == 0) continue;
         var nm0x1B0 = reader.ReadStringUtf16(c + 0x1B0, 32);
         var nmStd = ReadStdWString(reader, c + 0x1B0);
-        reader.TryReadStruct<int>(c + 0x204, out var lvl204);
-        reader.TryReadStruct<byte>(c + 0x204, out var lvlByte);
-        Console.WriteLine($"  [{compName}] @0x{c:X}  name@0x1B0(raw)='{nm0x1B0}' (std)='{nmStd}'  lvl@0x204 int={lvl204} byte={lvlByte}");
+        reader.TryReadStruct<int>(c + Poe2.PlayerComponent.Level, out var lvl204);
+        reader.TryReadStruct<byte>(c + Poe2.PlayerComponent.Level, out var lvlByte);
+        Console.WriteLine($"  [{compName}] @0x{c:X}  name@0x1B0(raw)='{nm0x1B0}' (std)='{nmStd}'  lvl@0x{Poe2.PlayerComponent.Level:X} int={lvl204} byte={lvlByte}");
     }
 
     // Camera: InGameState+Camera -> Camera; Zoom @ +0x528. Dump +0x000..+0x160 to spot the 4x4 matrix.

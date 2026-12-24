@@ -213,7 +213,7 @@ public sealed class Poe2Atlas
     }
 
     private readonly object _nodeLock = new(); // ReadNodes is called from both the tick + API threads
-    private readonly byte[] _nodeBuf = new byte[0x360]; // single-read scratch covering UiElement + AtlasNode fields (0x000..0x35F)
+    private readonly byte[] _nodeBuf = new byte[0x368]; // single-read scratch covering UiElement + AtlasNode fields up to Current
     private byte[] _childPtrBuf = Array.Empty<byte>();  // reusable bulk-read buffer for canvas children vector
     private nint _nodeVtable;    // cached atlas-node element class vtable
     private nint _nodeCanvas;    // cached parent container holding the node elements
@@ -319,7 +319,7 @@ public sealed class Poe2Atlas
         {
             var el = (nint)BitConverter.ToInt64(_childPtrBuf, i * 8);
             if (!IsCanon(el)) continue;
-            // Single ReadProcessMemory call per node (0x360 bytes) instead of 14 separate syscalls.
+            // Single ReadProcessMemory call per node instead of 14 separate syscalls.
             if (_reader.TryReadBytes(el, buf) < buf.Length) continue;
             var vtable = (nint)BitConverter.ToInt64(buf, 0);
             if (vtable != _nodeVtable || (nint)BitConverter.ToInt64(buf, Poe2.UiElement.Self) != el) continue;
@@ -525,12 +525,10 @@ public sealed class Poe2Atlas
     private List<string> BadgeContentsNoLock(nint el)
     {
         var result = new List<string>();
-        var n0 = Ptr(Ptr(el + Poe2.UiElement.Children));           // node[0]
-        if (n0 == 0) return result;
-        var n00 = Ptr(Ptr(n0 + Poe2.UiElement.Children));          // node[0][0] = content-badge container
-        if (n00 == 0) return result;
-        var begin = Ptr(n00 + Poe2.UiElement.Children);
-        if (begin == 0 || !_reader.TryReadStruct<nint>(n00 + Poe2.UiElement.ChildrenEnd, out var end)) return result;
+        var badges = ChildAt(ChildAt(el, 1), 0);                   // node[1][0] = content-badge container (✓ live 2026-12-24)
+        if (badges == 0) return result;
+        var begin = Ptr(badges + Poe2.UiElement.Children);
+        if (begin == 0 || !_reader.TryReadStruct<nint>(badges + Poe2.UiElement.ChildrenEnd, out var end)) return result;
         var count = ((long)end - (long)begin) / 8;
         if (count is <= 0 or > 64) return result;
         for (long i = 0; i < count; i++)
@@ -750,7 +748,7 @@ public sealed class Poe2Atlas
             }
         }
 
-        // CONTENT BADGES (node[0][0] children, +0x2C8 → "[Code|Display]"): the boss-TIER badge "Deadly Map
+        // CONTENT BADGES (node[1][0] children, +0x2C8 → "[Code|Display]"): the boss-TIER badge "Deadly Map
         // Boss" and any other per-node content the headline collapses. Always read (a node can have a badge
         // with a null +0x310 row), de-duped against the headline/mechanic tags above.
         foreach (var bc in BadgeContentsNoLock(el))

@@ -242,7 +242,7 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
 - Entity: Details `+0x08`, ComponentList `+0x10`; component map via ComponentLookUp StdBucket.
   Rarity = ObjectMagicProperties `+0x144`; hostility = Positioned.Reaction `+0x1E0` (friendly = bit
   pattern `(b&0x7F)==1`); grid = Render world `+0x138` / 10.87; Life HP `+0x1A8` / Mana `+0x1F8` / ES
-  `+0x230`; Player name `+0x1B0`, level `+0x204`.
+  `+0x230`; Player name `+0x1B0`, level `+0x20C`.
 - Map UI: UiRoot `InGameState +0x300`; Camera `+0x378`; MouseOver host `+0x310`. UiElement Self `+0x08`,
   Children `+0x10` (both UNCHANGED), but **everything after Children shifted -0x18** in the 2026-09-05
   league patch: Flags `+0x168` (visible = bit `0x0B`), RelativePos `+0x100`, LocalScaleMul `+0x118`,

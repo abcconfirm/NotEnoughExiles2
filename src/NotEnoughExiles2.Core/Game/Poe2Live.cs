@@ -234,7 +234,7 @@ public sealed partial class Poe2Live
         return c == 0 ? "" : ReadStdWString(c + Poe2.PlayerComponent.Name);
     }
 
-    /// <summary>Local character level (byte @ Player+0x204).</summary>
+    /// <summary>Local character level (byte).</summary>
     public int PlayerLevel(nint localPlayer)
     {
         var c = PlayerComp(localPlayer);

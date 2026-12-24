@@ -157,7 +157,7 @@ public static class Poe2
     public static class PlayerComponent
     {
         public const int Name  = 0x1B0; // ✓ StdWString
-        public const int Level = 0x204; // ✓ byte (low byte of a u32 slot)
+        public const int Level = 0x20C; // ✓ live 2026-12-24, byte (was 0x204, now an attribute value)
         public const int ClassRow = 0x1A8; // candidate, local player only, not verified for remote players
     }
 
@@ -659,10 +659,10 @@ public static class Poe2
         public const int State       = 0x357; // low nibble, verified against the Atlas map preview
         public const int Biome       = 0x356;
         public const int MapNodeId   = 0x358; // node index, which can repeat across regions
-        public const int Current     = 0x35C; // set on the Atlas node showing the player marker
-        public const int ContentVec  = 0x388; // Steam 27464856: pairs of 32-bit stat IDs and values
-        // Player hideouts only, from GameHelper2 (2026-12-21), not yet seen live. +0x3D8 holds the owner: never read it.
-        public const int HideoutReward     = 0x3F8; // EndgamePlayerHideoutRewards row pointer
+        public const int Current     = 0x364; // ✓ live 2026-12-24 (was 0x35C), set on the Atlas node showing the player marker
+        public const int ContentVec  = 0x390; // ✓ live 2026-12-24 (was 0x388), pairs of 32-bit stat IDs and values
+        // Player hideouts only, from GameHelper2 (2026-12-21), not yet seen live. The owner is close by, at about +0x3E0: never read it.
+        public const int HideoutReward     = 0x400; // EndgamePlayerHideoutRewards row pointer (was 0x3F8, moved with the fields above, not seen live)
         public const int HideoutRewardName = 0x1E;  // within the row: unaligned pointer to the localized UTF-16 name
 
         /// <summary>Alternate node-DATA model (GameHelper2): <c>*(*(node+0x10)+0x20)</c> → a struct with
