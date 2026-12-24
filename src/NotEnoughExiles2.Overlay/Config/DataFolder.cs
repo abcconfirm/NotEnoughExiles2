@@ -15,7 +15,7 @@ public static class DataFolder
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name, "webview");
 #else
     public static string Root { get; } = AppContext.BaseDirectory;
-    public static string WebView { get; } = Path.Combine(RadarSettings.ConfigDirectory, "webview");
+    public static string WebView => Path.Combine(RadarSettings.ConfigDirectory, "webview"); // not in the initializer: RadarSettings needs Root first
 #endif
 
     /// <summary>Creates the folder on first use and copies the settings that older versions kept next to
