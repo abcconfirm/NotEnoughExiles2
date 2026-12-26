@@ -49,6 +49,16 @@ internal static class CruxPlannerTests
             Graph([0, 1, 10], [0, 20]));
         check(Order(locked) == "20:1/1" && locked.Unreachable == 1, "Finished maps are no shortcut, finished Crux nodes are ignored");
 
+        var progress = new CruxPlanner.Memory();
+        var routes = Graph([0, 1, 10], [2, 20]);
+        var before = progress.Solve([Map(0, true), Map(1), Map(2, true), Crux(10), Crux(20), Crux(30, open: true)], routes);
+        check(before.Stops.Any(s => s.Grid.X == 10 && s.Maps.Count == 2), "Two-map Crux route before completion");
+        var after = progress.Solve([Crux(10, done: Poe2Atlas.IsCompleted(0x1F))], routes);
+        check(Order(after) == "30:0/1 20:1/2" && after.Unreachable == 0,
+            "Extra flags on a completed Crux retire its route and preserve the ready and one-map stops");
+        check(Poe2Atlas.IsCompleted(0x03) && Poe2Atlas.IsCompleted(0x07) && !Poe2Atlas.IsCompleted(0x10) &&
+            !Poe2Atlas.IsCompleted(0x11) && !Poe2Atlas.IsCompleted(0x02), "Atlas completion requires both low bits");
+
         var tie = CruxPlanner.Solve([Map(0, true), Map(1, kind: "Citadel"), Map(2), Map(3, content: true), Crux(10)],
             Graph([0, 1, 10], [0, 2, 10], [0, 3, 10]));
         check(tie.Stops[0].Path[1] == (3, 0), "Equal routes prefer content and avoid hard boss maps");

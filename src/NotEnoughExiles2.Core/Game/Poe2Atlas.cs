@@ -40,6 +40,9 @@ public sealed class Poe2Atlas
     public const string CruxKind = "Crux";
     public const string CruxReadyKind = "Crux ready";
 
+    // Completed nodes can carry additional flags, including 0x1F on a finished Crux.
+    public static bool IsCompleted(byte flags) => (flags & 0x03) == 0x03;
+
     /// <summary>Kind of an unfinished Crux of Nothingness, or null for any other node. "Ready" means a finished
     /// map leads to it: an Audience with the King reveals it there, or it is revealed and can be run.</summary>
     public static string? CruxState(string code, bool accessible, bool completed) =>
@@ -342,7 +345,7 @@ public sealed class Poe2Atlas
             var uiFlags = BitConverter.ToUInt32(buf, Poe2.UiElement.Flags);
             var visible = ((uiFlags >> Poe2.UiElement.FlagVisibleBit) & 1) != 0;
             var accessible = state is 1 or 2;
-            var completed = state == 3;
+            var completed = IsCompleted(flags);
             // Resolved (cached): map names and rolled content tags.
             // Budget-limited per call so the first read doesn't hitch the tick; fills in over a few calls.
             // A hideout without a tag yet is read again: its reward may load after the node.
