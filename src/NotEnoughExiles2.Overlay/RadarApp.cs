@@ -109,17 +109,10 @@ public sealed class RadarApp : IDisposable
     }
     private volatile RuneRender _runeRender = RuneRender.Closed;
 
-    // ── Currency Exchange (Kalguur market) order-book depth: same lock-free published-record idiom as
-    //    Runeforge. Built on the world thread (panel read + ladder aggregation), read by the render thread.
-    //    ExchangeRow is defined in RenderContext.cs so the ctx can carry it directly. ──
-    private sealed record ExchangeRender(bool Open, IReadOnlyList<ExchangeRow> Offered, IReadOnlyList<ExchangeRow> Wanted,
-        string Summary, int HaveQty, string FillNote, float PanelX, float PanelY, bool Collapsed,
-        ExchangeAnalysis? Analysis = null) // Offered/Wanted are display-capped; Analysis holds full-ladder fill/depth/history
-    {
-        public static readonly ExchangeRender Closed = new(false, Array.Empty<ExchangeRow>(), Array.Empty<ExchangeRow>(), "", 0, "", 0f, 0f, false);
-    }
-    private volatile ExchangeRender _exchangeRender = ExchangeRender.Closed;
-    private IReadOnlyList<ExchangeHistoryEntry> _exchangeHistory = Array.Empty<ExchangeHistoryEntry>(); // world thread only
+    // ── Currency Exchange: cheapest orb for the selected item. Built on the world thread, read by the render thread. ──
+    private sealed record ExchangeRender(ExchangeAdvice Advice, float PanelX, float PanelY);
+    private volatile ExchangeRender? _exchangeRender;            // null = closed
+    private readonly ExchangeAdvisor _exchangeAdvisor = new();   // world thread only
     private sealed record BattlefieldRender(uint AreaHash, BattlefieldAdvisor.Plan Plan);
     private volatile BattlefieldRender? _battlefieldRender;
     private long _nextBattlefieldRead;
@@ -980,8 +973,7 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_ritualRender, RitualRender.Closed)) _ritualRender = RitualRender.Closed;
         _ritualShop = null;
         _nextRitualScanUtc = DateTime.MinValue;
-        if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
-        _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
+        _exchangeRender = null;
         _battlefieldRender = null;
         _buffs = null;
         _nextBattlefieldRead = 0;
@@ -1041,53 +1033,29 @@ public sealed class RadarApp : IDisposable
         return true;
     }
 
-    /// <summary>Publish available stock and a whole-lot estimate using the game's I Want / I Have order.
+    /// <summary>Publish which orb buys the selected item cheapest.
     /// Returns whether this tick read the panel and the resolved panel element (0 when closed) so the
     /// panel monitor can reuse the same-tick observation instead of probing the exchange twice.</summary>
     private (bool Read, nint Panel) UpdateCurrencyExchange(nint inGameState)
     {
-        var cfg = _settings.CurrencyExchange;
-        if (!cfg.Enabled)
+        if (!_settings.CurrencyExchange.Enabled)
         {
-            _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
-            if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
+            _exchangeRender = null;
             return (false, 0);
         }
         var scanNow = DateTime.UtcNow;
         if (scanNow < _nextExchangeScanUtc) return (false, 0);
         _nextExchangeScanUtc = scanNow.AddMilliseconds(1000);
         var book = _exchange.Read(inGameState);
-        if (!book.Open)
+        if (!book.Open || book.WantName.Length == 0)
         {
-            _exchangeHistory = Array.Empty<ExchangeHistoryEntry>();
-            if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
-            return (true, 0);
+            _exchangeRender = null;
+            return (true, book.PanelAddr);
         }
-
-        // Untrimmed ladders (64-tier cap) feed fill/depth; MaxRows caps only displayed rows per side.
-        var offered = ExchangeGuide.Ladder(book.Offered, reverse: false, 64);
-        var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, 64);
-        var summary = ExchangeGuide.Summary(offered, wanted);
-        var haveQty = book.HaveQty;
-        // No reliable ordered Have/Want name fields are recorded, so no directional reference is resolved;
-        // legacy cross-rate settings stay loadable but never drive live guesses, spreads, profit or markers.
-        var analysis = ExchangeArbitrage.Analyze(offered, wanted, haveQty, arbitrageEnabled: false, minSpreadPct: 0,
-            reference: ExchangeReference.Disabled);
-        var historyEntry = new ExchangeHistoryEntry(scanNow, haveQty, analysis.FillText, analysis.Fill.Status,
-            analysis.BestRate, analysis.BestStock, analysis.OfferedDepth, analysis.WantedBestRate, analysis.WantedDepth);
-        _exchangeHistory = ExchangeGuide.Remember(_exchangeHistory, historyEntry);
-        analysis = analysis with { History = _exchangeHistory };
-        var fillNote = analysis.FillText;
-        var visibleOffered = ExchangeGuide.Visible(offered, cfg.MaxRows);
-        var visibleWanted = ExchangeGuide.Visible(wanted, cfg.MaxRows);
-        // Pin anchor: the exchange panel's screen rect (read live on its own element) so the renderer can
-        // place the card at the panel's top-left. Falls back to (0,0) → renderer uses its default corner.
-        float panelX = 0f, panelY = 0f;
-        if (book.PanelAddr != 0 && _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var px, out var py, out _, out _))
-        { panelX = px; panelY = py; }
-
-        _exchangeRender = new ExchangeRender(true, visibleOffered, visibleWanted, summary, haveQty, fillNote,
-            panelX, panelY, _settings.CurrencyExchange.Collapsed, analysis);
+        var advice = _exchangeAdvisor.Update(book, _priceBook.PairPrices(book.WantName), scanNow);
+        // Without a panel rect the renderer uses its default corner.
+        _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var panelX, out var panelY, out _, out _);
+        _exchangeRender = new ExchangeRender(advice, panelX, panelY);
         return (true, book.PanelAddr);
     }
 
@@ -1756,8 +1724,7 @@ public sealed class RadarApp : IDisposable
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
-            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
-            ExchangeAnalysis: ex.Open ? ex.Analysis : null,
+            Exchange: ex?.Advice,
             ReadCount: _reader.ReadCount + _readerRender.ReadCount + _readerApi.ReadCount,
             ReadBytes: _reader.BytesRead + _readerRender.BytesRead + _readerApi.BytesRead,
             FailedReads: _reader.FailedReads + _readerRender.FailedReads + _readerApi.FailedReads,
@@ -1851,17 +1818,10 @@ public sealed class RadarApp : IDisposable
             Monoliths: monoliths,
             ShowMonolithPanel: !rr.Open && _settings.Monoliths.ShowPanel,
             MonolithPanelCollapsed: _settings.Monoliths.PanelCollapsed,
-            // Currency Exchange order-book depth panel (screen-space; only when the exchange panel is open).
-            // RenderContext can't reference the private ExchangeRender record, so pass its pieces.
-            ExchangeOpen: ex.Open,
-            ExchangeOffered: ex.Open ? ex.Offered : null,
-            ExchangeWanted: ex.Open ? ex.Wanted : null,
-            ExchangeSummary: ex.Open ? ex.Summary : null,
-            ExchangeHaveQty: ex.Open ? ex.HaveQty : 0,
-            ExchangeFillNote: ex.Open ? ex.FillNote : null,
-            ExchangePanelX: ex.Open ? ex.PanelX : 0f,
-            ExchangePanelY: ex.Open ? ex.PanelY : 0f,
-            ExchangeCollapsed: ex.Open && ex.Collapsed,
+            Exchange: ex?.Advice,
+            ExchangePanelX: ex?.PanelX ?? 0f,
+            ExchangePanelY: ex?.PanelY ?? 0f,
+            ExchangeCollapsed: _settings.CurrencyExchange.Collapsed,
             BattlefieldPlan: worldFresh && _battlefieldRender is { } battlefield && battlefield.AreaHash == _areaHash
                 && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
             Expedition: rr.Open ? null : expOverlay,
@@ -2043,8 +2003,7 @@ public sealed class RadarApp : IDisposable
         var runeforgeRead = UpdateRuneforge(inGameState, grand, player);
         UpdateBattlefield(inGameState, areaHash);
 
-        // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
-        // Book.Closed without resolving). Publishes its own _exchangeRender bundle.
+        // Currency Exchange advice — cheap when the panel is closed. Publishes its own _exchangeRender bundle.
         var exchangeObserved = UpdateCurrencyExchange(inGameState);
 
         // Publish the panel-open snapshot for the render thread (fast visibility checks run here).
@@ -2188,7 +2147,7 @@ public sealed class RadarApp : IDisposable
         var focused = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         var suppressed = GuidedPlay.IsSuppressed(focused, _atlasRender.Open, _gamePanels.Open,
             ritualRewardsOpen: _ritualRender.Open || _ritualShop != null,
-            runeforgeOpen: _runeRender.Open, currencyExchangeOpen: _exchangeRender.Open);
+            runeforgeOpen: _runeRender.Open, currencyExchangeOpen: _exchangeRender != null);
         var inMap = MapGrindTracker.ClassifyArea(areaCode) == GrindAreaKind.Map;
         // The unfiltered candidates: a finished boss room leaves the cleaned list as soon as the boss dies.
         var bossRooms = settings.Enabled && inMap

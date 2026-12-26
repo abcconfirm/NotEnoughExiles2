@@ -265,8 +265,7 @@ public sealed class RadarSettings
     public ItemHighlightSettings ItemHighlight { get; set; } = ItemHighlightSettings.CreateDefault();
     public RareScoringSettings RareScoring { get; set; } = new();
 
-    // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
-    //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
+    // ── Currency Exchange: which orb buys the selected item cheapest. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
 
     // Opt-in advisor reads the open Favours page and plans against one tribute balance.
@@ -550,21 +549,11 @@ public sealed class MonolithSettings
     public float PanelMaxDistance { get; set; } = 0f;    // 0 = every monolith in the area; else only within N grid
 }
 
-/// <summary>
-/// Currency Exchange (Kalguur market) order-book overlay: when the exchange panel is open, draws a
-/// compact neutral card with the offered ladder depth and whole-lot fill for the actual in-game
-/// quantity; the reverse wanted side is reference only. <see cref="MaxRows"/> caps how many ladder
-/// rows each side shows without changing fill/depth math.
-/// </summary>
+/// <summary>Card beside the open Currency Exchange that compares paying with Divine, Chaos and Exalted Orbs.</summary>
 public sealed class CurrencyExchangeSettings
 {
     public bool Enabled { get; set; } = true;
-    public int MaxRows { get; set; } = 8;        // displayed rows per side (fill/depth use untrimmed ladder, 64-tier cap)
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
-    // Legacy cross-rate fields kept for existing config JSON compatibility. No validated ordered
-    // currency-name fields exist, so they do not drive live direction, spreads, profit or markers.
-    public bool ArbitrageEnabled { get; set; } = false;
-    public double MinSpreadPct { get; set; } = 4.0;
 }
 
 /// <summary>

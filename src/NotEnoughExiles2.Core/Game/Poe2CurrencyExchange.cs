@@ -21,41 +21,42 @@ public sealed class Poe2CurrencyExchange
         public bool IsRest => Get == 0 && Give == 0; // the "< rest" everything-below bucket
     }
 
-    /// <summary>The two sides of the live book. <see cref="Open"/> is false when the exchange isn't on screen.
-    /// <see cref="HaveQty"/> is the actual in-game "I Have" quantity (0 if not readable). No ordered currency-name
-    /// fields are validated in repository evidence, so names/direction are not derived from panel text or rates.</summary>
-    public sealed class Book
+    /// <summary>The selected pair and both sides of its live book. <see cref="Open"/> is false when the exchange
+    /// isn't on screen. Quantities are 0 when blank. Item ids are metadata paths, empty when nothing is selected.</summary>
+    public sealed record Book(IReadOnlyList<StockEntry> Offered, IReadOnlyList<StockEntry> Wanted, bool Open, int HaveQty,
+        nint PanelAddr, int WantQty = 0, string WantId = "", string WantName = "", string HaveId = "")
     {
-        public static readonly Book Closed = new(System.Array.Empty<StockEntry>(), System.Array.Empty<StockEntry>(), false, 0, 0);
-        public Book(IReadOnlyList<StockEntry> offered, IReadOnlyList<StockEntry> wanted, bool open, int haveQty, nint panel)
-        { Offered = offered; Wanted = wanted; Open = open; HaveQty = haveQty; PanelAddr = panel; }
-        public IReadOnlyList<StockEntry> Offered { get; }
-        public IReadOnlyList<StockEntry> Wanted { get; }
-        public bool Open { get; }
-        public int HaveQty { get; }
-        public nint PanelAddr { get; }   // the panel UI element (for pinning the overlay to its screen rect)
+        public static readonly Book Closed = new([], [], false, 0, 0);
     }
 
-    /// <summary>Read the live book (both sides + the actual "I Have" quantity) for the currently-open exchange pair.
-    /// <see cref="Book.Closed"/> when the panel isn't open. Cheap: resolve the panel (cached) then two small
-    /// vector reads + decode + one child-text read. No subtree scan is performed.</summary>
+    /// <summary>Read the selected pair, quantities and orders. <see cref="Book.Closed"/> when the panel isn't open.
+    /// The orders can be empty: nobody may be selling the item for the selected currency.</summary>
     public Book Read(nint inGameState)
     {
         var panel = ResolvePanel(inGameState);
         if (panel == 0) return Book.Closed;
-        var offered = ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec);
-        var wanted = IsStockVec(panel + Poe2.CurrencyExchange.WantedStockVec)
-            ? ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec) : new List<StockEntry>();
-        if (offered.Count == 0) return Book.Closed;
-        return new Book(offered, wanted, true, ReadHaveQty(panel), panel);
+        var (wantId, wantName) = ReadItem(panel + Poe2.CurrencyExchange.WantItem);
+        return new Book(ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec),
+            ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec), true,
+            ReadQty(panel, Poe2.CurrencyExchange.HaveQtyChildIndex), panel,
+            ReadQty(panel, Poe2.CurrencyExchange.WantQtyChildIndex), wantId, wantName,
+            ReadItem(panel + Poe2.CurrencyExchange.HaveItem).Id);
     }
 
-    /// <summary>The "I Have" quantity = the integer text of the panel's <see cref="Poe2Offsets.CurrencyExchange.HaveQtyChildIndex"/>
-    /// direct child (the count input). 0 when blank / not readable.</summary>
-    private int ReadHaveQty(nint panel)
+    private (string Id, string Name) ReadItem(nint slot)
+    {
+        var row = Ptr(slot);
+        var idPtr = row == 0 ? 0 : Ptr(row);
+        var id = idPtr == 0 ? "" : _reader.ReadStringUtf16(idPtr, 160);
+        if (!id.StartsWith("Metadata/Items/", System.StringComparison.Ordinal)) return ("", "");
+        var name = Ptr(row + Poe2.CurrencyExchange.ItemRowName);
+        return (id, name == 0 ? "" : _reader.ReadStringUtf16(name, 80));
+    }
+
+    /// <summary>The integer text of one of the panel's two count inputs. 0 when blank / not readable.</summary>
+    private int ReadQty(nint panel, int idx)
     {
         if (!Children(panel, out var first, out var n)) return 0;
-        var idx = Poe2.CurrencyExchange.HaveQtyChildIndex;
         if (idx < 0 || idx >= n) return 0;
         var child = Ptr(first + (nint)(idx * 8));
         if (child == 0) return 0;
@@ -97,7 +98,8 @@ public sealed class Poe2CurrencyExchange
         var label = Ptr(panel + Poe2.CurrencyExchange.RatioLabel);
         return label != 0 && label == Ptr(first + Poe2.CurrencyExchange.RatioLabelChild * 8)
             && Ptr(label + Poe2.UiElement.Parent) == panel
-            && IsStockVec(panel + Poe2.CurrencyExchange.OfferedStockVec);
+            && (IsStockVec(panel + Poe2.CurrencyExchange.OfferedStockVec)
+                || ReadItem(panel + Poe2.CurrencyExchange.WantItem).Id.Length > 0);
     }
 
     /// <summary>True when the std::vector at <paramref name="vecAddr"/> looks like a real stock list: a clean

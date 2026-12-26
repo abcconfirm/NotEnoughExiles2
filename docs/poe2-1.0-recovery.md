@@ -502,50 +502,17 @@ The live core probe in Shoreline Hideout passed all six core checks; the optiona
 identified 17 backpack items, verified visible slot references and read stack counts, including a
 36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
 
-### Currency exchange guide (neutral; pending manual check)
+### Currency exchange: cheapest orb
 
-Recorded exchange evidence is the structural reader in `Poe2CurrencyExchange` and the tables
-above: offered stock `+0x490` (Get = want amount, Give = have amount, ListedCount = want units),
-optional reverse wanted stock `+0x478`, ratio label `+0x4A8` validated as panel child 14 and the
-actual "I Have" quantity read as panel child 8. There is **no repo-validated ordered currency-name
-field**. The earlier panel-subtree text walk (`ReadPanelTexts`) and rate-proximity direction
-inference (`ResolvePair` guessing) were therefore removed rather than kept guessing: no subtree
-scan runs, and no directional recommendation, ▲ row marker, spread, profit/gain or fee/gold
-assumption is derived live. Legacy `CurrencyExchangeSettings.ArbitrageEnabled` / `MinSpreadPct`
-properties remain loadable/sanitized for existing config compatibility but do not drive live
-direction, spreads or markers.
+Validated live on 2026-12-26 with `--exchange-items`: the panel holds the BaseItemTypes rows of
+"I Want" at `+0x428` and "I Have" at `+0x448` (id `+0x00`, name `+0x20`). Panel child 5 is the
+"I Want" quantity, child 8 the "I Have" quantity. If the item is missing after a patch, open the
+exchange with a pair selected and run that probe again.
 
-The overlay card is a compact neutral guide: actual offered ladder tiers (rate want:have,
-marginal-stock bars, cumulative stock), a whole-lot fill for the actual in-game quantity, and the
-separate reverse wanted reference in the subtitle. Wanted rows are normalized separately and are
-never executable or used by fill math. `MaxRows` caps displayed rows only; fill and depth use the
-untrimmed ladder (up to 64 tiers). The dashboard Exchange tab shows enabled/max-rows settings, the
-same neutral live ladder/fill/depth, a separate reverse-only section and a bounded (8-entry) recent
-session-observation history (UTC timestamps, updated in place for duplicate fills and cleared
-when the exchange closes); it has no manual pair or quantity input.
-
-Pure helpers in `src/NotEnoughExiles2.Overlay/Overlay/ExchangeArbitrage.cs` keep explicit ordered
-reference resolution guarded for future confirmed structural names: only an explicitly supplied
-Have→Want order resolves, swapped orders invert only when supplied swapped, and legacy
-`ResolvePair` fails closed (`Missing`) for unordered names/observed-rate proximity. Reference
-quotes are usable only when fresh within one PriceBook refresh interval (120 minutes by default,
-matching `PriceBook.IsStale`), matching Currency identity/category, finite/positive, and not
-flagged low-confidence (`PriceResult.LowConfidence`); unknown/stale/mismatched/low-confidence
-quotes produce no favorable signal or spread. Any guarded gross spread is explicitly not net
-profit and excludes market fees/gold costs; no fee or gold constants are modeled. The live path
-supplies a disabled reference, so no directional/gain output is exposed there. Synthetic fixtures
-in `tests/MarketAndAtlas/ExchangeArbitrageTests.cs` cover whole-lot/partial/insufficient fill,
-inverted quotes, swapped pairs, reciprocal/near-1:1 quotes, ambiguous/duplicate/mismatched names,
-stale/unknown/low-confidence quotes, row limits vs fill/depth, two-hour freshness alignment,
-history bounding, settings defaults/compatibility and a temp-file PriceBook league fixture. Only
-offline build/test execution was performed for this change; no live game, probe, API or UI
-verification was performed.
-
-Pending manual checks: confirm the compact neutral card and dashboard Exchange tab layout on
-live open/close and narrow widths; verify that the offered ladder matches the in-game Market
-Ratio and that fill/depth use the entered in-game quantity; verify wanted rows stay reverse-only;
-and confirm the actual panel-name text format only if a future change records confirmed ordered
-fields before re-enabling any directional comparison.
+`ExchangeAdvisor` compares Divine, Chaos and Exalted for the wanted amount in whole orbs. The game
+loads orders only for the selected pair. The other orbs use the poe.ninja pair price
+(`exchange/current/details`, keyed by `detailsId`) until the user selects them. Live prices are kept
+for ten minutes. Pairs below 1% of the item's volume are not recommended.
 
 ### Pricing cache and display follow-up (2026-12-20)
 

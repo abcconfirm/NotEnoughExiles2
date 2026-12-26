@@ -159,7 +159,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawStashValuation(rt, ctx);
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
-                DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
+                DrawCurrencyExchange(rt, ctx);         // cheapest orb for the selected exchange item
                 DrawBattlefield(rt, ctx);
                 DrawBuffBar(rt, ctx);
                 DrawGuidancePrompt(rt, ctx);            // short-lived next-step prompt (upper center, non-interactive)
@@ -1028,24 +1028,18 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
-    private static readonly Color4 ColExchangeRec = ColorFromU(0xFF66E066u);   // green — best ratio (top of book)
-    private static readonly Color4 ColExchangeVol = ColorFromU(0xFFE6C84Du);   // amber — deepest tier (most volume)
+    private static readonly Color4 ColExchangeRec = ColorFromU(0xFF66E066u);   // green — cheapest orb
     private static readonly Color4 ColExchangeDim = ColorFromU(0xFF9A9488u);   // warm grey — labels/secondary
-    private static readonly Color4 ColExchangeFill = ColorFromU(0xFF8FE3FFu);  // cyan — the hero (your fill result)
+    private static readonly Color4 ColExchangeFill = ColorFromU(0xFF8FE3FFu);  // cyan — the expand tab
     private static readonly Color4 ColExchangeGold = ColorFromU(0xFFC8A24Du);  // Kalguur gold — title accent rule
-    private static readonly Color4 ColExchangeBar = ColorFromU(0xFF6E5A30u);   // muted bronze — depth bars
 
-    /// <summary>Neutral live exchange card: offered ladder tiers best-first with marginal-stock bars
-    /// and cumulative stock, plus the whole-lot fill for the actual in-game quantity. No direction
-    /// guess, profit estimate or favorable-row marker is drawn.</summary>
+    /// <summary>Card beside the exchange: what the wanted amount costs in each orb, cheapest first.</summary>
     private void DrawCurrencyExchange(ID2D1RenderTarget rt, RenderContext ctx)
     {
-        if (!ctx.ExchangeOpen) return;
-        var sell = ctx.ExchangeOffered ?? (IReadOnlyList<ExchangeRow>)Array.Empty<ExchangeRow>();
-        if (sell.Count == 0) return;
+        if (ctx.Exchange is not { } advice) return;
 
-        const float pad = 10f, rowH = 16f, titleH = 17f, subH = 14f, heroH = 18f, headH = 14f, sepH = 6f;
-        const float w = 320f, tabW = 122f, tabH = 22f;
+        const float pad = 10f, rowH = 18f, titleH = 17f;
+        const float w = 440f, tabW = 122f, tabH = 22f;
         // Pin to the exchange window: the card/tab sits just LEFT of the panel, top-aligned (fall back to the
         // top-right corner when the panel screen rect isn't available).
         bool pinned = ctx.ExchangePanelX > 1f;
@@ -1065,16 +1059,7 @@ public sealed class OverlayRenderer : IDisposable
             return;
         }
 
-
-        var hasFill = ctx.ExchangeHaveQty > 0 && !string.IsNullOrEmpty(ctx.ExchangeFillNote);
-        var headerHeight = pad * 2f + titleH + 4f + subH + (hasFill ? heroH + sepH : 0f) + sepH + headH;
-        var rowsShown = Math.Min(sell.Count, (int)((ctx.WindowHeight - headerHeight - 8f) / rowH));
-        if (rowsShown < 1) return;
-        // The deepest tier (max marginal volume) gets the amber bar; scale all bars to the largest tier.
-        var deepIdx = 0; long maxStock = 1;
-        for (var i = 0; i < rowsShown; i++) if (sell[i].Stock > maxStock) { maxStock = sell[i].Stock; deepIdx = i; }
-
-        float h = headerHeight + rowH * rowsShown;
+        float h = pad * 2f + titleH + 6f + rowH * (advice.Options.Count + (advice.Note.Length > 0 ? 1 : 0));
         float x = pinned ? Math.Max(4f, ctx.ExchangePanelX - w - 8f) : ctx.WindowWidth - w - 10f;
         // Keep the order inputs accessible on narrow screens.
         float y = pinned && ctx.ExchangePanelX < w + 12f
@@ -1089,49 +1074,26 @@ public sealed class OverlayRenderer : IDisposable
         _panelHitRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - lx - 4f, titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText($"Buy {advice.Quantity:N0} x {advice.Want}", _tf!, new Rect(lx, cy, bx - lx - 4f, titleH), _bText!, DrawTextOptions.Clip);
         cy += titleH;
         _bStyle.Color = ColExchangeGold;
         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
-        cy += 4f;
+        cy += 6f;
 
-        // Subtitle: best offered rate + separate reverse reference (warm grey). No net gain/flags.
-        _bStyle.Color = ColExchangeDim;
-        var sub = ctx.ExchangeSummary ?? "";
-        rt.DrawText(sub, _tf!, new Rect(lx, cy, rx - lx, subH), _bStyle, DrawTextOptions.Clip);
-        cy += subH;
-
-        // Hero — whole-lot fill for the actual in-game "I Have" quantity (cyan, the one bold element).
-        if (hasFill)
+        for (var i = 0; i < advice.Options.Count; i++)
         {
-            cy += sepH;
-            _bStyle.Color = ColExchangeFill;
-            rt.DrawText(ctx.ExchangeFillNote!, _tf!, new Rect(lx, cy, rx - lx, heroH), _bStyle, DrawTextOptions.Clip);
-            cy += heroH;
-        }
-
-        // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
-        cy += sepH;
-        _bStyle.Color = ColExchangeDim;
-        rt.DrawText("want:have", _tf!, new Rect(lx, cy, 76f, headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText("cum. stock", _tf!, new Rect(rx - 96f, cy, 96f, headH), _bStyle, DrawTextOptions.Clip);
-        cy += headH;
-
-        const float ratioW = 76f, cumW = 74f, barGap = 6f;
-        float barX = lx + ratioW + barGap, barMaxW = rx - cumW - barGap - barX;
-        for (var i = 0; i < rowsShown; i++)
-        {
-            var r = sell[i];
-            var rowCol = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColText;
-            // bar ∝ this tier's marginal volume; best=green, deepest=amber, else bronze.
-            var bw = Math.Max(2f, (float)r.Stock / maxStock * barMaxW);
-            _bStyle.Color = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColExchangeBar;
-            rt.FillRectangle(new Vortice.RawRectF(barX, cy + 2f, barX + bw, cy + rowH - 2f), _bStyle);
-            _bStyle.Color = rowCol;
-            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx, cy, ratioW, rowH), _bStyle, DrawTextOptions.Clip);
-            rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, cumW, rowH), _bStyle, DrawTextOptions.Clip);
+            var o = advice.Options[i];
+            _bStyle.Color = i == 0 ? ColExchangeRec : o.Thin || o.LowStock ? ColExchangeDim : ColText;
+            var status = o.LowStock ? "low stock" : o.Thin ? "rarely traded" : i == 0 ? "cheapest" : $"+{o.ExtraPct:0}%";
+            rt.DrawText($"{(o.Live ? "" : "~")}{o.Total:N0} {ExchangeAdvisor.Name(o.Currency)}", _tf!, new Rect(lx, cy, 146f, rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText($"{o.Each.ToString(o.Each >= 10 ? "0.#" : "0.####")} each", _tf!, new Rect(lx + 148f, cy, 92f, rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText($"= {o.TotalEx:N0} ex", _tf!, new Rect(lx + 242f, cy, 84f, rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(status, _tf!, new Rect(lx + 328f, cy, rx - lx - 328f, rowH), _bStyle, DrawTextOptions.Clip);
             cy += rowH;
         }
+        if (advice.Note.Length == 0) return;
+        _bStyle.Color = ColExchangeDim;
+        rt.DrawText(advice.Note, _tf!, new Rect(lx, cy, rx - lx, rowH), _bStyle, DrawTextOptions.Clip);
     }
 
     /// <summary>Classic Expedition 3D world overlay: strictly explosive blast circles (with optional

@@ -227,53 +227,7 @@ public sealed class ApiServer : IDisposable
                         bestEx = m.BestEx, bestName = m.BestName, color = m.Color,
                         rewards = m.Rewards.Select(r => new { name = r.Name, count = r.Count, ex = r.Ex, size = r.Size, runes = r.Runes }),
                     }),
-                    // Neutral currency-exchange live order book (when the exchange panel is open) for the
-                    // dashboard depth card. Ratio = Get/Give; cum = running stock total. Reverse wanted rows
-                    // are reference only and never executable; no direction/profit/spread estimate is exposed.
-                    currencyExchange = new
-                    {
-                        open = s.ExchangeOpen,
-                        summary = s.ExchangeSummary,
-                        haveQty = s.ExchangeHaveQty,
-                        fillNote = s.ExchangeFillNote,
-                        offered = (s.ExchangeOffered ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, top = r.Top, give = r.Give, get = r.Get }),
-                        wanted = (s.ExchangeWanted ?? Array.Empty<ExchangeRow>()).Select(r => new { ratio = r.Ratio, stock = r.Stock, cum = r.CumStock, top = r.Top, give = r.Give, get = r.Get }),
-                        guide = s.ExchangeAnalysis is { } a ? new
-                        {
-                            bestRate = a.BestRate,
-                            bestRateText = a.BestRateText,
-                            bestStock = a.BestStock,
-                            depth = a.OfferedDepth,
-                            wantedBestRate = a.WantedBestRate,
-                            wantedBestRateText = a.WantedBestRate > 0 ? ExchangeArbitrage.FormatRate(a.WantedBestRate) : "—",
-                            wantedDepth = a.WantedDepth,
-                            wantedExecutable = false,
-                            fill = new
-                            {
-                                have = a.Fill.HaveQty,
-                                spent = a.Fill.SpentHave,
-                                left = a.Fill.LeftHave,
-                                received = a.Fill.ReceivedWant,
-                                avgRate = a.Fill.HasFill ? a.Fill.EffectiveRate : (double?)null,
-                                avgRateText = a.FillAvgRateText,
-                                status = a.Fill.Status.ToString().ToLowerInvariant(),
-                                text = a.FillText,
-                            },
-                            flags = a.Flags,
-                            caveat = a.Caveat,
-                            history = a.History.Select(h => new
-                            {
-                                atUtc = h.AtUtc,
-                                haveQty = h.HaveQty,
-                                fillStatus = h.FillStatus.ToString().ToLowerInvariant(),
-                                fillText = h.FillText,
-                                bestRateText = h.BestRateText,
-                                depth = h.OfferedDepth,
-                                wantedBestRateText = h.WantedBestRateText,
-                                wantedDepth = h.WantedDepth,
-                            }),
-                        } : null,
-                    },
+                    exchange = s.Exchange, // cheapest orb for the selected exchange item, null while closed
                     // Ritual advisor: live priced reward grid of the open tribute shop + page fingerprint
                     // (null when the shop is closed or the experimental advisor is off).
                     ritualShop = s.RitualShop,
@@ -779,7 +733,7 @@ public sealed class ApiServer : IDisposable
         stashValue = _settings.StashValue,
         hotkeys = _settings.Hotkeys,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
-        currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
+        currencyExchange = _settings.CurrencyExchange, // exchange price card (enabled / collapsed)
         ritualAdvisor = _settings.RitualAdvisor, // experimental ritual advisor thresholds (off by default)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
         atlasArrowMode = _settings.AtlasArrowMode,
@@ -1185,9 +1139,6 @@ public sealed class ApiServer : IDisposable
         {
             var parsed = JsonSerializer.Deserialize<CurrencyExchangeSettings>(el.GetRawText(), Json);
             if (parsed == null) return false;
-            parsed.MaxRows = Math.Clamp(parsed.MaxRows, 1, 64);
-            // Legacy cross-rate fields stay loadable for existing config compatibility (no live direction use).
-            parsed.MinSpreadPct = double.IsFinite(parsed.MinSpreadPct) ? Math.Clamp(parsed.MinSpreadPct, 0, 100) : 4.0;
             c = parsed;
             return true;
         }
@@ -1599,13 +1550,7 @@ public sealed record RadarState(
     // Measured effective render FPS (rolling window) — for verifying the overlay actually hits FpsCap.
     float Fps = 0,
     // Currency-exchange live order book (when the exchange panel is open): per-side ladder rows + summary.
-    bool ExchangeOpen = false,
-    string ExchangeSummary = "",
-    IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
-    IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
-    int ExchangeHaveQty = 0,
-    string ExchangeFillNote = "",
-    ExchangeAnalysis? ExchangeAnalysis = null,
+    ExchangeAdvice? Exchange = null,
     // Socket reads and UpdateLayeredWindow timing: totals across reader stacks, plus last present ms.
     long ReadCount = 0,
     long ReadBytes = 0,

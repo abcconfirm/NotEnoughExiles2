@@ -23,7 +23,7 @@ writes memory or sends input.
   **Find a map** routes in light blue to the nearest unfinished map matching all name or content words.
   Click a result to pin it. Completion, Clear or Escape in the field ends the search.
 - **Prices:** poe.ninja values for ground loot, items, stash tabs and league rewards. Uniques with high rolls are priced from similar listings on the official trade site.
-- **Currency Exchange:** the live offer ladder with a fill estimate for your amount.
+- **Currency Exchange:** pick an item to see whether Divine, Chaos or Exalted Orbs buy it cheapest.
 - **League helpers:** Expedition planner, Ritual reward advisor, Runeforge and monolith values, and Battlefield advice.
 - **Mapping tools:** dangerous monster mods, Waystone and Tablet analyzer with shareable mod ratings and colours, session tracker, a range circle around Ritual wisps, the blue spirits that lead to the boss portal in a Crux of Nothingness, and prompts with an optional voice when a Ritual, boss or map is done or something valuable drops. An optional low life warning and buff timers cover your own character.
 - **Customization:** display rules, colors and your own SVG icons, edited live in the settings window.

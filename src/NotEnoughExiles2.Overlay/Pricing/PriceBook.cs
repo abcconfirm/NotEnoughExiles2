@@ -18,6 +18,10 @@ public readonly record struct PriceResult(string Name, double Exalted, int Quant
         (Supply >= 0 ? Supply < minQty : Quantity > 0 && Quantity < minQty);
 }
 
+/// <summary>What one item costs in one orb on the exchange. <see cref="Rate"/> is orbs per item (0 = never traded),
+/// <see cref="Ex"/> is one orb in Exalted, <see cref="Thin"/> marks a market with almost no trades.</summary>
+public readonly record struct PairPrice(string Currency, double Rate, double Ex, bool Thin);
+
 /// <summary>
 /// Centralized price source, ported in spirit from the user's PoE1 NinjaPriceService and built around
 /// the live <b>poe.ninja</b> PoE2 economy API (the gold-standard source, estimated off the official trade
@@ -64,9 +68,10 @@ public sealed class PriceBook
           "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols" };
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
+    private const string NinjaPairs = "https://poe.ninja/poe2/api/economy/exchange/current/details";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
     private const string NinjaLeagues = "https://poe.ninja/poe2/api/economy/leagues";
-    private const int CacheVersion = 3;
+    private const int CacheVersion = 4;
 
     private static readonly HttpClient Http = CreateHttp();
     private static readonly JsonSerializerOptions Json = new()
@@ -81,7 +86,7 @@ public sealed class PriceBook
     private readonly Func<string, Task<string>> _getStringAsync;
     private readonly object _gate = new();
 
-    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1);
+    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1, string? DetailsId = null);
 
     private enum FeedStatus { Ok, Unavailable, Malformed }
     private readonly record struct FeedResult(NinjaCore? Core, FeedStatus Status, int Rows);
@@ -285,6 +290,48 @@ public sealed class PriceBook
         return Lookup(_snapshot.ByName, Normalize(LocalizedItemNames.ToEnglish(name)), baseType);
     }
 
+    private readonly Dictionary<string, (DateTime DueUtc, IReadOnlyList<PairPrice>? Prices)> _pairs = new(); // under _gate
+
+    /// <summary>Prices of one exchange item in Divine, Chaos and Exalted. Never blocks: null while loading, empty when
+    /// unavailable. Only items asked for are fetched, at most every ten minutes.</summary>
+    public IReadOnlyList<PairPrice>? PairPrices(string name)
+    {
+        var snap = _snapshot;
+        if (!snap.HasData) return null;
+        if (!snap.ByName.TryGetValue(Normalize(LocalizedItemNames.ToEnglish(name)), out var item)) return [];
+        if (item.DetailsId is not { } id) return _fetching ? null : [];
+        var url = $"{NinjaPairs}?league={Uri.EscapeDataString(snap.League)}&type={item.Category}&id={Uri.EscapeDataString(id)}";
+        lock (_gate)
+        {
+            var now = _utcNow();
+            if (_pairs.TryGetValue(url, out var known) && now < known.DueUtc) return known.Prices;
+            _pairs[url] = (now.AddMinutes(10), known.Prices);
+            _ = Task.Run(() => FetchPairsAsync(url));
+            return known.Prices;
+        }
+    }
+
+    private async Task FetchPairsAsync(string url)
+    {
+        IReadOnlyList<PairPrice> prices = [];
+        try
+        {
+            var data = JsonSerializer.Deserialize<NinjaPairDetails>(await _getStringAsync(url).ConfigureAwait(false), Json);
+            var pairs = data?.Pairs ?? [];
+            var volume = pairs.Sum(p => p.VolumePrimaryValue);
+            prices = new[] { "divine", "chaos", "exalted" }
+                .Where(c => ValidRate(data?.Core, c) != null)
+                .Select(c =>
+                {
+                    var pair = pairs.Find(p => p.Id == c);
+                    return new PairPrice(c, pair?.Rate ?? 0, ValidRate(data?.Core, c)!.Value,
+                        (pair?.VolumePrimaryValue ?? 0) < volume * 0.01);
+                }).ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
+        lock (_gate) _pairs[url] = (_utcNow().AddMinutes(prices.Count > 0 ? 10 : 1), prices);
+    }
+
     // Entries for known base variants live in the same immutable index as their ordinary keys.
     // A separator outside item names avoids collisions and keeps cache serialization straightforward.
     private static string VariantKey(string key, string baseType) => key + '\u001f' + LocalizedItemNames.ToEnglish(baseType);
@@ -461,7 +508,7 @@ public sealed class PriceBook
             var qty = (int)Math.Clamp(volume, 0, int.MaxValue);
             var units = volume > 0
                 ? (int)Math.Clamp(Math.Round(volume / ln.PrimaryValue), 1, int.MaxValue) : -1;
-            var item = new PricedItem(m.Name.Trim(), ex, qty, type, units);
+            var item = new PricedItem(m.Name.Trim(), ex, qty, type, units, m.DetailsId);
             Upsert(byName, Normalize(m.Name), item);
             var art = ArtBasenameFromIcon(m.Image);
             if (art != null) Upsert(byArt, art, item, preferVolume: true);
@@ -626,6 +673,17 @@ public sealed class PriceBook
         public List<NinjaLine>? Lines { get; set; }
         public List<NinjaItem>? Items { get; set; }   // exchange only (id→name/image); empty for uniques
     }
+    private sealed class NinjaPairDetails
+    {
+        public NinjaCore? Core { get; set; }
+        public List<NinjaPair>? Pairs { get; set; }
+    }
+    private sealed class NinjaPair
+    {
+        public string Id { get; set; } = "";
+        public double Rate { get; set; }               // Units of this currency per item.
+        public double VolumePrimaryValue { get; set; }
+    }
     private sealed class NinjaCore
     {
         public Dictionary<string, double>? Rates { get; set; }   // Units per primary currency.
@@ -647,6 +705,7 @@ public sealed class PriceBook
         public string Id { get; set; } = "";       // string id ("exalted", "divine", …) on exchange
         public string Name { get; set; } = "";
         public string? Image { get; set; }
+        public string? DetailsId { get; set; }     // key of the pair price endpoint
     }
     private sealed class NinjaLine
     {

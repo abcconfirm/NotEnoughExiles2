@@ -575,6 +575,9 @@ public static class Poe2
     {
         public const int WantedStockVec  = 0x478; // reverse orders, optional
         public const int OfferedStockVec = 0x490; // live tooltip: want amount, have amount, stock in want units
+        public const int WantItem        = 0x428; // ✓ live 2026-12-26: BaseItemTypes row picked as "I Want"
+        public const int HaveItem        = 0x448; // ✓ live 2026-12-26: BaseItemTypes row picked as "I Have"
+        public const int ItemRowName     = 0x20;  // ✓ row → localized display name, +0x00 is the metadata id
         public const int RatioLabel      = 0x4A8;
         public const int RatioLabelChild = 14;
         // StockEntry (stride 0x10): the ratio is Get/Give (derived, not stored). Last entry {0,0,n} = "< rest".
@@ -585,6 +588,7 @@ public static class Poe2
         // The "I Have" quantity the user is selling = the Text of the panel's Nth direct child (the count
         // input). ✓ live 2026-06-29 (Research --exchange-qty --have 1689 → panel.Children[8].Text="1689").
         public const int HaveQtyChildIndex = 8;
+        public const int WantQtyChildIndex = 5;   // ✓ live 2026-12-26
     }
 
     /// <summary>The world-anchored "items on the ground" label layer (the <c>ItemsOnGroundLabelElement</c>

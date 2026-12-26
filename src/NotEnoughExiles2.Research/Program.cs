@@ -207,6 +207,8 @@ if (HasFlag(args, "--exchange-qty"))
 
 if (HasFlag(args, "--exchange-read"))
     return RunExchangeRead(process, reader);
+if (HasFlag(args, "--exchange-items"))
+    return RunExchangeItems(process, reader);
 
 if (TryGetIntArg(args, "--findint") is { } findIntVal)
     return RunFindInt(process, reader, findIntVal, TryGetIntArg(args, "--win") ?? 0x40, TryGetIntArg(args, "--max") ?? 40,
@@ -5705,6 +5707,58 @@ static int RunExchangeRead(ProcessHandle process, MemoryReader reader)
     Dump("WANTED   (CurrencyExchange.WantedStockVec  +0x478)", book.Wanted);
     Console.WriteLine("\nNote which side matches the in-game ladder for your 'I have'→'I want' pair, and what");
     Console.WriteLine("the in-game 'you receive' total reads for the typed quantity — that pins the units.");
+    return 0;
+}
+
+// Locate the ordered I Want / I Have items of the open exchange panel: every pointer in the panel struct (and one
+// hop below) whose target starts with a "Metadata/Items/" id is a BaseItemTypes row. Also lists the panel's texts.
+static int RunExchangeItems(ProcessHandle process, MemoryReader reader)
+{
+    var (_, igs, _, _) = ResolveChain(process, reader);
+    if (igs == 0) { Console.Error.WriteLine("no chain (in game?)."); return 1; }
+    var panel = new Poe2CurrencyExchange(reader).Read(igs).PanelAddr;
+    if (panel == 0) { Console.WriteLine("Open the exchange with a pair selected."); return 0; }
+
+    string RowId(nint row)
+    {
+        var id = SafePtr(reader, row);
+        var text = id == 0 ? "" : reader.ReadStringUtf16(id, 160);
+        return text.StartsWith("Metadata/Items/", StringComparison.Ordinal) ? text : "";
+    }
+    string RowName(nint row)
+    {
+        for (var o = 8; o <= 0x60; o++)
+        {
+            var p = SafePtr(reader, row + o);
+            var text = p == 0 ? "" : reader.ReadStringUtf16(p, 80);
+            if (text.Length >= 4 && text.All(c => c is >= ' ' and < (char)0x250) && !text.Contains('/')) return $"+0x{o:X} \"{text}\"";
+        }
+        return "";
+    }
+    for (var o = 0; o < 0x800; o += 8)
+    {
+        var p = SafePtr(reader, panel + o);
+        if (p == 0) continue;
+        if (RowId(p) is { Length: > 0 } id) Console.WriteLine($"panel+0x{o:X3} -> {id} {RowName(p)}");
+        for (var i = 0; i < 0x600; i += 8)
+        {
+            var q = SafePtr(reader, p + i);
+            if (q != 0 && RowId(q) is { Length: > 0 } inner) Console.WriteLine($"panel+0x{o:X3} -> +0x{i:X3} -> {inner} {RowName(q)}");
+        }
+    }
+
+    var queue = new Queue<(nint El, string Path)>();
+    queue.Enqueue((panel, ""));
+    for (var seen = 0; queue.Count > 0 && seen < 400; seen++)
+    {
+        var (el, path) = queue.Dequeue();
+        var text = ReadStdWString(reader, el + Poe2.UiElement.Text);
+        if (text.Length > 0) Console.WriteLine($"[{path}] \"{text}\"");
+        var first = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (first == 0 || !reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var last)) continue;
+        for (long i = 0, n = Math.Min(((long)last - (long)first) / 8, 60); i < n; i++)
+            if (SafePtr(reader, first + (nint)(i * 8)) is var child && child != 0) queue.Enqueue((child, path + "/" + i));
+    }
     return 0;
 }
 

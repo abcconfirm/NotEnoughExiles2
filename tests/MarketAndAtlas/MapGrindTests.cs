@@ -202,7 +202,7 @@ internal static class MapGrindTests
             var summary = tracker.LiveSummary(now, cfg.Currencies);
             var cache = Path.Combine(directory.FullName, "prices.json");
             File.WriteAllText(cache, """
-                {"Version":3,"League":"Synthetic","ExPerDivine":300,"ExPerChaos":0.5,"ByName":{"Divine Orb":{"Name":"Divine Orb","Exalted":300,"Quantity":10,"Category":"Currency"}}}
+                {"Version":4,"League":"Synthetic","ExPerDivine":300,"ExPerChaos":0.5,"ByName":{"Divine Orb":{"Name":"Divine Orb","Exalted":300,"Quantity":10,"Category":"Currency"}}}
                 """);
             var book = new PriceBook(cache, "Synthetic");
             foreach (var (unit, text) in new[] { ("Auto", "3.02div"), ("Divine", "3.02div"), ("Exalted", "906ex"), ("Chaos", "1812c") })

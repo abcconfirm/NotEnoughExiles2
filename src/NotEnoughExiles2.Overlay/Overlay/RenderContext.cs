@@ -267,14 +267,6 @@ public readonly record struct PlayerMapLabel(NumVec2 Grid, string Text);
 public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0,
     string? CardTitle = null, (string Text, uint Color)[]? CardLines = null, uint CardColor = 0);
 
-/// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
-/// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
-/// is the running cumulative listed count down the ladder; <see cref="Top"/> marks the first (best-rate)
-/// offered row for highlighting. Carried in <see cref="RenderContext"/> so the renderer just draws it.</summary>
-// One ladder tier: Ratio (normalized want-per-have), Stock/CumStock in the listed currency (want on the available side), and the
-// tier order's raw integer Give/Get amounts. Top is a visual best-rate marker only, not a trade-direction recommendation.
-public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStock, bool Top, long Give = 0, long Get = 0);
-
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
 /// (0 = unpriced); <see cref="Runes"/> is the rune pattern (for tooltips/detail).</summary>
@@ -440,15 +432,8 @@ public sealed record RenderContext(
     bool ShowMonolithPanel = true,
     // When true the monolith panel is shrunk to just its clickable title bar (toggled by clicking the header).
     bool MonolithPanelCollapsed = false,
-    // ── Currency Exchange (Kalguur market) order-book depth panel (screen-space, top-right). Only populated
-    //    when the exchange panel is open; Offered/Wanted are the aggregated ladders, Summary the neutral
-    //    best-offered/reverse-reference header. Mirrors the RuneLabels/Monoliths render-input pattern. ──
-    bool ExchangeOpen = false,
-    IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
-    IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
-    string? ExchangeSummary = null,
-    int ExchangeHaveQty = 0,           // actual in-game "I Have" quantity (0 = blank/unknown)
-    string? ExchangeFillNote = null,   // whole-lot fill headline for that in-game quantity
+    // ── Currency Exchange: cheapest orb for the selected item. Null while the exchange is closed. ──
+    ExchangeAdvice? Exchange = null,
     float ExchangePanelX = 0f,         // exchange-window screen rect top-left (pin anchor; 0 = default corner)
     float ExchangePanelY = 0f,
     bool ExchangeCollapsed = false,

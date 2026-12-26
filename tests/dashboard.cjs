@@ -60,14 +60,10 @@ async function check(browser) {
       highlightTags: ['Breach'], navTags: ['Ritual'], arrowTags: ['Corrupted Nexus']
     },
     '/state': { inGame: true, areaName: 'The Lost Towers', areaCode: 'Demo', areaLevel: 80,
-      hpPct: 89, manaPct: 53, esPct: 74, entityCount: 312, poiCount: 9, counts: { Monster: 84 }, landmarkCount: 4, buffs: { available: true, active: [{ key: 'grace_aura' }, { key: 'flask_effect_life' }] }, currencyExchange: {
-      open: true, haveQty: 7,
-      offered: [{ get: 3, give: 2, stock: 15, cum: 15 }],
-      wanted: [{ get: 2, give: 1, stock: 20, cum: 20 }],
-      guide: { bestRateText: '1.5', depth: 15, wantedBestRate: 2, wantedBestRateText: '2', wantedDepth: 20,
-        fill: { avgRateText: '1.5', text: 'Spend 6 → get 9 · 1 left' },
-        history: [{ atUtc: '2026-01-01T12:34:56Z', bestRateText: '1.5', depth: 15, fillStatus: 'partial' }] }
-    } },
+      hpPct: 89, manaPct: 53, esPct: 74, entityCount: 312, poiCount: 9, counts: { Monster: 84 }, landmarkCount: 4, buffs: { available: true, active: [{ key: 'grace_aura' }, { key: 'flask_effect_life' }] }, exchange: {
+      want: 'An Audience with the King', quantity: 1, note: '',
+      options: [{ currency: 'exalted', each: 151, total: 151, totalEx: 151, live: false, thin: false, lowStock: false, extraPct: 0 },
+        { currency: 'chaos', each: 14.9, total: 15, totalEx: 209, live: true, thin: false, lowStock: false, extraPct: 38.4 }] } },
     '/api/settings': { showTerrain: true, showPlayerBlip: true, hideJunk: true, showPath: true, guiOpenAtStart: true, fpsCap: 60,
       terrain: { interiorColor: '#507aa1', interiorOpacity: 0.35, edgeColor: '#aad0d5', edgeOpacity: 0.9 },
       ritualAdvisor: { enabled: true, reserveTribute: 700, minValuePerTributeEx: 0.02, minUniqueEx: 150, minValueEx: 20, valuableMinEx: 100 },
@@ -143,7 +139,7 @@ async function check(browser) {
     assert.deepEqual(overflow, [], id + ' at ' + page.viewportSize().width);
   };
   const tabs = await page.locator('.tab').all();
-  assert.equal(tabs.length, 21);
+  assert.equal(tabs.length, 22);
   assert.deepEqual(cursors, []);
   for (const [width, height] of [[1440, 900], [1100, 760], [1024, 900], [768, 900], [700, 500], [390, 900], [320, 560]]) {
     await page.setViewportSize({ width, height });
@@ -168,10 +164,7 @@ async function check(browser) {
       }
       if (id === 'exchange') {
         const card = await page.locator('#ceLive').innerText();
-        assert.match(card, /Spend 6 .*get 9 .*1 left/);
-        assert.match(card, /Wanted reverse .*not executable/);
-        assert.match(card, /12:34:56/);
-        assert.doesNotMatch(card, /profit|favorable|▲/i);
+        assert.match(card, /~151 Exalted Orb[^]*cheapest[^]*15 Chaos Orb[^]*\+38%/);
       }
       if (id === 'expedition') {
         await section('Planner');
@@ -223,7 +216,7 @@ async function check(browser) {
   responses['/api/expedition'].monoliths = [];
   await page.waitForSelector('[value="MostMoney"]:disabled', { state: 'attached' });
   assert.match(await page.innerText('#expGoalHint'), /priced monolith/);
-  assert.equal(await page.locator('[data-master]:enabled').count(), 8);
+  assert.equal(await page.locator('[data-master]:enabled').count(), 9);
   const box = page.getByLabel('Currency Exchange on or off');
   const sources = await page.locator('[data-master]').evaluateAll(els => els.map(el => document.querySelectorAll(el.dataset.master).length));
   assert(sources.every(n => n === 1));
@@ -250,7 +243,7 @@ async function check(browser) {
   assert(await page.isVisible('.navnone'));
   await page.focus('#navSearch');
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.tab:visible').count(), 21);
+  assert.equal(await page.locator('.tab:visible').count(), 22);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');

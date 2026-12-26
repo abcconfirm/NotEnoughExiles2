@@ -537,16 +537,11 @@ internal static class DashboardHtml
           </div>
 
           <div class="group" data-page="exchange" hidden>
-            <h3>Market overlay</h3>
-            <div class="row"><div class="rl">Exchange guide<small>Show current orders and whole-lot fills while the exchange is open.</small></div>
+            <h3>Cheapest orb</h3>
+            <div class="row"><div class="rl">Compare orbs<small>Pick an item in the exchange. A card beside it shows whether Divine, Chaos or Exalted Orbs buy your amount cheapest.</small></div>
               <label class="sw"><input type="checkbox" data-ce="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Max rows<small>Displayed ladder rows per side; fill and depth use the untrimmed ladder (up to 64 tiers)</small></div>
-              <input class="numin" type="number" step="1" min="1" max="64" data-ce="maxRows"></div>
-            <p class="hint-row">Fills use your in-game quantity. Reverse orders are for comparison only. Fees and gold costs are excluded.</p>
-          </div>
-          <div class="group" data-page="exchange" hidden>
-            <h3>Live orders</h3>
-            <div id="ceLive"><div class="hint-row">Open the Currency Exchange to inspect the live ladder, fill and depth.</div></div>
+            <p class="hint-row">Prices marked ~ come from poe.ninja. Select that orb in the exchange to use its live price. Totals are whole orbs. Gold costs are not included.</p>
+            <div id="ceLive"></div>
           </div>
           <div class="group" data-page="ritual" hidden>
             <h3>Crux grinder</h3>
@@ -1866,68 +1861,24 @@ function wireMono(){
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ mono=mono||{}; mono[k]=v; saveMono(); } };
   });
 }
-/* ── currency exchange guide (nested object: POST the whole {currencyExchange}) ── */
+/* ── currency exchange (nested object: POST the whole {currencyExchange}) ── */
 let ce = null;
 function renderExchange(){
   if(!ce) return;
-  $$('[data-ce]').forEach(el=>{
-    const k=el.dataset.ce;
-    if(el.type==='checkbox') el.checked=!!ce[k];
-    else if(ce[k]!==undefined && ce[k]!==null) el.value=ce[k];
-  });
+  $('[data-ce="enabled"]').checked=!!ce.enabled;
   renderExchangeLive();
 }
-function saveExchange(){ if(ce) saveSetting('currencyExchange', ce); }
 function wireExchange(){
-  $$('[data-ce]').forEach(el=>{
-    const k=el.dataset.ce;
-    if(el.type==='checkbox') el.onchange=()=>{ ce=ce||{}; ce[k]=el.checked; saveExchange(); };
-    else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ ce=ce||{}; ce[k]=v; saveExchange(); } };
-  });
+  $('[data-ce="enabled"]').onchange=e=>{ ce=ce||{}; ce.enabled=e.target.checked; saveSetting('currencyExchange', ce); };
 }
 function renderExchangeLive(){
-  const box=$('#ceLive'); if(!box) return;
-  const ec=state&&state.currencyExchange;
-  if(!ec||!ec.open){
-    box.innerHTML='<div class="hint-row">Open the Currency Exchange in game to see the offered ladder, whole-lot fill and reverse reference.</div>';
-    return;
-  }
-  const g=ec.guide;
-  const num=v=>(v||0).toLocaleString();
-  const line=(k,v)=>'<div class="kv'+(k==='Whole-lot fill'?' fill':'')+'" style="gap:8px;flex-wrap:wrap"><span>'+k+'</span><span>'+v+'</span></div>';
-  const rows=[];
-  if(g){
-    rows.push(['I Have quantity (in-game)', ec.haveQty>0?num(ec.haveQty):'not entered']);
-    rows.push(['Best offered rate', esc(g.bestRateText||'—')+' &middot; depth '+num(g.depth)]);
-    if(g.fill&&g.fill.text)
-      rows.push(['Whole-lot fill', esc(g.fill.avgRateText||'—')+' &middot; '+esc(g.fill.text)]);
-    if((g.wantedBestRate||0)>0)
-      rows.push(['Wanted reverse (reference only)', esc(g.wantedBestRateText||'—')+' &middot; depth '+num(g.wantedDepth)+' &middot; not executable']);
-    if(g.flags) rows.push(['Status', esc(g.flags)]);
-  } else if(ec.summary||ec.fillNote){
-    rows.push(['Summary', esc(ec.summary||'Exchange open')+(ec.fillNote?' &middot; '+esc(ec.fillNote):'')]);
-  }
-  let html=rows.map(([k,v])=>line(k,v)).join('');
-  const ladder=(list,label)=>{
-    if(!list||!list.length) return '';
-    let h='<div class="hint-row">'+label+'</div>';
-    for(const r of list)
-      h+=line(esc((r.get||0)+':'+(r.give||0)),'stock '+num(r.stock)+' &middot; cum '+num(r.cum));
-    return h;
-  };
-  html+=ladder(ec.offered,'Offered ladder (executable) — rate want:have');
-  html+=ladder(ec.wanted,'Wanted reverse (reference only, not executable) — rate want:have');
-  if(g&&g.history&&g.history.length){
-    html+='<div class="hint-row">Recent observations (UTC, newest first)</div>';
-    for(const h of g.history.slice().reverse()){
-      const t=esc((h.atUtc||'').replace('T',' ').slice(11,19));
-      const fill=esc(h.fillText||h.fillStatus||'—');
-      const rev=(h.wantedBestRateText&&h.wantedBestRateText!=='—')?' &middot; rev '+esc(h.wantedBestRateText)+' (depth '+num(h.wantedDepth)+')':'';
-      html+=line(t+' &middot; '+fill,'Best '+esc(h.bestRateText||'—')+' &middot; depth '+num(h.depth)+rev);
-    }
-  }
-  if(g&&g.caveat) html+='<div class="hint-row" style="margin-top:8px">'+esc(g.caveat)+'</div>';
-  box.innerHTML=html;
+  const box=$('#ceLive'), x=state&&state.exchange;
+  if(!x){ box.innerHTML='<div class="hint-row">Open the Currency Exchange in game and pick the item you want.</div>'; return; }
+  const names={divine:'Divine Orb',chaos:'Chaos Orb',exalted:'Exalted Orb'};
+  box.innerHTML='<div class="hint-row">Buy '+x.quantity.toLocaleString()+' × '+esc(x.want)+'</div>'
+    +x.options.map((o,i)=>'<div class="kv'+(i?'':' fill')+'"><span>'+(o.live?'':'~')+o.total.toLocaleString()+' '+names[o.currency]+'</span><span>= '
+      +Math.round(o.totalEx).toLocaleString()+' ex &middot; '+(o.lowStock?'low stock':o.thin?'rarely traded':i?'+'+Math.round(o.extraPct)+'%':'cheapest')+'</span></div>').join('')
+    +(x.note?'<div class="hint-row">'+esc(x.note)+'</div>':'');
 }
 /* ── Ritual Reward Advisor (settings only; live advice is computed and drawn by the overlay) ── */
 let ra = null;

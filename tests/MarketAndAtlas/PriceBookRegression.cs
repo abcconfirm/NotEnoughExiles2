@@ -31,7 +31,7 @@ internal static class PriceBookRegression
     }
 
     private static void WriteCache(string path, string league, string? source, DateTime fetchedUtc,
-        double exOrb = 20, double uniqueEx = 300, double exPerDivine = 150, double exPerChaos = 50, int version = 3)
+        double exOrb = 20, double uniqueEx = 300, double exPerDivine = 150, double exPerChaos = 50, int version = 4)
     {
         var dto = new
         {
@@ -143,6 +143,46 @@ internal static class PriceBookRegression
         DegradedRefreshProtection();
         LeagueSeparationAndInFlightDiscard();
         StashStackFormatting();
+        ExchangePairPrices();
+    }
+
+    private static void ExchangePairPrices()
+    {
+        var path = TempCache();
+        try
+        {
+            var now = Utc(26, 12);
+            var server = new FakeServer
+            {
+                Override = url => url.Contains("/details?", StringComparison.Ordinal)
+                    ? """{"core":{"primary":"divine","rates":{"exalted":342,"chaos":24.53}},"pairs":[{"id":"divine","rate":0.5395,"volumePrimaryValue":576},{"id":"exalted","rate":151,"volumePrimaryValue":2},{"id":"chaos","rate":14.94,"volumePrimaryValue":2054}]}"""
+                    : url.Contains("type=Fragments", StringComparison.Ordinal)
+                        ? """{"core":{"primary":"exalted","rates":{"divine":0.0078125,"chaos":0.03125}},"items":[{"id":"king","name":"Test Fragment","detailsId":"test:king"}],"lines":[{"id":"king","primaryValue":200}]}"""
+                        : null,
+            };
+            var book = new PriceBook(path, "test-sc", () => now, server.Get);
+            Check(book.PairPrices("Test Fragment") is null, "Pair prices wait for the price list");
+            book.RefreshIfDue();
+            book.PendingRefresh.GetAwaiter().GetResult();
+            Check(book.PairPrices("Unknown") is { Count: 0 }, "Unknown items have no pair prices");
+            var before = server.Count;
+            IReadOnlyList<PairPrice> Wait()
+            {
+                IReadOnlyList<PairPrice>? prices = null;
+                Check(SpinWait.SpinUntil(() => (prices = book.PairPrices("Test Fragment")) != null, 5000), "Pair prices should load");
+                return prices!;
+            }
+            var pairs = Wait();
+            Check(pairs.Count == 3 && pairs[0] == new PairPrice("divine", 0.5395, 342, false) &&
+                  pairs[1].Rate == 14.94 && Math.Abs(pairs[1].Ex - 342 / 24.53) < 1e-9 && pairs[2] is { Ex: 1, Thin: true },
+                "Pair prices keep each orb's own rate and flag rarely traded pairs");
+            Check(server.Count == before + 1 && server.Snapshot()[^1].EndsWith("league=test-sc&type=Fragments&id=test%3Aking", StringComparison.Ordinal),
+                "Repeated ticks request one pair page once");
+
+            var failing = new PriceBook(path, "test-sc", () => now, _ => throw new HttpRequestException("offline"));
+            Check(SpinWait.SpinUntil(() => failing.PairPrices("Test Fragment") is { Count: 0 }, 5000), "Failed pair requests report no prices");
+        }
+        finally { Cleanup(path); }
     }
 
     private static void FormattingAndLookup()
