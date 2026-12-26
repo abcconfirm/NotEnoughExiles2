@@ -515,8 +515,8 @@ The lists at `+0x490` and `+0x478` swap for some pairs: Audience for Divine has 
 
 `ExchangeAdvisor` compares Divine, Chaos and Exalted for the wanted amount in whole orbs. The game
 loads orders only for the selected pair. The other orbs use the poe.ninja pair price
-(`exchange/current/details`, keyed by `detailsId`) until the user selects them. Live prices are kept
-for ten minutes. Pairs below 1% of the item's volume are not recommended.
+(`exchange/current/details`, keyed by `detailsId`) until the user selects them, scaled by
+how far the known live prices are from their own poe.ninja price. Live prices are kept for ten minutes. Pairs below 1% of the item's volume are not recommended.
 
 ### Pricing cache and display follow-up (2026-12-20)
 

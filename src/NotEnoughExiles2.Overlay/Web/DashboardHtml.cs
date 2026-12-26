@@ -540,7 +540,7 @@ internal static class DashboardHtml
             <h3>Cheapest orb</h3>
             <div class="row"><div class="rl">Compare orbs<small>Pick an item in the exchange. A card beside it shows whether Divine, Chaos or Exalted Orbs buy your amount cheapest.</small></div>
               <label class="sw"><input type="checkbox" data-ce="enabled"><span class="track"></span><span class="knob"></span></label></div>
-            <p class="hint-row">Prices marked ~ come from poe.ninja. Select that orb in the exchange to use its live price. Totals are whole orbs. Gold costs are not included.</p>
+            <p class="hint-row">Prices marked ~ are estimates from poe.ninja, adjusted to the live price of the selected orb. Select that orb in the exchange to use its live price. Totals are whole orbs. Gold costs are not included.</p>
             <div id="ceLive"></div>
           </div>
           <div class="group" data-page="ritual" hidden>

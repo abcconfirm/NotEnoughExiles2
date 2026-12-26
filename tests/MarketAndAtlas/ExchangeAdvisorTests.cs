@@ -34,6 +34,8 @@ internal static class ExchangeAdvisorTests
 
         var live = advisor.Update(Book(100), pairs, now).Options.Single(o => o.Currency == "divine");
         check(live.Live && live.Total == 62 && !live.LowStock, "Live cost walks the best orders first: 30 + 51 * 8/13, rounded up");
+        var estimate = advisor.Update(Book(100), pairs, now).Options.Single(o => o.Currency == "exalted");
+        check(!estimate.Live && Math.Abs(estimate.Each / 151 - live.Each / 0.5395) < 1e-9, "Estimates follow the live price level");
         check(advisor.Update(Book(3000), pairs, now).Options[^1] is { Currency: "divine", LowStock: true }, "Too little stock ranks last");
 
         check(advisor.Update(Book(100, Chaos), pairs, now).Options.Count(o => o.Live) == 1, "The previous orb keeps its live price");

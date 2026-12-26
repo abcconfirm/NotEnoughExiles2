@@ -44,10 +44,14 @@ public sealed class ExchangeAdvisor
 
         var quantity = Math.Max(1, book.WantQty);
         var options = new List<ExchangeOption>();
+        // poe.ninja averages past trades. Scale them by how far the live prices are from their own average,
+        // or orbs without a live price would look too cheap.
+        var scale = (pairs ?? []).Where(p => p is { Rate: > 0, Thin: false } && _live.TryGetValue(p.Currency, out var l) && now - l.At < LiveAge)
+            .Select(p => LiveCost(_live[p.Currency].Orders, quantity) / quantity / p.Rate).DefaultIfEmpty(1).Average();
         foreach (var pair in pairs ?? [])
         {
             var live = _live.TryGetValue(pair.Currency, out var seen) && now - seen.At < LiveAge;
-            var cost = live ? LiveCost(seen.Orders, quantity) : pair.Rate * quantity;
+            var cost = live ? LiveCost(seen.Orders, quantity) : pair.Rate * scale * quantity;
             if (!double.IsFinite(cost) || cost <= 0) continue;
             var total = (long)Math.Ceiling(cost - 1e-6);
             options.Add(new(pair.Currency, cost / quantity, total, total * pair.Ex, live, !live && pair.Thin,
@@ -61,7 +65,7 @@ public sealed class ExchangeAdvisor
         }
         var note = pairs == null ? "Loading prices..." :
             options.Count == 0 ? "No prices for this item." :
-            options.All(o => o.Live) ? "" : "~ poe.ninja price. Select that orb for its live price.";
+            options.All(o => o.Live) ? "" : "~ estimate. Select that orb for its live price.";
         return new(book.WantName, quantity, options, note);
     }
 
