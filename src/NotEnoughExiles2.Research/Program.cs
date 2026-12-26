@@ -5703,8 +5703,8 @@ static int RunExchangeRead(ProcessHandle process, MemoryReader reader)
             Console.WriteLine($"  [{i,2}] {e.Get,-7} {e.Give,-7} {e.ListedCount,-13} {gg,-10:0.####} {gig,-10:0.####} {(e.IsRest ? "REST" : "")}");
         }
     }
-    Dump("OFFERED  (CurrencyExchange.OfferedStockVec +0x490)", book.Offered);
-    Dump("WANTED   (CurrencyExchange.WantedStockVec  +0x478)", book.Wanted);
+    Dump("OFFERED  (sells the I Want item, Get = want, Give = have)", book.Offered);
+    Dump("WANTED   (reverse orders)", book.Wanted);
     Console.WriteLine("\nNote which side matches the in-game ladder for your 'I have'→'I want' pair, and what");
     Console.WriteLine("the in-game 'you receive' total reads for the typed quantity — that pins the units.");
     return 0;

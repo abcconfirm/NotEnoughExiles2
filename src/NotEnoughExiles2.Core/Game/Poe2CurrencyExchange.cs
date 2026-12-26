@@ -36,11 +36,38 @@ public sealed class Poe2CurrencyExchange
         var panel = ResolvePanel(inGameState);
         if (panel == 0) return Book.Closed;
         var (wantId, wantName) = ReadItem(panel + Poe2.CurrencyExchange.WantItem);
-        return new Book(ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec),
-            ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec), true,
+        var (offered, wanted) = Orient(
+            ReadStdWString(Ptr(panel + Poe2.CurrencyExchange.RatioLabel) + Poe2.UiElement.Text),
+            ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec),
+            ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec));
+        return new Book(offered, wanted, true,
             ReadQty(panel, Poe2.CurrencyExchange.HaveQtyChildIndex), panel,
             ReadQty(panel, Poe2.CurrencyExchange.WantQtyChildIndex), wantId, wantName,
             ReadItem(panel + Poe2.CurrencyExchange.HaveItem).Id);
+    }
+
+    /// <summary>The game swaps the two lists for some pairs. The ratio label is always "want : have" with one side at 1,
+    /// so it tells which list sells the wanted item (Get = want, Give = have). Both are empty when it can't.</summary>
+    public static (IReadOnlyList<StockEntry> Offered, IReadOnlyList<StockEntry> Wanted) Orient(
+        string label, IReadOnlyList<StockEntry> first, IReadOnlyList<StockEntry> second)
+    {
+        var sides = System.Text.RegularExpressions.Regex.Matches(label, @"\{([^{}]+)\}");
+        if (sides.Count != 2) return ([], []);
+        bool wantOne = sides[0].Groups[1].Value == "1", haveOne = sides[1].Groups[1].Value == "1";
+        if (!wantOne && !haveOne) return ([], []);
+        // At exactly 1 : 1 both lists have the same ratio, so the usual order is as good as any.
+        if (wantOne && haveOne) return (first, second);
+        // An empty list has no ratio. Judge the other one against 1.
+        double a = Best(first), b = Best(second);
+        if (a == 0) a = b == 0 ? 0 : 1 / b;
+        if (b == 0) b = a == 0 ? 0 : 1 / a;
+        return a > b == haveOne ? (first, second) : (second, first);
+    }
+
+    private static double Best(IReadOnlyList<StockEntry> side)
+    {
+        foreach (var entry in side) if (!entry.IsRest) return entry.Ratio;
+        return 0;
     }
 
     private (string Id, string Name) ReadItem(nint slot)

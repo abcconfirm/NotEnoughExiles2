@@ -573,7 +573,7 @@ public static class Poe2
     /// <summary>Steam 27464856. The market can have available orders with an empty reverse vector.</summary>
     public static class CurrencyExchange
     {
-        public const int WantedStockVec  = 0x478; // reverse orders, optional
+        public const int WantedStockVec  = 0x478; // reverse orders, optional. The two lists swap for some pairs, see Poe2CurrencyExchange.Orient
         public const int OfferedStockVec = 0x490; // live tooltip: want amount, have amount, stock in want units
         public const int WantItem        = 0x428; // ✓ live 2026-12-26: BaseItemTypes row picked as "I Want"
         public const int HaveItem        = 0x448; // ✓ live 2026-12-26: BaseItemTypes row picked as "I Have"

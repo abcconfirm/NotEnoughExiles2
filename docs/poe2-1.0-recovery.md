@@ -509,6 +509,10 @@ Validated live on 2026-12-26 with `--exchange-items`: the panel holds the BaseIt
 "I Want" quantity, child 8 the "I Have" quantity. If the item is missing after a patch, open the
 exchange with a pair selected and run that probe again.
 
+The lists at `+0x490` and `+0x478` swap for some pairs: Audience for Divine has the sellers at
+`+0x490`, Audience for Exalted has them at `+0x478`. `Poe2CurrencyExchange.Orient` uses the
+"want : have" Market Ratio label to pick the right one.
+
 `ExchangeAdvisor` compares Divine, Chaos and Exalted for the wanted amount in whole orbs. The game
 loads orders only for the selected pair. The other orbs use the poe.ninja pair price
 (`exchange/current/details`, keyed by `detailsId`) until the user selects them. Live prices are kept

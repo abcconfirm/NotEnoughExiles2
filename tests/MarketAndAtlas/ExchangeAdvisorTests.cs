@@ -16,6 +16,16 @@ internal static class ExchangeAdvisorTests
         Poe2CurrencyExchange.Book Book(int want, string have = Divine, string item = "king", bool empty = false) =>
             new(empty ? [] : orders, [], true, 1, 1, want, item, "An Audience with the King", have);
 
+        // Live 2026-12-26: the game swapped the lists between these two pairs.
+        Poe2CurrencyExchange.StockEntry[] divineAsks = [new(49, 30, 49)], divineBids = [new(3, 5, 54)],
+            exaltedAsks = [new(1, 200, 8)], exaltedBids = [new(171, 1, 513)];
+        const string perDivine = "<<market_ratio>> Market Ratio \n<grey>{1.63} : <grey>{1}", perExalted = "Market Ratio <grey>{1} : <grey>{210}";
+        check(Poe2CurrencyExchange.Orient(perDivine, divineAsks, divineBids).Offered == divineAsks, "Sellers in the first list");
+        check(Poe2CurrencyExchange.Orient(perExalted, exaltedBids, exaltedAsks).Offered == exaltedAsks, "Sellers in the second list");
+        check(Poe2CurrencyExchange.Orient(perExalted, exaltedBids, []).Offered.Count == 0 &&
+              Poe2CurrencyExchange.Orient(perExalted, [], exaltedAsks).Offered == exaltedAsks, "One-sided markets");
+        check(Poe2CurrencyExchange.Orient("", divineAsks, divineBids).Offered.Count == 0, "No ratio label, no live price");
+
         var advisor = new ExchangeAdvisor();
         var one = advisor.Update(Book(1), pairs, now);
         check(one.Options.Select(o => o.Currency).SequenceEqual(["exalted", "chaos", "divine"]) &&
